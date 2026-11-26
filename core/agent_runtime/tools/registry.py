@@ -5,7 +5,7 @@ import os
 from contextlib import AsyncExitStack
 from typing import Any
 
-from core.agent_runtime.tools.base import Tool
+from core.agent_runtime.tools.base import Tool, format_invalid_input
 from core.agent_runtime.tools.semantic_hint import build_miss_message
 from core.agent_runtime.tools.model_notes import ERROR_HINT
 
@@ -97,14 +97,21 @@ class ToolRegistry:
                 ),
             )
 
+        props = (tool.parameters or {}).get("properties", {})
+        accepted = ", ".join(sorted(props)) if props else "none (free-form)"
+        # Unknown keys are reported, never silently dropped. A drop teaches the
+        # caller nothing, so the same malformed call comes back; naming the key
+        # next to what the tool does accept ends the loop in one turn. They are
+        # listed first because a stray key is the likeliest root cause when a
+        # required field also looks missing.
+        errors = [
+            f"unknown parameter {key!r} is not declared (accepted: {accepted})"
+            for key in tool.unknown_param_names(params)
+        ]
         cast_params = tool.cast_params(params)
-        errors = tool.validate_params(cast_params)
+        errors.extend(tool.validate_params(cast_params))
         if errors:
-            return (
-                tool,
-                cast_params,
-                (f"Error: Invalid parameters for tool '{name}': " + "; ".join(errors)),
-            )
+            return tool, cast_params, format_invalid_input(name, errors)
         return tool, cast_params, None
 
     async def execute(self, name: str, params: dict[str, Any]) -> Any:
