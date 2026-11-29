@@ -22,7 +22,6 @@ import os
 import tempfile
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from core.agent_runtime.processes import (
@@ -151,13 +150,10 @@ def _spill_context(text: str) -> str | None:
     """Save the full hook output to a private file, returning its path."""
 
     try:
-        directory = Path(tempfile.gettempdir()) / "deepcode-hook-output"
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd, name = tempfile.mkstemp(prefix="hook-", suffix=".txt", dir=directory)
+        # As with Bash output, each spill gets its own owner-only temp file.
+        fd, name = tempfile.mkstemp(prefix="deepcode-hook-", suffix=".txt")
         with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as handle:
             handle.write(text)
-        # mkstemp already creates 0600; keep it explicit for non-POSIX backends.
-        os.chmod(name, 0o600)
         return name
     except OSError:  # pragma: no cover - platform dependent
         return None
