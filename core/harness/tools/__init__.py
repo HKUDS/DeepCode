@@ -29,6 +29,7 @@ from core.harness.tools.replace import (
 from core.harness.tools.search import GlobTool, GrepTool
 from core.harness.tools.shell import BashTool
 from core.harness.tools.web import WebFetchTool
+from core.harness.tools.web_search import WebSearchTool
 
 __all__ = [
     "ApplyPatchTool",
@@ -43,6 +44,7 @@ __all__ = [
     "ReadTool",
     "WriteTool",
     "WebFetchTool",
+    "WebSearchTool",
     "default_coding_tools",
     "parse_patch",
     "replace",
@@ -62,8 +64,8 @@ def default_coding_tools(
 ):
     """Build a :class:`ToolRegistry` with the native coding tool set.
 
-    read / write / edit / apply_patch / bash / grep / glob / memory / update_plan
-    over ``workspace``. ``workspace`` is the root the tools resolve relative
+    read / write / edit / apply_patch / bash / grep / glob / web_fetch /
+    web_search / memory / update_plan over ``workspace``. ``workspace`` is the root the tools resolve relative
     paths against and, unless an explicit Full Access profile is supplied, the
     boundary write / edit / apply_patch / bash are fenced to. ``memory``
     persists notes under ``.deepcode/memory/``;
@@ -153,6 +155,7 @@ def default_coding_tools(
         MemoryTool(workspace),
         UpdatePlanTool(),  # the agent's self-driven TODO plan
         WebFetchTool(),
+        WebSearchTool(),
     ]
     # Standalone fallback is workspace-hermetic (no ambient ~/.claude scan);
     # build_agent_session passes the full project+user set via `skills`.
