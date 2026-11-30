@@ -115,7 +115,7 @@ def test_acl_restriction_orders_grant_strip_and_broad_principal_removal(
     monkeypatch.setattr(ps, "_windows_identity", lambda: "DOMAIN\\user")
     monkeypatch.setattr(ps, "_windows_icacls", lambda: "trusted-icacls.exe")
 
-    def record(executable, path, *arguments):
+    def record(executable, path, *arguments, **_kwargs):
         calls.append((executable, Path(path), arguments))
         return True
 
@@ -139,7 +139,7 @@ def test_acl_restriction_stops_before_strip_when_grant_fails(
     monkeypatch.setattr(ps, "_windows_identity", lambda: "DOMAIN\\user")
     monkeypatch.setattr(ps, "_windows_icacls", lambda: "trusted-icacls.exe")
 
-    def fail_grant(executable, path, *arguments):
+    def fail_grant(executable, path, *arguments, **_kwargs):
         calls.append(arguments)
         return False
 
@@ -159,7 +159,7 @@ def test_acl_restriction_does_not_remove_entries_when_strip_fails(
     monkeypatch.setattr(ps, "_windows_identity", lambda: "DOMAIN\\user")
     monkeypatch.setattr(ps, "_windows_icacls", lambda: "trusted-icacls.exe")
 
-    def fail_strip(executable, path, *arguments):
+    def fail_strip(executable, path, *arguments, **_kwargs):
         calls.append(arguments)
         return arguments != ("/inheritance:r",)
 
@@ -212,3 +212,40 @@ def test_icacls_is_abandoned_when_the_spawn_itself_blocks(
         assert started.wait(5) is True, "the spawn was actually attempted"
     finally:
         release.set()
+
+
+def test_windows_tree_sweep_is_throttled_to_one_pass_per_interval(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The startup repair sweep must not re-walk a mature tree on every launch.
+
+    Every path DeepCode creates is restricted at creation, so re-running the
+    sweep on each start only spawned one ``icacls`` per entry: a few hundred
+    sessions stalled the interactive client for ~24s before it drew.  The
+    sweep is now throttled by a stamp inside the tree; ``force=True`` still
+    requests an immediate repair.
+    """
+
+    if os.name != "nt":
+        import pytest
+
+        pytest.skip("the startup throttle only exists on Windows")
+
+    import core.private_storage as ps
+
+    calls = []
+    monkeypatch.setattr(ps, "_restrict_windows_acl", lambda p: calls.append(p))
+
+    root = tmp_path / "private"
+    (root / "session-1").mkdir(parents=True)
+    (root / "session-1" / "session.jsonl").write_text("x", encoding="utf-8")
+
+    ps.harden_private_tree(root)
+    after_first = len(calls)
+    assert after_first >= 3, "the first sweep repairs the tree"
+
+    ps.harden_private_tree(root)
+    assert len(calls) == after_first, "a fresh stamp must skip the second sweep"
+
+    ps.harden_private_tree(root, force=True)
+    assert len(calls) > after_first, "force must sweep again regardless of the stamp"
