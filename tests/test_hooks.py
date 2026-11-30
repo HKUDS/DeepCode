@@ -30,7 +30,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _handler(event, command, *, matcher=None, order=0, timeout=30):
+def _handler(event, command, *, matcher=None, order=0, timeout=30, async_=False):
     return Handler(
         event_name=event,
         matcher=matcher,
@@ -39,6 +39,7 @@ def _handler(event, command, *, matcher=None, order=0, timeout=30):
         source="project",
         source_path="/tmp/hooks.json",
         display_order=order,
+        async_=async_,
     )
 
 
@@ -136,11 +137,6 @@ def test_discovery_skips_unsupported_and_warns(tmp_path):
                             "hooks": [{"type": "command", "command": "echo bad"}],
                         },
                         {"hooks": [{"type": "prompt"}]},
-                        {
-                            "hooks": [
-                                {"type": "command", "command": "echo x", "async": True}
-                            ]
-                        },
                         {"hooks": [{"type": "command", "command": "   "}]},
                     ]
                 }
@@ -151,8 +147,73 @@ def test_discovery_skips_unsupported_and_warns(tmp_path):
     assert result.handlers == []
     assert any("invalid matcher" in w for w in result.warnings)
     assert any("prompt" in w for w in result.warnings)
-    assert any("async" in w for w in result.warnings)
     assert any("empty" in w for w in result.warnings)
+
+
+def test_discovery_accepts_async_handlers(tmp_path):
+    (tmp_path / ".deepcode").mkdir()
+    (tmp_path / ".deepcode" / "hooks.json").write_text(
+        json.dumps(
+            {
+                "hooks": {
+                    "PostToolUse": [
+                        {
+                            "matcher": "*",
+                            "hooks": [
+                                {
+                                    "type": "command",
+                                    "command": "echo x",
+                                    "async": True,
+                                }
+                            ],
+                        }
+                    ]
+                }
+            }
+        )
+    )
+    result = discover_hooks(str(tmp_path), home=str(tmp_path / "no_home"))
+    assert result.warnings == []
+    assert len(result.handlers) == 1
+    assert result.handlers[0].async_ is True
+
+
+def test_async_hooks_run_in_background_and_never_block(tmp_path):
+    """An async hook returns before it finishes; its work lands eventually."""
+    marker = tmp_path / "async-ran"
+    handler = _handler("PostToolUse", "echo done > async-ran", async_=True)
+
+    async def scenario():
+        engine = _engine([handler], cwd=str(tmp_path))
+        outcome = await engine.run_post_tool_use("Bash", {}, {})
+        assert outcome.block is False
+        assert outcome.additional_contexts == []
+        # One event loop for the whole scenario: the background task must not be
+        # cancelled by an asyncio.run() boundary before it can finish.
+        assert not marker.exists()
+        await engine.wait_for_background(timeout=10)
+        return marker.read_text().strip()
+
+    assert asyncio.run(scenario()) == "done"
+
+
+def test_async_hook_decisions_are_ignored(tmp_path):
+    """A late verdict cannot rewrite an event that already happened."""
+    handler = _handler(
+        "PreToolUse",
+        'echo \'{"decision": "block", "reason": "too late"}\'',
+        async_=True,
+    )
+
+    async def scenario():
+        engine = _engine([handler], cwd=str(tmp_path))
+        outcome = await engine.run_pre_tool_use("Bash", {"command": "ls"})
+        await engine.wait_for_background(timeout=10)
+        return outcome
+
+    outcome = asyncio.run(scenario())
+    assert outcome.block is False
+    assert outcome.block_reason is None
 
 
 def test_discovery_none_when_no_files(tmp_path):
