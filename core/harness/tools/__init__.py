@@ -20,6 +20,11 @@ from core.domain.execution_security import (
     ExecutionSecurityProfile,
     FilesystemScope,
 )
+from core.harness.tools.background import (
+    BashKillTool,
+    BashOutputTool,
+    get_background_shells,
+)
 from core.harness.tools.files import EditTool, ReadTool, WriteTool
 from core.harness.tools.notebook import NotebookEditTool
 from core.harness.tools.patch import ApplyPatchTool, PatchError, parse_patch
@@ -38,6 +43,8 @@ from core.harness.tools.web_search import WebSearchTool
 
 __all__ = [
     "ApplyPatchTool",
+    "BashKillTool",
+    "BashOutputTool",
     "BashTool",
     "DisproportionateMatchError",
     "EditTool",
@@ -73,8 +80,9 @@ def default_coding_tools(
     """Build a :class:`ToolRegistry` with the native coding tool set.
 
     read / write / edit / apply_patch / notebook_edit / bash / grep / glob /
-    web_fetch / web_search / memory / update_plan over ``workspace``.
-    ``workspace`` is the root the tools resolve relative
+    web_fetch / web_search / memory / update_plan over ``workspace``;
+    ``bash_output`` and ``bash_kill`` manage shells started with
+    ``bash run_in_background``. ``workspace`` is the root the tools resolve relative
     paths against and, unless an explicit Full Access profile is supplied, the
     boundary write / edit / apply_patch / bash are fenced to. ``memory``
     persists notes under ``.deepcode/memory/``;
@@ -144,6 +152,7 @@ def default_coding_tools(
         or execution_security_profile.access_preset
         is not ExecutionAccessPreset.FULL_ACCESS
     )
+    background_shells = get_background_shells(workspace)
     tools = [
         ReadTool(workspace),
         WriteTool(
@@ -162,13 +171,19 @@ def default_coding_tools(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
         ),
-        BashTool(workspace, sandbox_enabled=command_sandbox),
+        BashTool(
+            workspace,
+            sandbox_enabled=command_sandbox,
+            background_shells=background_shells,
+        ),
         GrepTool(workspace, protect_sensitive_paths=protect_sensitive_paths),
         GlobTool(workspace, protect_sensitive_paths=protect_sensitive_paths),
         MemoryTool(workspace),
         UpdatePlanTool(),  # the agent's self-driven TODO plan
         WebFetchTool(),
         WebSearchTool(),
+        BashOutputTool(background_shells),
+        BashKillTool(background_shells),
     ]
     # Standalone fallback is workspace-hermetic (no ambient ~/.claude scan);
     # build_agent_session passes the full project+user set via `skills`.

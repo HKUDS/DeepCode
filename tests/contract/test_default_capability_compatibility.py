@@ -45,7 +45,14 @@ _DEFAULT_TOOL_PARAMETERS = {
     "bash": {
         "command": ("string", True),
         "timeout": ("integer", False),
+        "run_in_background": ("boolean", False),
     },
+    "bash_output": {
+        "shell_id": ("string", True),
+        "filter": ("string", False),
+        "wait_seconds": ("number", False),
+    },
+    "bash_kill": {"shell_id": ("string", True)},
     "grep": {
         "pattern": ("string", True),
         "path": ("string", False),
