@@ -77,6 +77,45 @@ def test_tool_calls_become_tool_call_end():
     assert usage.total_tokens == 15  # derived when not provided
 
 
+def test_usage_carries_provider_cache_hits():
+    deepseek = llm_response_to_events(
+        LLMResponse(
+            content="hi",
+            finish_reason="stop",
+            usage={
+                "prompt_tokens": 1000,
+                "completion_tokens": 20,
+                "prompt_cache_hit_tokens": 900,
+            },
+        )
+    )
+    usage = [e for e in deepseek if isinstance(e, UsageInfo)][0]
+    assert usage.cached_tokens == 900
+    assert serialize_llm_event(usage)["cached_tokens"] == 900
+
+    openai = llm_response_to_events(
+        LLMResponse(
+            content="hi",
+            finish_reason="stop",
+            usage={
+                "prompt_tokens": 1000,
+                "completion_tokens": 20,
+                "prompt_tokens_details": {"cached_tokens": 640},
+            },
+        )
+    )
+    assert [e for e in openai if isinstance(e, UsageInfo)][0].cached_tokens == 640
+
+    uncached = llm_response_to_events(
+        LLMResponse(
+            content="hi",
+            finish_reason="stop",
+            usage={"prompt_tokens": 10, "completion_tokens": 2},
+        )
+    )
+    assert [e for e in uncached if isinstance(e, UsageInfo)][0].cached_tokens == 0
+
+
 def test_error_response_is_single_stream_error():
     events = llm_response_to_events(
         LLMResponse(content="boom", finish_reason="error", error_kind="timeout")

@@ -73,12 +73,49 @@ class ToolCallEnd:
 
 @dataclass(frozen=True)
 class UsageInfo:
-    """Token accounting for the completed model turn."""
+    """Token accounting for the completed model turn.
+
+    ``cached_tokens`` is the prompt-prefix cache hit count the provider
+    reported (DeepSeek: ``prompt_cache_hit_tokens``; OpenAI: nested
+    ``prompt_tokens_details.cached_tokens``). It is a subset of
+    ``prompt_tokens`` and is kept separate so hosts can show cache
+    effectiveness instead of folding it into the input count.
+    """
 
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
+    cached_tokens: int = 0
     type: str = field(default="usage", init=False)
+
+
+def _usage_int(usage: dict[str, Any], *path: str) -> int:
+    """Read an int from nested usage keys, missing or non-numeric → 0."""
+
+    current: Any = usage
+    for segment in path:
+        if not isinstance(current, dict):
+            return 0
+        current = current.get(segment)
+    try:
+        return int(current or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _cached_tokens(usage: dict[str, Any]) -> int:
+    """First provider cache-hit field that carries a count."""
+
+    for path in (
+        ("cached_tokens",),
+        ("prompt_cache_hit_tokens",),
+        ("cache_read_input_tokens",),
+        ("prompt_tokens_details", "cached_tokens"),
+    ):
+        value = _usage_int(usage, *path)
+        if value:
+            return value
+    return 0
 
 
 @dataclass(frozen=True)
@@ -164,6 +201,7 @@ def llm_response_to_events(response: LLMResponse) -> list[LLMEvent]:
                         + int(usage.get("completion_tokens", 0) or 0)
                     )
                 ),
+                cached_tokens=_cached_tokens(usage),
             )
         )
     return events
