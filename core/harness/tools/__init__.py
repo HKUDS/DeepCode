@@ -19,6 +19,7 @@ from core.domain.execution_security import (
     FilesystemScope,
 )
 from core.harness.tools.files import EditTool, ReadTool, WriteTool
+from core.harness.tools.notebook import NotebookEditTool
 from core.harness.tools.patch import ApplyPatchTool, PatchError, parse_patch
 from core.harness.tools.replace import (
     DisproportionateMatchError,
@@ -38,6 +39,7 @@ __all__ = [
     "GlobTool",
     "GrepTool",
     "MultipleMatchesError",
+    "NotebookEditTool",
     "NotFoundError",
     "PatchError",
     "ReadTool",
@@ -62,8 +64,8 @@ def default_coding_tools(
 ):
     """Build a :class:`ToolRegistry` with the native coding tool set.
 
-    read / write / edit / apply_patch / bash / grep / glob / memory / update_plan
-    over ``workspace``. ``workspace`` is the root the tools resolve relative
+    read / write / edit / apply_patch / notebook_edit / bash / grep / glob /
+    memory / update_plan over ``workspace``. ``workspace`` is the root the tools resolve relative
     paths against and, unless an explicit Full Access profile is supplied, the
     boundary write / edit / apply_patch / bash are fenced to. ``memory``
     persists notes under ``.deepcode/memory/``;
@@ -144,6 +146,10 @@ def default_coding_tools(
             allow_outside_workspace=allow_outside_workspace,
         ),
         ApplyPatchTool(
+            workspace,
+            allow_outside_workspace=allow_outside_workspace,
+        ),
+        NotebookEditTool(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
         ),

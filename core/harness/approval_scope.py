@@ -235,7 +235,7 @@ _SEPARATORS = frozenset({"{", "}", "!"})
 _OPAQUE = ("`", "$(", "<(", ">(", "<<")
 _HARMLESS_TARGETS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr"})
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-_PATH_ARGUMENT_KEYS = ("file_path", "path", "filename", "target")
+_PATH_ARGUMENT_KEYS = ("file_path", "notebook_path", "path", "filename", "target")
 _PATCH_PATH = re.compile(
     r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.MULTILINE
 )

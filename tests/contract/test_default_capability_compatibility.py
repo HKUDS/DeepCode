@@ -34,6 +34,14 @@ _DEFAULT_TOOL_PARAMETERS = {
         "replace_all": ("boolean", False),
     },
     "apply_patch": {"patch": ("string", True)},
+    "notebook_edit": {
+        "notebook_path": ("string", True),
+        "edit_mode": ("string", False),
+        "cell_id": ("string", False),
+        "cell_number": ("integer", False),
+        "new_source": ("string", False),
+        "cell_type": ("string", False),
+    },
     "bash": {
         "command": ("string", True),
         "timeout": ("integer", False),
