@@ -105,7 +105,9 @@ _MCP_PREVIEW_CHARS = 2000
 # --- transparency-log chain state (P1-1) -----------------------------------
 # Keyed by *resolved* log path, not by task_id: two tasks can share a
 # fallback file (both unbound -> ``logs/llm.jsonl``) and splitting the chain
-# by task id would hand out the same predecessor hash twice. The value is the
+# by task id would hand out the same predecessor hash twice. One file must
+# also never have two keys (``_chain_key`` folds Windows' ``\\?\`` spelling).
+# The value is the
 # ``entry_hash`` of the last line this process appended, or the hash recovered
 # from the file tail the first time we touch a file after a restart.
 _CHAIN_LOCK = threading.Lock()
@@ -619,6 +621,28 @@ def transparency_log_enabled() -> bool:
     }
 
 
+def _chain_key(path: Path) -> str:
+    """One cache key per file, whatever spelling ``resolve`` picked.
+
+    On Windows ``Path.resolve`` can answer with a ``\\\\?\\`` extended-length
+    name for a file another thread still sees spelled the ordinary way (seen
+    while the file is being created). Two spellings would be two cached tails
+    for one file and fork the chain, so the extended-length prefix and the
+    letter case are folded here.
+    """
+    try:
+        key = str(path.resolve())
+    except OSError:
+        key = str(path)
+    unc_prefix = "\\\\?\\UNC\\"
+    extended_prefix = "\\\\?\\"
+    if key.startswith(unc_prefix):
+        key = "\\\\" + key[len(unc_prefix) :]
+    elif key.startswith(extended_prefix):
+        key = key[len(extended_prefix) :]
+    return os.path.normcase(key)
+
+
 def _append_llm_record(path: Path, record: LLMLogRecord) -> None:
     """Append an LLM record, extending the per-file hash chain.
 
@@ -631,10 +655,7 @@ def _append_llm_record(path: Path, record: LLMLogRecord) -> None:
     if not transparency_log_enabled():
         _write_jsonl(path, record.to_jsonl())
         return
-    try:
-        key = str(path.resolve())
-    except OSError:
-        key = str(path)
+    key = _chain_key(path)
     with _CHAIN_LOCK:
         if key not in _CHAIN_TAIL:
             _CHAIN_TAIL[key] = _recover_tail_entry_hash(path)

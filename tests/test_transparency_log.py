@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -401,6 +402,26 @@ def test_concurrent_threads_do_not_fork_the_chain(tmp_path):
     path = _llm_path(tmp_path)
     assert len(_entries(path)) == 40
     assert VERIFIER.verify_file(path).ok
+
+
+@pytest.mark.parametrize(
+    ("resolved", "expected"),
+    [
+        ("\\\\?\\C:\\logs\\llm.jsonl", "C:\\logs\\llm.jsonl"),
+        ("\\\\?\\UNC\\server\\share\\llm.jsonl", "\\\\server\\share\\llm.jsonl"),
+    ],
+)
+def test_chain_key_folds_extended_length_spelling(
+    tmp_path, monkeypatch, resolved, expected
+):
+    """One file, one chain tail — even when ``resolve()`` changes spelling.
+
+    Windows ``resolve()`` can answer ``\\\\?\\C:\\...`` for a file another
+    thread still sees as ``C:\\...``; a second cache key would let two entries
+    chain onto the same predecessor and fork the log.
+    """
+    monkeypatch.setattr(Path, "resolve", lambda _self: Path(resolved))
+    assert bus._chain_key(tmp_path / "llm.jsonl") == os.path.normcase(expected)
 
 
 def test_corrupt_tail_is_skipped_without_breaking_logging(tmp_path):
