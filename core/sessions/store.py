@@ -62,6 +62,13 @@ from core.sessions.models import (
     _new_session_id,
     _utcnow_iso,
 )
+from core.sessions.search import (
+    SessionSearchHit,
+    search_text,
+)
+from core.sessions.search import (
+    search_sessions as _search_sessions,
+)
 
 # Taking a run lease and writing its holder's name are two steps, and the name
 # is rewritten in place. In this process both happen under this lock, as does
@@ -379,7 +386,7 @@ class SessionStore:
 
                 self._cache[sid] = session
                 self._remember_signature(sid)
-                self._index_session(session)
+                self._index_session(session, search=False)
                 return session
 
     def get_session(self, session_id: str) -> Session | None:
@@ -466,6 +473,11 @@ class SessionStore:
                 summaries.sort(key=lambda s: s.updated_at)
             return summaries[: max(1, limit)]
 
+    def search_sessions(self, query: str, *, limit: int = 20) -> list[SessionSearchHit]:
+        """Full-text search over session titles and transcripts."""
+
+        return _search_sessions(self, query, limit=limit)
+
     # ------------------------------------------------------------------
     # Append helpers (hot path)
     # ------------------------------------------------------------------
@@ -507,7 +519,7 @@ class SessionStore:
                 self._rewrite_metadata(session)
             self._cache[session_id] = session
             self._remember_signature(session_id)
-            self._index_session(session)
+            self._index_session(session, search=False)
             return msg
 
     def attach_task(
@@ -541,7 +553,7 @@ class SessionStore:
                 self._rewrite_tasks(session_id, session.tasks)
                 self._rewrite_metadata(session)
                 self._remember_signature(session_id)
-                self._index_session(session)
+                self._index_session(session, search=False)
                 return existing
 
             task = session.attach_task(
@@ -554,7 +566,7 @@ class SessionStore:
             self._append_jsonl(self._tasks_jsonl(session_id), task.to_dict())
             self._rewrite_metadata(session)
             self._remember_signature(session_id)
-            self._index_session(session)
+            self._index_session(session, search=False)
             return task
 
     def update_task_status(
@@ -576,7 +588,7 @@ class SessionStore:
             self._rewrite_tasks(session_id, session.tasks)
             self._rewrite_metadata(session)
             self._remember_signature(session_id)
-            self._index_session(session)
+            self._index_session(session, search=False)
             return task
 
     # ------------------------------------------------------------------
@@ -758,7 +770,7 @@ class SessionStore:
             session.updated_at = _utcnow_iso()
             self._rewrite_metadata(session)
             self._remember_signature(session_id)
-            self._index_session(session)
+            self._index_session(session, search=False)
             return True
 
     def reindex(self) -> int:
@@ -770,18 +782,15 @@ class SessionStore:
         with self._lock:
             if self._index is None or not self._index.available:
                 return 0
-            summaries: list[SessionSummary] = []
-            task_links: list[tuple[str, SessionTask]] = []
+            sessions: list[Session] = []
             for sid in self._disk_session_ids():
                 session = self.get_session(sid)
                 if session is None:
                     continue
-                summaries.append(self._summary_of(session))
-                for task in session.tasks:
-                    task_links.append((sid, task))
-            self._index.rebuild(summaries, task_links)
+                sessions.append(session)
+            self._index.rebuild(sessions)
             self._disk_signatures = self._all_disk_signatures()
-            return len(summaries)
+            return len(sessions)
 
     # ------------------------------------------------------------------
     # Internals
@@ -801,13 +810,22 @@ class SessionStore:
             task_count=len(session.tasks),
         )
 
-    def _index_session(self, session: Session) -> None:
+    def _index_session(self, session: Session, *, search: bool = True) -> None:
         """Push a session (and its tasks) into the index, if one is active."""
         if self._index is None or not self._index.available:
             return
         self._index.upsert_session(self._summary_of(session))
         for task in session.tasks:
             self._index.upsert_task(session.session_id, task)
+        if search:
+            # Appends skip this: re-indexing a whole transcript on every
+            # message is quadratic. The next list/search reconciles the file
+            # signature and refreshes the document once.
+            self._index.upsert_search(
+                session.session_id,
+                session.title,
+                search_text(session),
+            )
 
     def _ensure_reconciled(self) -> None:
         """Scan JSONL signatures and repair the disposable index when needed.
@@ -822,18 +840,15 @@ class SessionStore:
         previous = self._disk_signatures
         disk_ids = list(current)
         if previous is None or set(previous) != set(current):
-            summaries: list[SessionSummary] = []
-            task_links: list[tuple[str, SessionTask]] = []
+            sessions: list[Session] = []
             for sid in disk_ids:
                 self._cache.pop(sid, None)
                 self._cache_signatures.pop(sid, None)
                 session = self.get_session(sid)
                 if session is None:
                     continue
-                summaries.append(self._summary_of(session))
-                for task in session.tasks:
-                    task_links.append((sid, task))
-            self._index.rebuild(summaries, task_links)
+                sessions.append(session)
+            self._index.rebuild(sessions)
         else:
             for sid, signature in current.items():
                 if previous.get(sid) == signature:

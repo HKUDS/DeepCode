@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 from core.application import DeepCodeApplication
 from core.application.errors import ApplicationError
+from core.sessions import SessionStore
 
 
 def _confirm(session_id: str) -> bool:
@@ -71,6 +73,35 @@ def _delete(args: argparse.Namespace) -> int:
     return 0
 
 
+def _search(args: argparse.Namespace) -> int:
+    root = os.environ.get("DEEPCODE_SESSIONS_DIR")
+    store = SessionStore(root) if root else SessionStore()
+    try:
+        hits = store.search_sessions(args.query, limit=args.limit)
+    finally:
+        store.close()
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "query": args.query,
+                    "results": [hit.to_dict() for hit in hits],
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    if not hits:
+        print("No Sessions matched.")
+        return 0
+    for hit in hits:
+        title = hit.title or "(untitled)"
+        print(f"{hit.session_id}  {hit.updated_at[:10]}  {title}")
+        if hit.snippet:
+            print(f"    {hit.snippet}")
+    return 0
+
+
 def run(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="deepcode session",
@@ -93,9 +124,27 @@ def run(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print a machine-readable result.",
     )
+    search = commands.add_parser(
+        "search",
+        help="Full-text search over Session titles and transcripts.",
+    )
+    search.add_argument("query", help="Text to search for.")
+    search.add_argument(
+        "--limit",
+        type=int,
+        default=20,
+        help="Maximum number of matches to print (default: 20).",
+    )
+    search.add_argument(
+        "--json",
+        action="store_true",
+        help="Print a machine-readable result.",
+    )
     args = parser.parse_args(argv)
     if args.command == "delete":
         return _delete(args)
+    if args.command == "search":
+        return _search(args)
     parser.error(f"unsupported command: {args.command}")
     return 2
 

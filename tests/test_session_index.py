@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from core.sessions.store import SessionStore  # noqa: E402
+from core.sessions.store import SessionStore
 
 
 def test_default_root_follows_deepcode_home(tmp_path, monkeypatch):
@@ -168,6 +168,81 @@ def test_fallback_without_index_matches(tmp_path):
     a = store_summary(indexed)
     b = store_summary(plain)
     assert a == b
+
+
+def test_search_finds_titles_and_transcripts(tmp_path):
+    store = SessionStore(tmp_path)
+    ids = _seed(store)
+
+    assert {hit.session_id for hit in store.search_sessions("hello")} == set(
+        ids.values()
+    )
+    assert [hit.session_id for hit in store.search_sessions("alpha")] == [ids["alpha"]]
+    assert store.search_sessions("no such text") == []
+    assert store.search_sessions("   ") == []
+
+
+def test_search_parity_index_vs_scan(tmp_path):
+    indexed = SessionStore(tmp_path / "indexed")
+    plain = SessionStore(tmp_path / "plain", use_index=False)
+    for store in (indexed, plain):
+        for title in ("one", "two"):
+            session = store.create_session(title=title)
+            store.append_message(session.session_id, "user", f"hello from {title}")
+
+    assert plain._index is None
+    assert {hit.title for hit in indexed.search_sessions("hello")} == {
+        hit.title for hit in plain.search_sessions("hello")
+    }
+
+
+def test_search_handles_cjk_and_short_queries(tmp_path):
+    store = SessionStore(tmp_path)
+    session = store.create_session(title="中文")
+    store.append_message(session.session_id, "user", "你好世界，今天天气不错")
+
+    assert [hit.session_id for hit in store.search_sessions("你好世")] == [
+        session.session_id
+    ]
+    # Two characters are below the trigram minimum; the JSONL scan still finds them.
+    assert [hit.session_id for hit in store.search_sessions("你好")] == [
+        session.session_id
+    ]
+
+
+def test_search_removes_deleted_session(tmp_path):
+    store = SessionStore(tmp_path)
+    ids = _seed(store)
+
+    assert store.delete_session(ids["alpha"]) is True
+    assert ids["alpha"] not in {
+        hit.session_id for hit in store.search_sessions("hello")
+    }
+
+
+def test_search_self_heals_after_index_deleted(tmp_path):
+    store1 = SessionStore(tmp_path)
+    ids = _seed(store1)
+    store1._index.close()
+    (tmp_path / "index.db").unlink()
+
+    store2 = SessionStore(tmp_path)
+    assert {hit.session_id for hit in store2.search_sessions("hello")} == set(
+        ids.values()
+    )
+
+
+def test_search_falls_back_when_fts_is_unavailable(tmp_path, monkeypatch):
+    from core.sessions.index import SessionIndex
+
+    monkeypatch.setattr(SessionIndex, "_init_fts", lambda self, connection: False)
+    store = SessionStore(tmp_path)
+    session = store.create_session(title="no fts")
+    store.append_message(session.session_id, "user", "hello from the scan path")
+
+    assert [hit.session_id for hit in store.search_sessions("hello")] == [
+        session.session_id
+    ]
 
 
 def store_summary(store: SessionStore) -> list[tuple[str, int, int]]:

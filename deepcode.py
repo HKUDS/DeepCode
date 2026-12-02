@@ -220,6 +220,10 @@ def main():
                             "Permanently delete a conversation Session",
                         ),
                         row(
+                            "deepcode session search <query>",
+                            "Search Session titles and transcripts",
+                        ),
+                        row(
                             "deepcode exec <task>",
                             "Run one headless coding task",
                         ),
