@@ -13,6 +13,8 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+from loguru import logger
+
 from core.config import deepcode_home
 from core.file_lock import exclusive_file_lock
 from core.persistence.migrations import (
@@ -21,6 +23,7 @@ from core.persistence.migrations import (
     current_version,
     migrate,
 )
+from core.persistence.sqlite_journal import journal_mode_for_path
 from core.private_storage import (
     UnsafePrivateFileError,
     ensure_private_directory,
@@ -64,6 +67,7 @@ class Database:
         self.path = (
             Path(path).expanduser().resolve() if path else default_database_path()
         )
+        self._journal_mode = journal_mode_for_path(self.path)
         self._anchor: sqlite3.Connection | None = None
         self._anchor_lock = threading.Lock()
 
@@ -132,9 +136,12 @@ class Database:
                 raise MigrationError(
                     f"database schema {installed} is newer than supported {target_version}"
                 )
-            connection = self._connect()
+            # No anchor while the journal mode is being chosen: a WAL anchor
+            # holds a SHARED lock that can block the switch to TRUNCATE on a
+            # network mount.
+            connection = self._connect(anchor=False)
             try:
-                self._enable_wal(connection)
+                self._configure_journal(connection)
                 installed_version = current_version(connection)
                 if had_existing_database and installed_version != target_version:
                     self._backup_before_migration(
@@ -146,6 +153,12 @@ class Database:
             finally:
                 connection.close()
                 self._harden_files()
+            try:
+                self._ensure_anchor()
+            except (sqlite3.Error, OSError) as exc:
+                # The idle anchor is an optimisation; a failure here must not
+                # turn a completed migration into a startup failure.
+                logger.warning("could not retain the SQLite WAL anchor: {}", exc)
 
     def schema_version(self) -> int:
         """Read the installed schema without creating or migrating it."""
@@ -158,19 +171,36 @@ class Database:
         finally:
             connection.close()
 
-    @staticmethod
-    def _enable_wal(connection: sqlite3.Connection) -> None:
+    def _configure_journal(self, connection: sqlite3.Connection) -> None:
+        """Use WAL on local disks and TRUNCATE on network mounts.
+
+        Switching journal modes needs no other connection holding a lock in
+        this process, so release the idle anchor first. The migration lock
+        already keeps other processes out of this window.
+        """
+
+        self.close()
+        mode = self._journal_mode
+        desired = "WAL" if mode == "wal" else "TRUNCATE"
         deadline = time.monotonic() + 10.0
         while True:
             try:
-                connection.execute("PRAGMA journal_mode = WAL")
-                return
+                row = connection.execute(f"PRAGMA journal_mode = {desired}").fetchone()
+                break
             except sqlite3.OperationalError as exc:
                 if "locked" not in str(exc).lower() or time.monotonic() >= deadline:
                     raise
                 time.sleep(0.01)
+        actual = str(row[0]).lower() if row else ""
+        if actual != mode:
+            logger.warning(
+                "requested SQLite journal mode {} for {} but SQLite kept {}",
+                mode,
+                self.path,
+                actual or "unknown",
+            )
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self, *, anchor: bool = True) -> sqlite3.Connection:
         ensure_private_directory(self.path.parent)
         self._ensure_database_file()
         connection = sqlite3.connect(
@@ -182,8 +212,21 @@ class Database:
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 10000")
         connection.execute("PRAGMA synchronous = NORMAL")
+        if self._journal_mode == "truncate":
+            # Rollback-journal modes are per connection: SQLite reverts to
+            # DELETE when the connection closes, so a network mount needs this
+            # on every connection, not only during initialize().
+            try:
+                connection.execute("PRAGMA journal_mode = TRUNCATE")
+            except sqlite3.Error as exc:
+                logger.warning(
+                    "could not select TRUNCATE journal mode for {}: {}",
+                    self.path,
+                    exc,
+                )
         self._harden_files()
-        self._ensure_anchor()
+        if anchor:
+            self._ensure_anchor()
         return connection
 
     def _ensure_database_file(self) -> None:
