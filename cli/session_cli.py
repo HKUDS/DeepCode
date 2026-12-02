@@ -71,7 +71,7 @@ def _delete(args: argparse.Namespace) -> int:
     return 0
 
 
-def run(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="deepcode session",
         description="Manage canonical DeepCode conversation Sessions.",
@@ -93,6 +93,11 @@ def run(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print a machine-readable result.",
     )
+    return parser
+
+
+def run(argv: list[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "delete":
         return _delete(args)
