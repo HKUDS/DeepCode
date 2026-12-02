@@ -1059,6 +1059,29 @@ __all__ = [
 ]
 
 
+MEMORY_KINDS: tuple[str, ...] = (
+    "profile",
+    "preference",
+    "fact",
+    "task",
+    "interest",
+)
+
+_KIND_MARKER_RE = re.compile(r"^<!--\s*memory-kind:\s*(?P<kind>[a-z]+)\s*-->$")
+
+
+def _memory_kind(text: str) -> str | None:
+    """The typed kind marker on the first line, if present."""
+
+    first = text.splitlines()[0].strip() if text else ""
+    match = _KIND_MARKER_RE.match(first)
+    return match.group("kind") if match else None
+
+
+def _kind_marker(kind: str) -> str:
+    return f"<!-- memory-kind: {kind} -->"
+
+
 @tool_parameters(
     {
         "type": "object",
@@ -1076,6 +1099,14 @@ __all__ = [
             "content": {
                 "type": "string",
                 "description": "Text to write or append (for write/append).",
+            },
+            "kind": {
+                "type": "string",
+                "enum": list(MEMORY_KINDS),
+                "description": (
+                    "Optional memory kind: profile, preference, fact, task, "
+                    "or interest. Stored as a first-line marker."
+                ),
             },
         },
         "required": ["action"],
@@ -1097,7 +1128,8 @@ class MemoryTool(Tool):
         return (
             "Persistent notes that survive across sessions, stored under "
             ".deepcode/memory/. actions: list | read | write | append | "
-            "delete. Keep MEMORY.md as the index of what you know."
+            "delete. Optional kind tags a note as profile / preference / "
+            "fact / task / interest. Keep MEMORY.md as the index of what you know."
         )
 
     def _resolve(self, name: str) -> Path | None:
@@ -1110,12 +1142,26 @@ class MemoryTool(Tool):
         action = str(kwargs.get("action", "")).lower()
         name = kwargs.get("name") or ""
         content = kwargs.get("content") or ""
+        kind = str(kwargs.get("kind") or "").strip().lower()
+        if kind and kind not in MEMORY_KINDS:
+            return (
+                f"Error: invalid memory kind {kind!r}; use one of: "
+                f"{', '.join(MEMORY_KINDS)}."
+            )
 
         if action == "list":
             if not self._dir.is_dir():
                 return "(no memory yet)"
-            names = sorted(p.name for p in self._dir.iterdir() if p.is_file())
-            return "\n".join(names) if names else "(no memory yet)"
+            rows: list[str] = []
+            for path in sorted(p for p in self._dir.iterdir() if p.is_file()):
+                try:
+                    text = path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    rows.append(path.name)
+                    continue
+                note_kind = _memory_kind(text)
+                rows.append(f"{path.name} [{note_kind}]" if note_kind else path.name)
+            return "\n".join(rows) if rows else "(no memory yet)"
 
         target = self._resolve(name)
         if target is None:
@@ -1137,9 +1183,24 @@ class MemoryTool(Tool):
                 return "Error: content is required for write/append."
             try:
                 self._dir.mkdir(parents=True, exist_ok=True)
-                if action == "append" and target.is_file():
-                    existing = target.read_text(encoding="utf-8", errors="replace")
+                existing = (
+                    target.read_text(encoding="utf-8", errors="replace")
+                    if target.is_file()
+                    else ""
+                )
+                existing_kind = _memory_kind(existing)
+                if kind and existing_kind and kind != existing_kind:
+                    return (
+                        f"Error: memory {name} is tagged {existing_kind!r}, "
+                        f"not {kind!r}."
+                    )
+                if action == "append" and existing:
                     content = existing.rstrip() + "\n" + content
+                content_kind = _memory_kind(content)
+                if kind and content_kind and kind != content_kind:
+                    return f"Error: content is tagged {content_kind!r}, not {kind!r}."
+                if kind and content_kind is None:
+                    content = _kind_marker(kind) + "\n" + content
                 target.write_text(content, encoding="utf-8")
             except OSError as exc:
                 return f"Error: could not write memory {name}: {exc}"
