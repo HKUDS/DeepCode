@@ -8,7 +8,9 @@ Results are delivered through the parent's mailbox (injected into the next turn)
 
 Both tools share one :class:`~core.harness.agents.control.AgentControl`, created
 per top-level session. A spawned sub-agent is built without these tools, so
-delegation cannot recurse.
+delegation cannot recurse. A child spawned without an explicit ``tools``
+allowlist inherits the parent's tool face, so a restricted parent cannot grant
+its child a broader capability set.
 """
 
 from __future__ import annotations
@@ -16,7 +18,11 @@ from __future__ import annotations
 from typing import Any
 
 from core.agent_runtime.tools.base import Tool, tool_parameters
-from core.harness.agents.control import AgentControl, AgentLimitError
+from core.harness.agents.control import (
+    NATIVE_BACKEND,
+    AgentControl,
+    AgentLimitError,
+)
 
 
 def _parse_fork_turns(value: Any) -> str | int:
@@ -82,7 +88,8 @@ def _parse_fork_turns(value: Any) -> str | int:
                 "items": {"type": "string"},
                 "description": "Optional allowlist of tool names the "
                 'sub-agent may use (e.g. ["read_file", "grep"] for a '
-                "read-only reviewer). It can only narrow the standard set. "
+                "read-only reviewer). Defaults to this session's tool face; "
+                "it can only narrow that set, never widen it. "
                 "Native backend only.",
             },
             "output_schema": {
@@ -151,6 +158,15 @@ class SpawnAgentTool(Tool):
                     "sub-agent of capabilities it needs. Available: "
                     f"{', '.join(sorted(self._known_tools))}."
                 )
+        if backend == NATIVE_BACKEND and self._known_tools:
+            # A nil allowlist used to mean "the child's full standard registry",
+            # which could be broader than a restricted parent's face (agent
+            # preset, read-only session, ...). The child now inherits exactly
+            # the parent's tools unless the caller narrows them further.
+            if tools is None:
+                tools = sorted(self._known_tools)
+            else:
+                tools = [str(t) for t in tools if str(t) in self._known_tools]
         output_schema = kwargs.get("output_schema")
         if output_schema is not None and not isinstance(output_schema, dict):
             return "Error: 'output_schema' must be a JSON object."

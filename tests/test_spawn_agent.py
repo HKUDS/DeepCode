@@ -240,6 +240,58 @@ def test_spawn_tool_reports_limit(tmp_path):
     assert "Error:" in second and "wait_agent" in second
 
 
+def test_spawn_tool_defaults_to_the_parent_tool_face(tmp_path):
+    async def scenario():
+        ctrl = _HeldControl(str(tmp_path))
+        tool = SpawnAgentTool(ctrl, known_tools=("read", "grep"))
+        out = await tool.execute(name="child", task="look around", isolate=False)
+        sub = ctrl.get("child")
+        names = sub.tool_names if sub is not None else None
+        await ctrl.close()
+        return out, names
+
+    out, names = asyncio.run(scenario())
+    assert "Spawned child" in out
+    assert names == ("grep", "read")
+
+
+def test_spawn_tool_intersects_an_explicit_allowlist(tmp_path):
+    async def scenario():
+        ctrl = _HeldControl(str(tmp_path))
+        tool = SpawnAgentTool(ctrl, known_tools=("read", "grep", "bash"))
+        out = await tool.execute(
+            name="child",
+            task="read only",
+            isolate=False,
+            tools=["read"],
+        )
+        sub = ctrl.get("child")
+        names = sub.tool_names if sub is not None else None
+        await ctrl.close()
+        return out, names
+
+    out, names = asyncio.run(scenario())
+    assert "Spawned child" in out
+    assert names == ("read",)
+
+
+def test_spawn_tool_rejects_a_tool_outside_the_parent_face(tmp_path):
+    async def scenario():
+        ctrl = _HeldControl(str(tmp_path))
+        tool = SpawnAgentTool(ctrl, known_tools=("read", "grep"))
+        out = await tool.execute(
+            name="child",
+            task="run a command",
+            isolate=False,
+            tools=["bash"],
+        )
+        await ctrl.close()
+        return out
+
+    out = asyncio.run(scenario())
+    assert "Error: unknown tool name(s) bash" in out
+
+
 def test_wait_tool_returns_outcome(tmp_path):
     ctrl = _HeldControl(str(tmp_path))
     out = asyncio.run(WaitAgentTool(ctrl).execute(timeout_ms=2000))
