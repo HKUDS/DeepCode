@@ -18,7 +18,8 @@ docs/P1_SECURITY_BASE.md), adapted rather than copied:
   matches on both the permission name (usually the tool name) and an
   argument pattern (e.g. the bash command string or the target path), so
   ``{"bash": {"git push *": "ask", "*": "allow"}}`` is expressible. Later
-  rules override earlier ones.
+  rules override earlier ones for each command or path. A call touching
+  several commands or paths keeps the strictest decision.
 * **Three modes**: ``default`` (mutating tools ask), ``plan`` (mutating
   tools denied — read-only exploration), ``full_auto`` (rules only, no
   implicit ask; used by non-interactive workflows).
@@ -26,8 +27,8 @@ docs/P1_SECURITY_BASE.md), adapted rather than copied:
 Evaluation precedence (first decisive wins):
   1. sensitive-path protection          → DENY   (when enabled)
   2. canonical Read only upper bound    → DENY   (mutating tools)
-  3. explicit rule match (last-wins)    → its action
-  4. mode default for read-only vs mutating tools; where that default is
+  3. explicit rule match (last-wins per command/path) → its action
+  4. mode default for unmatched commands/paths; where that default is
      ``allow``, an optional risk evaluator may raise it to ``ask`` (never
      the other way)
 """
@@ -220,6 +221,54 @@ def _normalize_path(raw: str, cwd: str | None) -> str:
         return raw
 
 
+def _path_rule_forms(raw: str, cwd: str | None) -> set[str]:
+    """Lexical and symlink-resolved absolute spellings for a path rule probe."""
+    try:
+        expanded = os.path.expanduser(_strip_file_scheme(raw))
+        base = cwd or os.getcwd()
+        joined = expanded if os.path.isabs(expanded) else os.path.join(base, expanded)
+        forms = {os.path.abspath(joined), os.path.realpath(joined)}
+        return forms
+    except (OSError, ValueError):
+        return {raw}
+
+
+def _path_rule_matches(pattern: str, raw: str, cwd: str | None) -> bool:
+    """Compare relative rules below cwd, without matching cwd's own name."""
+    try:
+        expanded = os.path.expanduser(_strip_file_scheme(pattern))
+        paths = _path_rule_forms(raw, cwd)
+        if os.path.isabs(expanded):
+            return any(
+                fnmatch.fnmatch(path, rule)
+                for path in paths
+                for rule in _path_rule_forms(pattern, cwd)
+            )
+        base = os.path.abspath(cwd or os.getcwd())
+        real_base = os.path.realpath(base)
+        raw_path = os.path.expanduser(_strip_file_scheme(raw))
+        absolute = os.path.abspath(
+            raw_path if os.path.isabs(raw_path) else os.path.join(base, raw_path)
+        )
+        relative_paths = {
+            os.path.relpath(absolute, base),
+            os.path.relpath(os.path.realpath(absolute), real_base),
+        }
+        rules = {
+            os.path.normpath(expanded),
+            os.path.relpath(os.path.realpath(os.path.join(base, expanded)), real_base),
+        }
+        # A lexical spelling and a resolved alias may each match a relative
+        # rule. Neither includes an unrelated directory in the cwd prefix.
+        return any(
+            fnmatch.fnmatch(path, rule)
+            for path in relative_paths
+            for rule in rules
+        )
+    except (OSError, ValueError):
+        return fnmatch.fnmatch(raw, pattern)
+
+
 def is_sensitive_path(raw: str, cwd: str | None = None) -> bool:
     """Whether ``raw`` names a protected credential location.
 
@@ -368,6 +417,193 @@ def _shell_words(command: str) -> list[str]:
         except ValueError:
             pass
     return _SHELL_WORD_RE.findall(command)
+
+
+def _mask_command_substitutions(command: str) -> tuple[str, list[str]]:
+    """Keep executable substitutions, leaving single-quoted text literal."""
+    masked: list[str] = []
+    nested: list[str] = []
+    quote: str | None = None
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if char == "\\" and quote != "'" and index + 1 < len(command):
+            masked.append(command[index : index + 2])
+            index += 2
+            continue
+        if char in ("'", '"'):
+            if quote is None:
+                quote = char
+            elif quote == char:
+                quote = None
+        if quote != "'" and command.startswith("$(", index):
+            start = index + 2
+            level = 1
+            inner_quote: str | None = None
+            end = start
+            while end < len(command) and level:
+                current = command[end]
+                if current == "\\" and inner_quote != "'":
+                    end += 2
+                    continue
+                if current in ("'", '"'):
+                    if inner_quote is None:
+                        inner_quote = current
+                    elif inner_quote == current:
+                        inner_quote = None
+                elif inner_quote is None:
+                    if current == "(":
+                        level += 1
+                    elif current == ")":
+                        level -= 1
+                end += 1
+            if level == 0:
+                nested.append(command[start : end - 1])
+                masked.append("__substitution__")
+                index = end
+                continue
+        if quote != "'" and char == "`":
+            end = index + 1
+            while end < len(command):
+                if command[end] == "\\":
+                    end += 2
+                elif command[end] == "`":
+                    break
+                else:
+                    end += 1
+            if end < len(command):
+                nested.append(command[index + 1 : end])
+                masked.append("__substitution__")
+                index = end + 1
+                continue
+        masked.append(char)
+        index += 1
+    return "".join(masked), nested
+
+
+def _shell_c_operand(tokens: list[str]) -> str | None:
+    """Only shell options before a script operand may supply -c's command."""
+    index = 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--":
+            break
+        if token in ("--rcfile", "--init-file", "-o", "-O", "+o", "+O"):
+            index += 2
+            continue
+        if token.startswith("--"):
+            index += 1
+            continue
+        if token.startswith("-") and token != "-":
+            if "c" in token[1:]:
+                return tokens[index + 1] if index + 1 < len(tokens) else None
+            index += 1
+            continue
+        break
+    return None
+
+
+def _command_rule_forms(command: str, depth: int = 0) -> list[set[str]]:
+    """Return alternative spellings for each command that can run."""
+    masked, substitutions = _mask_command_substitutions(command)
+    words = _shell_words(masked)
+    segments: list[list[str]] = []
+    segment: list[str] = []
+    for word in words:
+        if (
+            word
+            and set(word) <= _SHELL_OPERATOR_CHARS
+            and any(ch in ";|&()\n" for ch in word)
+        ):
+            if segment:
+                segments.append(segment)
+                segment = []
+        else:
+            segment.append(word)
+    if segment:
+        segments.append(segment)
+
+    result: list[set[str]] = []
+    for segment in segments:
+        tokens = segment[:]
+        while tokens:
+            head = tokens[0]
+            if head in (
+                "!", "time", "if", "elif", "while", "until", "then", "do", "{", "}"
+            ):
+                tokens.pop(0)
+                if head == "time" and tokens and tokens[0] == "-p":
+                    tokens.pop(0)
+            elif head in ("<", ">", "<<", ">>", "<<<", "<>", ">&", "<&"):
+                tokens = tokens[2:]
+            elif (
+                len(tokens) > 2
+                and head.isdigit()
+                and tokens[1].startswith(("<", ">"))
+            ):
+                tokens = tokens[3:]
+            elif head == "env":
+                tokens.pop(0)
+                split_expansions = 0
+                while tokens:
+                    option = tokens[0]
+                    if option == "--":
+                        tokens.pop(0)
+                        break
+                    if (
+                        option in ("-S", "--split-string")
+                        and len(tokens) > 1
+                        and split_expansions < 2
+                    ):
+                        split_expansions += 1
+                        try:
+                            tokens = shlex.split(tokens[1]) + tokens[2:]
+                        except ValueError:
+                            tokens = tokens[2:]
+                    elif option in ("-S", "--split-string"):
+                        tokens = tokens[2:]
+                    elif option in ("-u", "-C", "--unset", "--chdir"):
+                        tokens = tokens[2:]
+                    elif option.startswith("-") or _ASSIGNMENT.fullmatch(option):
+                        tokens.pop(0)
+                    else:
+                        break
+            elif head == "command" and len(tokens) > 1 and tokens[1] in ("-v", "-V"):
+                break  # Query only; the following word is not executed.
+            elif head == "command":
+                tokens.pop(0)
+                if tokens and tokens[0] == "-p":
+                    tokens.pop(0)
+            elif head == "exec":
+                tokens.pop(0)
+                while tokens and tokens[0] in ("-c", "-l", "-a"):
+                    flag = tokens.pop(0)
+                    if flag == "-a" and tokens:
+                        tokens.pop(0)
+            elif head == "builtin" or _ASSIGNMENT.fullmatch(head):
+                tokens.pop(0)
+            else:
+                break
+        if not tokens:
+            continue
+        executable = tokens[0].replace("\\", "/").rsplit("/", 1)[-1]
+        result.append({" ".join([executable, *tokens[1:]])})
+        if depth < _NESTED_COMMAND_DEPTH and executable in (
+            "sh", "bash", "dash", "zsh"
+        ):
+            nested = _shell_c_operand(tokens)
+            if nested is not None:
+                result.extend(_command_rule_forms(nested, depth + 1))
+
+    if len(segments) == 1 and result:
+        result[0].add(command)
+    if depth < _NESTED_COMMAND_DEPTH:
+        for nested in substitutions:
+            result.extend(_command_rule_forms(nested, depth + 1))
+    return result or [{command}]
+
+
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z_0-9]*=.*")
 
 
 def _shell_operands(command: str, depth: int = 0) -> Iterable[str]:
@@ -780,88 +1016,95 @@ class PermissionEngine:
         )
 
         argument = self._argument_string(tool_name, arguments)
-        matched: PermissionRule | None = None
-        for rule in self.rules:  # last match wins
-            if rule.matches(tool_name, argument):
-                matched = rule
-        if matched is not None:
-            if (
-                matched.action is not PermissionDecision.DENY
-                and symlink_alias is not None
-            ):
-                # An allow rule must not let the link through unasked, and an
-                # ask rule's own reason would hide the target it reaches.
-                return self._apply_approval_policy(
-                    PermissionDecision.ASK,
-                    self._alias_reason(symlink_alias),
-                )
-            if matched.action is PermissionDecision.ALLOW and hook_config is not None:
-                return self._apply_approval_policy(
-                    PermissionDecision.ASK,
-                    (
-                        f"Writing '{hook_config}' requires confirmation: hook "
-                        "handlers run commands in a later session"
-                    ),
-                )
-            rule = f"{matched.permission} {matched.pattern}"
-            if matched.action is PermissionDecision.ASK:
-                reason = f"Your permission rule `{rule}` asks before this runs."
-            elif matched.action is PermissionDecision.DENY:
-                reason = f"Blocked by your permission rule `{rule}`."
-            else:
-                reason = f"Allowed by your permission rule `{rule}`."
-            return self._apply_approval_policy(matched.action, reason)
+        if _is_shell_tool(tool_name):
+            probes = [(forms, False) for forms in _command_rule_forms(argument)]
+        else:
+            paths = self._candidate_paths(arguments)
+            probes = (
+                [({path}, True) for path in paths]
+                if paths
+                else [({argument}, False)]
+            )
 
         if self.mode is PermissionMode.PLAN:
-            if read_only:
-                return self._mode_default_allow(
-                    tool_name,
-                    arguments,
-                    "plan mode: read-only tool allowed",
-                    symlink_alias=symlink_alias,
-                )
-            return (
-                PermissionDecision.DENY,
-                "plan mode: mutating tools are denied; only read-only "
-                "exploration is permitted until the plan is approved.",
+            default_action = (
+                PermissionDecision.ALLOW if read_only else PermissionDecision.DENY
             )
-        if self.mode is PermissionMode.FULL_AUTO:
-            if symlink_alias is not None:
-                return self._apply_approval_policy(
-                    PermissionDecision.ASK,
-                    self._alias_reason(symlink_alias),
-                )
-            if hook_config is not None:
-                return self._apply_approval_policy(
-                    PermissionDecision.ASK,
-                    (
-                        f"Writing '{hook_config}' requires confirmation: hook "
-                        "handlers run commands in a later session"
-                    ),
-                )
-            return self._mode_default_allow(
-                tool_name, arguments, "full_auto mode: no implicit gate"
+            default_reason = (
+                "plan mode: read-only tool allowed"
+                if read_only
+                else "plan mode: mutating tools are denied; only read-only "
+                "exploration is permitted until the plan is approved."
             )
-        # DEFAULT
-        if read_only:
-            return self._mode_default_allow(
-                tool_name,
-                arguments,
-                "default mode: read-only tool allowed",
-                symlink_alias=symlink_alias,
-            )
-        # Ask mode is where the prompt is shown, so it is where a hidden
-        # target must be named: otherwise the operator approves "cp video.mp4"
-        # without ever seeing that the write lands on .env.
+        elif self.mode is PermissionMode.FULL_AUTO:
+            default_action = PermissionDecision.ALLOW
+            default_reason = "full_auto mode: no implicit gate"
+        elif read_only:
+            default_action = PermissionDecision.ALLOW
+            default_reason = "default mode: read-only tool allowed"
+        else:
+            default_action = PermissionDecision.ASK
+            default_reason = confirmation_reason(tool_name)
+
+        priority = {
+            PermissionDecision.ALLOW: 0,
+            PermissionDecision.ASK: 1,
+            PermissionDecision.DENY: 2,
+        }
+        decision = PermissionDecision.ALLOW
+        reason = default_reason
+        used_default = False
+        for forms, is_path in probes:
+            matched: PermissionRule | None = None
+            for rule in self.rules:  # last match wins within this one command/path
+                if not fnmatch.fnmatch(tool_name, rule.permission):
+                    continue
+                if is_path:
+                    matches = any(
+                        _path_rule_matches(rule.pattern, path, self.cwd)
+                        for path in forms
+                    )
+                else:
+                    matches = any(fnmatch.fnmatch(form, rule.pattern) for form in forms)
+                if matches:
+                    matched = rule
+            if matched is None:
+                action = default_action
+                item_reason = default_reason
+                used_default = True
+            else:
+                action = matched.action
+                rule = f"{matched.permission} {matched.pattern}"
+                item_reason = {
+                    PermissionDecision.ALLOW: f"Allowed by your permission rule `{rule}`.",
+                    PermissionDecision.ASK: f"Your permission rule `{rule}` asks before this runs.",
+                    PermissionDecision.DENY: f"Blocked by your permission rule `{rule}`.",
+                }[action]
+            if priority[action] > priority[decision] or (
+                priority[action] == priority[decision] and matched is not None
+            ):
+                decision, reason = action, item_reason
+
+        if decision is PermissionDecision.DENY:
+            return self._apply_approval_policy(decision, reason)
         if symlink_alias is not None:
             return self._apply_approval_policy(
                 PermissionDecision.ASK,
                 self._alias_reason(symlink_alias),
             )
-        return self._apply_approval_policy(
-            PermissionDecision.ASK,
-            confirmation_reason(tool_name),
-        )
+        if decision is PermissionDecision.ASK:
+            return self._apply_approval_policy(decision, reason)
+        if hook_config is not None:
+            return self._apply_approval_policy(
+                PermissionDecision.ASK,
+                (
+                    f"Writing '{hook_config}' requires confirmation: hook "
+                    "handlers run commands in a later session"
+                ),
+            )
+        if used_default:
+            return self._mode_default_allow(tool_name, arguments, reason)
+        return self._apply_approval_policy(decision, reason)
 
     def _mode_default_allow(
         self,

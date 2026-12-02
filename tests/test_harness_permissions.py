@@ -443,6 +443,229 @@ def test_two_dimensional_bash_rule():
     assert _decide(engine, "execute_bash", command="git push origin main") is ASK
 
 
+def test_path_rules_match_canonical_paths_and_symlink_aliases(tmp_path):
+    secret = tmp_path / "secret"
+    secret.mkdir()
+    target = secret / "note.txt"
+    target.write_text("private")
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(secret, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"cannot create symlink here: {exc}")
+    engine = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        cwd=str(tmp_path),
+        rules=[PermissionRule("*", str(target), DENY)],
+    )
+    for path in (
+        "./secret/note.txt",
+        str(tmp_path) + "//secret//note.txt",
+        "secret/../secret/note.txt",
+        "alias/note.txt",
+    ):
+        assert _decide(engine, "read", file_path=path) is DENY, path
+        assert _decide(engine, "write", file_path=path) is DENY, path
+    alias_rule = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        cwd=str(tmp_path),
+        rules=[PermissionRule("read", str(alias / "note.txt"), ASK)],
+    )
+    assert _decide(alias_rule, "read", file_path=str(target)) is ASK
+
+
+def test_path_rule_globs_and_ask_survive_normalization(tmp_path):
+    engine = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        cwd=str(tmp_path),
+        rules=[PermissionRule("write", "src/*.py", ASK)],
+    )
+    assert _decide(engine, "write", file_path="./src/../src/main.py") is ASK
+    assert _decide(engine, "write", file_path="other/main.py") is ALLOW
+
+
+@pytest.mark.parametrize(
+    "command",
+    (
+        "/usr/bin/touch canary.txt",
+        "\\touch canary.txt",
+        "t'o'uch canary.txt",
+        "env FOO=1 touch canary.txt",
+        "FOO=1 touch canary.txt",
+        "true && touch canary.txt",
+        "true; touch canary.txt",
+        "(touch canary.txt)",
+        "sh -c 'touch canary.txt'",
+    ),
+)
+def test_command_rules_check_common_shell_spellings(command):
+    engine = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        rules=[PermissionRule("bash", "touch *", DENY)],
+    )
+    assert _decide(engine, "bash", command=command) is DENY
+
+
+def test_command_rule_keeps_whole_line_globs_and_quoted_arguments():
+    engine = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        rules=[
+            PermissionRule("bash", "git push*", ASK),
+            PermissionRule("bash", "touch *", DENY),
+        ],
+    )
+    assert _decide(engine, "bash", command="git push origin main") is ASK
+    assert _decide(engine, "bash", command="echo 'touch canary.txt'") is ALLOW
+
+
+@pytest.mark.parametrize(
+    "command", ("git push --force && npm test", "npm test && git push --force")
+)
+@pytest.mark.parametrize("push_action", (DENY, ASK))
+def test_compound_commands_keep_the_strictest_rule(command, push_action):
+    engine = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        rules=[
+            PermissionRule("bash", "git push*", push_action),
+            PermissionRule("bash", "npm test*", ALLOW),
+        ],
+    )
+    assert _decide(engine, "bash", command=command) is push_action
+
+
+def test_unmatched_compound_command_uses_mode_default():
+    engine = PermissionEngine(
+        mode=PermissionMode.DEFAULT,
+        rules=[PermissionRule("bash", "npm test*", ALLOW)],
+    )
+    assert _decide(engine, "bash", command="git push && npm test") is ASK
+
+
+@pytest.mark.parametrize(
+    "command, expected",
+    (
+        ("bash --norc -c 'touch x'", DENY),
+        ("bash --rcfile ./rc -c 'touch x'", DENY),
+        ("bash ./script.sh -c 'touch x'", ALLOW),
+        ("env -u FOO touch x", DENY),
+        ("env -C dir touch x", DENY),
+        ("env -S 'touch x'", DENY),
+        ("command -p touch x", DENY),
+        ("command -v touch x", ALLOW),
+        ("command -V touch x", ALLOW),
+        ("exec -c touch x", DENY),
+        ("exec -a x touch y", DENY),
+        ("> out touch x", DENY),
+        ("! touch x", DENY),
+        ("time touch x", DENY),
+        ("{ touch x; }", DENY),
+        ("true; then touch x", DENY),
+        ("true; do touch x", DENY),
+        ("echo '$(touch x)'", ALLOW),
+        ("echo then touch x", ALLOW),
+        ("echo do touch x", ALLOW),
+        ('echo "$(touch x)"', DENY),
+        ("echo `touch x`", DENY),
+    ),
+)
+def test_shell_rule_parsing_boundaries(command, expected):
+    engine = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        rules=[PermissionRule("bash", "touch *", DENY)],
+    )
+    assert _decide(engine, "bash", command=command) is expected
+
+
+def test_relative_path_glob_does_not_match_cwd_name(tmp_path):
+    workspace = tmp_path / "secret" / "workspace"
+    workspace.mkdir(parents=True)
+    engine = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        cwd=str(workspace),
+        rules=[PermissionRule("write", "*secret*", DENY)],
+    )
+    assert _decide(engine, "write", file_path="main.py") is ALLOW
+    assert _decide(engine, "write", file_path="secret/main.py") is DENY
+
+
+def test_patch_combines_denied_and_allowed_files(tmp_path):
+    patch = (
+        "*** Begin Patch\n"
+        "*** Add File: blocked.txt\n+no\n"
+        "*** Add File: src/main.py\n+ok\n"
+        "*** End Patch"
+    )
+    engine = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        cwd=str(tmp_path),
+        rules=[
+            PermissionRule("apply_patch", "blocked.txt", DENY),
+            PermissionRule("apply_patch", "src/*.py", ALLOW),
+        ],
+    )
+    assert _decide(engine, "apply_patch", patch=patch) is DENY
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    (
+        {"paths": ["blocked.txt", "src/main.py"]},
+        {"source": "blocked.txt", "destination": "src/main.py"},
+        {"file": "blocked.txt", "dir": "src"},
+    ),
+)
+def test_path_aliases_keep_denied_target_with_allowed_target(tmp_path, arguments):
+    engine = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        cwd=str(tmp_path),
+        rules=[
+            PermissionRule("mcp_files", "blocked.txt", DENY),
+            PermissionRule("mcp_files", "src*", ALLOW),
+        ],
+    )
+    assert _decide(engine, "mcp_files", **arguments) is DENY
+
+
+def test_unmatched_path_uses_mode_default(tmp_path):
+    engine = PermissionEngine(
+        mode=PermissionMode.DEFAULT,
+        cwd=str(tmp_path),
+        rules=[PermissionRule("mcp_files", "src*", ALLOW)],
+    )
+    assert _decide(engine, "mcp_files", paths=["blocked.txt", "src/main.py"]) is ASK
+
+
+@pytest.mark.parametrize(
+    "directive", ("Add File", "Update File", "Delete File", "Move to")
+)
+def test_patch_path_rules_check_each_file_directive(tmp_path, directive):
+    target = tmp_path / "blocked.txt"
+    patch = f"*** Begin Patch\n*** {directive}: ./blocked.txt\n*** End Patch"
+    engine = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        cwd=str(tmp_path),
+        rules=[PermissionRule("*", str(target), DENY)],
+    )
+    assert _decide(engine, "apply_patch", patch=patch) is DENY
+    assert _decide(engine, "write", file_path="./blocked.txt") is DENY
+    assert _decide(engine, "bash", command=f"cat {target}") is ALLOW
+
+
+def test_patch_path_rules_check_later_files_too(tmp_path):
+    patch = (
+        "*** Begin Patch\n"
+        "*** Add File: allowed.txt\n+ok\n"
+        "*** Add File: blocked.txt\n+no\n"
+        "*** End Patch"
+    )
+    engine = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        cwd=str(tmp_path),
+        rules=[PermissionRule("apply_patch", str(tmp_path / "blocked.txt"), ASK)],
+    )
+    assert _decide(engine, "apply_patch", patch=patch) is ASK
+
+
 def test_last_match_wins():
     engine = PermissionEngine(
         mode=PermissionMode.DEFAULT,
