@@ -151,10 +151,6 @@ def main():
             from cli.session_cli import run as session_run
 
             raise SystemExit(session_run(sys.argv[2:]))
-        elif sys.argv[1] in {"approval", "approvals"}:
-            from cli.approvals_cli import run as approvals_run
-
-            raise SystemExit(approvals_run(sys.argv[2:]))
         elif sys.argv[1] in {"chat", "tui"}:
             from cli.tui.app import main as tui_main
 
@@ -175,6 +171,10 @@ def main():
             from cli.automation_cli import run as automation_run
 
             raise SystemExit(automation_run(sys.argv[2:]))
+        elif sys.argv[1] in {"approval", "approvals"}:
+            from cli.approvals_cli import run as approvals_run
+
+            raise SystemExit(approvals_run(sys.argv[2:]))
         elif sys.argv[1] in ["--help", "-h", "help"]:
             print_banner()
 
