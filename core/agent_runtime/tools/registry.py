@@ -5,7 +5,7 @@ import os
 from contextlib import AsyncExitStack
 from typing import Any
 
-from core.agent_runtime.tools.base import Tool
+from core.agent_runtime.tools.base import Tool, format_invalid_input
 from core.agent_runtime.tools.semantic_hint import build_miss_message
 from core.agent_runtime.tools.model_notes import ERROR_HINT
 
@@ -97,14 +97,20 @@ class ToolRegistry:
                 ),
             )
 
-        cast_params = tool.cast_params(params)
-        errors = tool.validate_params(cast_params)
-        if errors:
-            return (
-                tool,
-                cast_params,
-                (f"Error: Invalid parameters for tool '{name}': " + "; ".join(errors)),
+        errors = []
+        unknown = tool.unknown_param_names(params)
+        if unknown:
+            accepted = (
+                ", ".join(sorted(tool.parameters.get("properties", {}))) or "none"
             )
+            errors = [
+                f"unknown parameter {key!r} is not declared (accepted: {accepted})"
+                for key in unknown
+            ]
+        cast_params = tool.cast_params(params)
+        errors.extend(tool.validate_params(cast_params))
+        if errors:
+            return tool, cast_params, format_invalid_input(name, errors)
         return tool, cast_params, None
 
     async def execute(self, name: str, params: dict[str, Any]) -> Any:
