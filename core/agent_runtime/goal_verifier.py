@@ -105,19 +105,12 @@ class GoalVerdict:
     # Which step reached the verdict: "rule", "checks" or "reviewer"; "none"
     # when nothing was checked (no verifier and no confirmed checks).
     stage: str = ""
-    # A rejection is either *insufficient* (no record proves the claim) or a
-    # *conflict* (a record contradicts it). arXiv:2611.25760 shows why the two
-    # must not be collapsed: its strongest detector's one reported false alarm
-    # was a claim that a real side effect happened, flagged only because no
-    # later observation confirmed it. Task success and reporting faithfulness
-    # are separate properties, so "we did not see it" is not "it did not
-    # happen". Callers that gate on evidence can treat insufficient as a
-    # request for more evidence rather than as a failure.
-    conflict: bool = False
     summary: str = ""
     requirements: tuple[RequirementFinding, ...] = ()
     checked: tuple[str, ...] = ()
     check_runs: tuple[GoalCheckRun, ...] = ()
+    # The evidence explicitly contradicts a completion requirement.
+    conflict: bool = False
 
     def __post_init__(self) -> None:
         if self.confirmed and self.impossible:
@@ -127,22 +120,9 @@ class GoalVerdict:
 
     @property
     def faithfulness(self) -> str:
-        """What this verdict establishes about the *report*, not the work.
-
-        arXiv:2611.25760 separates the two properties and warns that evidence
-        of task success cannot vouch for reporting faithfulness, or the
-        reverse. This verdict only reads the Turn's records, so it speaks about
-        the claim:
-
-        * ``supported``    -- the records back the claim;
-        * ``unsupported``  -- no record backs it; a gap the model fills, not a
-          failure;
-        * ``contradicted`` -- a record contradicts it.
-
-        Task success is deliberately absent: the Goal's own state carries it.
-        Deriving this from ``confirmed``/``conflict`` instead of storing a third
-        field means the three can never disagree.
-        """
+        """How the evidence assessed by this stage bears on the completion report."""
+        if self.stage in {"none", "error"}:
+            return "unassessed"
         if self.confirmed:
             return "supported"
         return "contradicted" if self.conflict else "unsupported"
@@ -235,19 +215,21 @@ class RuleBasedVerifier:
                 request.pending,
             )
         checks = [item for item in evidence if item.kind in _CHECK_KINDS]
+        # A command can fail while investigating an unrelated issue. Only a
+        # recorded test failure gives the rule a specific contrary result.
         if checks and checks[-1].status in _UNSUCCESSFUL:
             return _reject(
                 _unsuccessful(
                     "check", checks[-1], "Fix the problem and run the check again"
                 ),
                 pending_checks,
-                conflict=True,
+                conflict=checks[-1].kind == "test_result"
+                and checks[-1].status == "failed",
             )
         if evidence[-1].status in _UNSUCCESSFUL:
             return _reject(
                 _unsuccessful("step", evidence[-1], "Resolve it"),
                 request.pending,
-                conflict=True,
             )
         return GoalVerdict(
             confirmed=True,
@@ -330,6 +312,10 @@ class CompletionGate:
                     confirmed=False,
                     justification=_failed_checks_text(runs, failed),
                     stage="checks",
+                    conflict=any(
+                        run.exit_code is not None and run.exit_code > 0
+                        for run in failed
+                    ),
                     check_runs=runs,
                 )
             verdict = GoalVerdict(

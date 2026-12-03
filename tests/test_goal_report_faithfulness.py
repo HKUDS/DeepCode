@@ -45,7 +45,7 @@ async def test_failed_check_is_a_conflict() -> None:
         _request(
             evidence=(
                 GoalEvidenceItem(
-                    kind="command_execution",
+                    kind="test_result",
                     status="failed",
                     summary="pytest -q exited 1",
                 ),
@@ -111,7 +111,7 @@ async def test_faithfulness_is_derived_for_all_three_states() -> None:
         _request(evidence=(GoalEvidenceItem("command_execution", "succeeded", "ok"),))
     )
     contradicted = await RuleBasedVerifier()(
-        _request(evidence=(GoalEvidenceItem("command_execution", "failed", "boom"),))
+        _request(evidence=(GoalEvidenceItem("test_result", "failed", "tests failed"),))
     )
     unsupported = await RuleBasedVerifier()(_request(evidence=()))
 
@@ -143,3 +143,27 @@ def test_review_record_without_a_verdict_says_unassessed() -> None:
         problem="the verifier could not run",
     )
     assert record["faithfulness"] == "unassessed"
+
+
+@pytest.mark.parametrize(
+    ("kind", "status"),
+    [
+        ("command_execution", "declined"),
+        ("tool_call", "declined"),
+        ("command_execution", "failed"),
+        ("tool_call", "failed"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_inconclusive_step_still_rejects_completion(kind, status):
+    verdict = await RuleBasedVerifier()(
+        _request(evidence=(GoalEvidenceItem(kind, status, "lookup"),))
+    )
+    assert not verdict.confirmed
+    assert verdict.faithfulness == "unsupported"
+
+
+@pytest.mark.parametrize("stage", ["none", "error"])
+def test_skipped_or_failed_verifier_does_not_grade_the_report(stage):
+    verdict = GoalVerdict(confirmed=stage == "none", justification="", stage=stage)
+    assert verdict.faithfulness == "unassessed"
