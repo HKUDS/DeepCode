@@ -163,6 +163,30 @@ def test_edited_policy_is_picked_up(
     assert forbid_reason("git push") is not None
 
 
+def test_active_policy_warns_once_about_prompt_and_keeps_forbid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    policy = tmp_path / "mixed.toml"
+    policy.write_text(
+        BASIC
+        + """
+[[rule]]
+pattern = ["echo", "blocked"]
+decision = "forbid"
+match = [["echo", "blocked"]]
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(exec_policy.POLICY_ENV, str(policy))
+    assert screen_all("echo blocked") is not None
+    assert screen_all("echo hello") is None
+    notices = [
+        message for message in caplog.messages if "do not request approval" in message
+    ]
+    assert len(notices) == 1
+    assert str(policy) in notices[0]
+
+
 def test_shallow_screen_honours_forbid_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

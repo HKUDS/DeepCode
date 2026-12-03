@@ -15,8 +15,8 @@ so a rule that over- or under-matches fails at load rather than in production::
 
     [[rule]]
     pattern = ["git", ["push", "pull"]]
-    decision = "prompt"
-    justification = "Network side effects; confirm before touching a remote."
+    decision = "forbid"
+    justification = "Remote updates must go through the release pipeline."
     match = [["git", "push"], "git pull --rebase"]
     not_match = [["git", "status"]]
 
@@ -32,8 +32,9 @@ Scope and honesty boundaries:
 * The shallow screen (:func:`core.harness.command_guard.screen_all`) consults
   this module for ``forbid`` only. A policy can therefore *add* a block but can
   never *remove* one: an ``allow`` rule does not override the built-in
-  destructive-command screen. The ``prompt`` tier is returned by
-  :func:`evaluate` for the permission layer to consume.
+  destructive-command screen. The evaluator recognizes
+  ``prompt``, but the shell does not request approval for it yet. Loading an
+  active policy containing that decision emits an operator warning.
 * A command that cannot be tokenised yields no decision; it is left to the
   sandbox, exactly like an unparseable command in ``command_guard``.
 * Loading is opt-in via the ``DEEPCODE_EXEC_POLICY`` environment variable
@@ -43,6 +44,7 @@ Scope and honesty boundaries:
 
 from __future__ import annotations
 
+import logging
 import os
 import shlex
 import tomllib
@@ -298,6 +300,12 @@ def active_policy() -> tuple[PrefixRule, ...]:
         rules = load_policy_file(path)
     except ExecPolicyError:
         return ()
+    if any(rule.decision == PROMPT for rule in rules):
+        logging.getLogger(__name__).warning(
+            "%s contains exec policy 'prompt' rules. They do not request approval "
+            "in this version. Use 'forbid' for commands that must be blocked.",
+            path,
+        )
     _CACHE.clear()
     _CACHE[key] = rules
     return rules
