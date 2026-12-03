@@ -97,17 +97,16 @@ class ToolRegistry:
                 ),
             )
 
-        props = (tool.parameters or {}).get("properties", {})
-        accepted = ", ".join(sorted(props)) if props else "none (free-form)"
-        # Unknown keys are reported, never silently dropped. A drop teaches the
-        # caller nothing, so the same malformed call comes back; naming the key
-        # next to what the tool does accept ends the loop in one turn. They are
-        # listed first because a stray key is the likeliest root cause when a
-        # required field also looks missing.
-        errors = [
-            f"unknown parameter {key!r} is not declared (accepted: {accepted})"
-            for key in tool.unknown_param_names(params)
-        ]
+        errors = []
+        unknown = tool.unknown_param_names(params)
+        if unknown:
+            accepted = (
+                ", ".join(sorted(tool.parameters.get("properties", {}))) or "none"
+            )
+            errors = [
+                f"unknown parameter {key!r} is not declared (accepted: {accepted})"
+                for key in unknown
+            ]
         cast_params = tool.cast_params(params)
         errors.extend(tool.validate_params(cast_params))
         if errors:

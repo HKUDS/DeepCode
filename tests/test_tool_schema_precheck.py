@@ -4,9 +4,8 @@ The pre-check itself predates this file — ``prepare_call`` already refused a
 call that failed ``validate_params`` and returned before ``execute``. What these
 tests pin is the two things it did not do:
 
-1. **Report unknown keys instead of dropping them.** ``_cast_object`` discarded
-   anything the schema had not declared, so a caller that invented a field got
-   a normal-looking success and repeated the same mistake. (Measured cause of a
+1. **Report unknown keys before dispatch.** Tools accepting arbitrary keyword
+   arguments could silently ignore a field their schema had never declared. (Measured cause of a
    documented 20-turn loop sending an undeclared ``justification``.)
 2. **Say that nothing ran.** A bare field list is indistinguishable from a
    partial execution to a model choosing its recovery.

@@ -367,24 +367,18 @@ class Tool(ABC):
         )
 
     def unknown_param_names(self, params: dict[str, Any]) -> list[str]:
-        """Keys the caller sent that the tool's schema never declared.
+        """Report extra top-level names on a tool with a closed parameter set.
 
-        Mirrors :meth:`_cast_object`'s escape hatches exactly — a schema with
-        no declared ``properties``, or one that opts into
-        ``"additionalProperties": true``, accepts anything, so nothing is
-        unknown. Everywhere else ``_cast_object`` drops the key, and a silent
-        drop is how a caller keeps making the same malformed call: it never
-        learns the argument was ignored. Naming the keys here is what lets
-        ``prepare_call`` report them instead of dropping them.
+        Native tools with named parameters default to a closed set. An open
+        schema or a schema that validates names by pattern owns its own extras.
         """
-
         if not isinstance(params, dict):
             return []
         schema = self.parameters or {}
         props = schema.get("properties", {})
-        if not props:
+        if schema.get("additionalProperties", not props) is not False:
             return []
-        if schema.get("additionalProperties", False) is True:
+        if schema.get("patternProperties"):
             return []
         return [key for key in params if key not in props]
 
