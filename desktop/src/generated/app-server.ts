@@ -2143,6 +2143,10 @@ export interface GoalReview {
    */
   stage: "rule" | "checks" | "reviewer" | "error" | "other";
   result: "passed" | "rejected" | "impossible" | "unavailable";
+  /**
+   * How the review evidence bears on the completion report. Older reviews may omit this field.
+   */
+  faithfulness?: "supported" | "unsupported" | "contradicted" | "unassessed";
   justification: string;
   summary: string;
   requirements: GoalReviewRequirement[];
