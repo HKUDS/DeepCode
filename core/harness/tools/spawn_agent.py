@@ -15,6 +15,7 @@ its child a broader capability set.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Collection
 from typing import Any
 
 from core.agent_runtime.tools.base import Tool, tool_parameters
@@ -111,14 +112,16 @@ class SpawnAgentTool(Tool):
         self,
         control: AgentControl,
         *,
-        known_tools: tuple[str, ...] = (),
+        known_tools: tuple[str, ...] | Callable[[], Collection[str]] = (),
     ):
         self._control = control
         # The parent's tool vocabulary, used to fail a `tools` allowlist that
         # names nothing real. Verified live: an allowlist of ["read_file"]
         # (the tool is called "read") silently produced a tool-less child
         # that invented its answer instead of reading anything.
-        self._known_tools = frozenset(known_tools)
+        self._known_tools = (
+            known_tools if callable(known_tools) else frozenset(known_tools) or None
+        )
 
     @property
     def name(self) -> str:
@@ -149,24 +152,20 @@ class SpawnAgentTool(Tool):
         tools = kwargs.get("tools")
         if tools is not None and not isinstance(tools, (list, tuple)):
             return "Error: 'tools' must be an array of tool names."
-        if tools and self._known_tools:
-            unknown = [str(t) for t in tools if str(t) not in self._known_tools]
+        known_tools = (
+            self._known_tools() if callable(self._known_tools) else self._known_tools
+        )
+        if tools and known_tools is not None:
+            unknown = [str(t) for t in tools if str(t) not in known_tools]
             if unknown:
                 return (
                     f"Error: unknown tool name(s) {', '.join(unknown)} in "
                     "'tools' — the allowlist would silently strip the "
                     "sub-agent of capabilities it needs. Available: "
-                    f"{', '.join(sorted(self._known_tools))}."
+                    f"{', '.join(sorted(known_tools))}."
                 )
-        if backend == NATIVE_BACKEND and self._known_tools:
-            # A nil allowlist used to mean "the child's full standard registry",
-            # which could be broader than a restricted parent's face (agent
-            # preset, read-only session, ...). The child now inherits exactly
-            # the parent's tools unless the caller narrows them further.
-            if tools is None:
-                tools = sorted(self._known_tools)
-            else:
-                tools = [str(t) for t in tools if str(t) in self._known_tools]
+        if backend == NATIVE_BACKEND and tools is None and known_tools is not None:
+            tools = sorted(known_tools)
         output_schema = kwargs.get("output_schema")
         if output_schema is not None and not isinstance(output_schema, dict):
             return "Error: 'output_schema' must be a JSON object."

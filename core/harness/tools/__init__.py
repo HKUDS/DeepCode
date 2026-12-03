@@ -13,6 +13,8 @@ These are pure mechanism: file I/O + the permission/sandbox seams from P1.
 :class:`~core.events.session.AgentSession` can consume.
 """
 
+from collections.abc import Callable, Collection
+
 from core.domain.execution_security import (
     ExecutionAccessPreset,
     ExecutionSecurityProfile,
@@ -56,6 +58,7 @@ def default_coding_tools(
     skill_runtime=None,
     ask_user=None,
     agent_control=None,
+    parent_tool_names: Callable[[], Collection[str]] | None = None,
     goal_runtime=None,
     execution_security_profile: ExecutionSecurityProfile | None = None,
     read_only_workspace: bool = False,
@@ -166,23 +169,32 @@ def default_coding_tools(
         )
         if skill_registry:
             tools.append(SkillTool(skill_registry))
+    # These tools are installed only on the owning session. Native children
+    # build their own registry and have no user-input, delegation or goal host.
+    session_tools = []
     if ask_user is not None:
-        tools.append(RequestUserInputTool(ask_user))
+        session_tools.append(RequestUserInputTool(ask_user))
     if agent_control is not None:
-        # The parent's tool names are the vocabulary for spawn_agent's
-        # `tools` allowlist: a child is built with (almost) the same set, so
-        # validating against them at spawn catches a misspelled name before
-        # it silently strips the child of the very tool it needed.
-        known_tool_names = tuple(tool.name for tool in tools)
-        tools.append(SpawnAgentTool(agent_control, known_tools=known_tool_names))
-        tools.append(WaitAgentTool(agent_control))
-        tools.append(ListAgentsTool(agent_control))
-        tools.append(InterruptAgentTool(agent_control))
-        tools.append(SendMessageTool(agent_control))
+
+        def delegatable_tool_names() -> set[str]:
+            names = set(registry.tool_names)
+            if parent_tool_names is not None:
+                names.intersection_update(parent_tool_names())
+            return names.difference(tool.name for tool in session_tools)
+
+        session_tools.extend(
+            (
+                SpawnAgentTool(agent_control, known_tools=delegatable_tool_names),
+                WaitAgentTool(agent_control),
+                ListAgentsTool(agent_control),
+                InterruptAgentTool(agent_control),
+                SendMessageTool(agent_control),
+            )
+        )
     if goal_runtime is not None:
-        tools.append(GetGoalTool(goal_runtime))
-        tools.append(UpdateGoalTool(goal_runtime))
-        tools.append(ProposeGoalChecksTool(goal_runtime))
-    for tool in tools:
+        session_tools.append(GetGoalTool(goal_runtime))
+        session_tools.append(UpdateGoalTool(goal_runtime))
+        session_tools.append(ProposeGoalChecksTool(goal_runtime))
+    for tool in (*tools, *session_tools):
         registry.register(tool)
     return registry

@@ -453,6 +453,58 @@ def test_build_wires_callable_history_provider(tmp_path, monkeypatch):
     assert isinstance(ctrl._fork_history("all"), list)  # would raise before the fix
 
 
+@pytest.mark.parametrize(
+    ("requested", "expected"),
+    [(None, {"read", "code"}), (["read"], {"read"}), (["glob"], None)],
+)
+def test_spawn_respects_the_parent_preset_and_late_registered_tools(
+    tmp_path, monkeypatch, requested, expected
+):
+    from types import SimpleNamespace
+
+    from core import agent_setup
+    from core.agent_presets import AgentPresetSnapshot
+    from core.events import AgentSession, Event, TaskComplete
+
+    profile = SimpleNamespace(model="test-model")
+    monkeypatch.setattr(
+        agent_setup, "get_workflow_provider", lambda **_: (object(), profile)
+    )
+    child_tools = []
+
+    async def record_tools(child, _op):
+        child_tools.append(set(child.visible_tool_names()))
+        yield Event("1", TaskComplete("done", "completed"))
+
+    monkeypatch.setattr(AgentSession, "run_stream", record_tools)
+
+    async def scenario():
+        preset = AgentPresetSnapshot(id="reader", tools=("read", "code", "spawn_agent"))
+        session, _, _ = agent_setup.build_agent_session(
+            workspace=str(tmp_path),
+            runtime=SimpleNamespace(config=object()),
+            allow_spawn=True,
+            tool_filter=preset.tool_filter(),
+        )
+        try:
+            args = {"name": "child", "task": "summarize", "isolate": False}
+            if requested is not None:
+                args["tools"] = requested
+            result = await session._tools.execute("spawn_agent", args)
+            child = session._agent_control.get("child")
+            if expected is None:
+                assert child is None
+                assert "unknown tool name(s) glob" in result
+            else:
+                assert child is not None, result
+                await asyncio.wait_for(child.settled.wait(), timeout=5)
+                assert child_tools == [expected], child.result
+        finally:
+            await session.aclose()
+
+    asyncio.run(scenario())
+
+
 def test_build_wires_one_atomic_profile_into_engine_tools_and_control(
     tmp_path, monkeypatch
 ):
