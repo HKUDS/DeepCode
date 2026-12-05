@@ -533,6 +533,16 @@ def test_compound_commands_keep_the_strictest_rule(command, push_action):
     assert _decide(engine, "bash", command=command) is push_action
 
 
+def test_absolute_command_rules_apply_to_individual_steps():
+    engine = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        rules=[PermissionRule("bash", "/opt/tools/formatter *", ASK)],
+    )
+    assert (
+        _decide(engine, "bash", command="pwd && /opt/tools/formatter sample.txt") is ASK
+    )
+
+
 def test_unmatched_compound_command_uses_mode_default():
     engine = PermissionEngine(
         mode=PermissionMode.DEFAULT,

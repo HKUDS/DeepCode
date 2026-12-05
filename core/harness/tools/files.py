@@ -371,7 +371,9 @@ class EditTool(Tool):
                 opened.write(updated)
                 opened.truncate()
         except FileNotFoundError:
-            return f"Error: file not found: {file_path}. Use write to create a new file."
+            return (
+                f"Error: file not found: {file_path}. Use write to create a new file."
+            )
         except ReplaceError as exc:
             return f"Error: {exc}"
         except ValueError as exc:

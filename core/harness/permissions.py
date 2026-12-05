@@ -261,9 +261,7 @@ def _path_rule_matches(pattern: str, raw: str, cwd: str | None) -> bool:
         # A lexical spelling and a resolved alias may each match a relative
         # rule. Neither includes an unrelated directory in the cwd prefix.
         return any(
-            fnmatch.fnmatch(path, rule)
-            for path in relative_paths
-            for rule in rules
+            fnmatch.fnmatch(path, rule) for path in relative_paths for rule in rules
         )
     except (OSError, ValueError):
         return fnmatch.fnmatch(raw, pattern)
@@ -529,7 +527,16 @@ def _command_rule_forms(command: str, depth: int = 0) -> list[set[str]]:
         while tokens:
             head = tokens[0]
             if head in (
-                "!", "time", "if", "elif", "while", "until", "then", "do", "{", "}"
+                "!",
+                "time",
+                "if",
+                "elif",
+                "while",
+                "until",
+                "then",
+                "do",
+                "{",
+                "}",
             ):
                 tokens.pop(0)
                 if head == "time" and tokens and tokens[0] == "-p":
@@ -537,9 +544,7 @@ def _command_rule_forms(command: str, depth: int = 0) -> list[set[str]]:
             elif head in ("<", ">", "<<", ">>", "<<<", "<>", ">&", "<&"):
                 tokens = tokens[2:]
             elif (
-                len(tokens) > 2
-                and head.isdigit()
-                and tokens[1].startswith(("<", ">"))
+                len(tokens) > 2 and head.isdigit() and tokens[1].startswith(("<", ">"))
             ):
                 tokens = tokens[3:]
             elif head == "env":
@@ -587,9 +592,12 @@ def _command_rule_forms(command: str, depth: int = 0) -> list[set[str]]:
         if not tokens:
             continue
         executable = tokens[0].replace("\\", "/").rsplit("/", 1)[-1]
-        result.append({" ".join([executable, *tokens[1:]])})
+        result.append({" ".join(tokens), " ".join([executable, *tokens[1:]])})
         if depth < _NESTED_COMMAND_DEPTH and executable in (
-            "sh", "bash", "dash", "zsh"
+            "sh",
+            "bash",
+            "dash",
+            "zsh",
         ):
             nested = _shell_c_operand(tokens)
             if nested is not None:
@@ -1021,9 +1029,7 @@ class PermissionEngine:
         else:
             paths = self._candidate_paths(arguments)
             probes = (
-                [({path}, True) for path in paths]
-                if paths
-                else [({argument}, False)]
+                [({path}, True) for path in paths] if paths else [({argument}, False)]
             )
 
         if self.mode is PermissionMode.PLAN:
