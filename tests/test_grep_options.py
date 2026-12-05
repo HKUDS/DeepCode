@@ -87,3 +87,17 @@ async def test_invalid_mode_and_regex_are_reported(workspace):
     assert "output_mode must be" in await tool.execute(pattern="x", output_mode="bogus")
     invalid = await tool.execute(pattern="(")
     assert "invalid regular expression" in invalid.lower()
+
+
+@pytest.mark.asyncio
+async def test_fallback_count_covers_files_beyond_the_display_limit(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr("core.harness.tools.search.shutil.which", lambda _: None)
+    monkeypatch.setattr("core.harness.tools.search._MAX_MATCHES", 1)
+    for index in range(8):
+        (tmp_path / f"{index}.txt").write_text("sample\n", encoding="utf-8")
+    tool = GrepTool(str(tmp_path))
+    out = await tool.execute(pattern="sample", output_mode="count", head_limit=1)
+    assert "total 8 matches in 8 files" in out
+    assert "7 more files" in out

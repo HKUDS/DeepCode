@@ -179,6 +179,10 @@ class GrepTool(Tool):
             )
         if found is None:
             return f"Error: invalid regular expression: {pattern}"
+        if mode == "content" and (before or after):
+            return await asyncio.to_thread(
+                self._render, mode, found, before, after, head_limit
+            )
         return self._render(mode, found, before, after, head_limit)
 
     # -- search backends -------------------------------------------------------
@@ -228,7 +232,6 @@ class GrepTool(Tool):
         if mode == "files_with_matches":
             files: list[str] = []
             for path in text.split("\0"):
-                path = path.strip()
                 if path and not (self._protect and is_sensitive_path(path)):
                     files.append(self._relativize(path))
             return files
@@ -288,8 +291,6 @@ class GrepTool(Tool):
                     continue
                 if any(regex.search(line) for line in text.splitlines()):
                     files.append(os.path.relpath(file, self._workspace))
-                    if len(files) > _MAX_MATCHES * 5:
-                        break
             return files
         if mode == "count":
             counts: dict[str, int] = {}
@@ -303,8 +304,6 @@ class GrepTool(Tool):
                 count = sum(1 for line in text.splitlines() if regex.search(line))
                 if count:
                     counts[os.path.relpath(file, self._workspace)] = count
-                    if len(counts) > _MAX_MATCHES * 5:
-                        break
             return counts
         results: list[_Match] = []
         for file in self._walk_targets(root, include):
@@ -317,7 +316,7 @@ class GrepTool(Tool):
             rel = os.path.relpath(file, self._workspace)
             for i, line in enumerate(text.splitlines(), 1):
                 if regex.search(line):
-                    results.append(_Match(file, rel, i, line.strip()[:300]))
+                    results.append(_Match(file, rel, i, line[:300]))
                     if len(results) > _MAX_MATCHES * 5:
                         return results
         return results
