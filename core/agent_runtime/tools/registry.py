@@ -5,7 +5,7 @@ import os
 from contextlib import AsyncExitStack
 from typing import Any
 
-from core.agent_runtime.tools.base import Tool, format_invalid_input
+from core.agent_runtime.tools.base import Tool, ToolResult, format_invalid_input
 from core.agent_runtime.tools.semantic_hint import build_miss_message
 from core.agent_runtime.tools.model_notes import ERROR_HINT
 
@@ -121,6 +121,10 @@ class ToolRegistry:
         try:
             assert tool is not None
             result = await tool.execute(**params)
+            if isinstance(result, ToolResult):
+                if result.is_error and result.startswith("Error"):
+                    return result.with_content(str(result) + ERROR_HINT)
+                return result
             if isinstance(result, str) and result.startswith("Error"):
                 return result + ERROR_HINT
             return result

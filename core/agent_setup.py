@@ -150,6 +150,7 @@ def _wire_code_mode(
     hooks_engine: Any,
     execution_security_profile: ExecutionSecurityProfile | None = None,
     approval_callback: Any | None = None,
+    visible_tool_names: Callable[[], tuple[str, ...]] | None = None,
 ) -> None:
     """Register the ``code`` tool (C5b): a Python program that orchestrates the
     file/shell/search tools in one turn. Each tool call the code makes is run in
@@ -158,13 +159,16 @@ def _wire_code_mode(
     An ``ask`` decision is resolved by the same frontend approval callback as a
     direct tool call; missing, rejected, or failed approval is fail-closed.
     """
+    from core.agent_runtime.tools.base import ToolResult
     from core.harness.code_mode import CodeModeTool, api_from_definitions
 
     api = api_from_definitions(tool_registry.get_definitions(), _CODE_MODE_TOOLS)
     if not api:
         return
 
-    async def _execute(tool_name: str, arguments: dict[str, Any]) -> str:
+    async def _execute(
+        tool_name: str, arguments: dict[str, Any], *, foreground_only: bool = False
+    ) -> str:
         args = dict(arguments)
         if hooks_engine is not None and hooks_engine.has_event("PreToolUse"):
             pre = await hooks_engine.run_pre_tool_use(tool_name, args)
@@ -172,6 +176,8 @@ def _wire_code_mode(
                 return f"Error: blocked by PreToolUse hook: {pre.block_reason}"
             if pre.updated_input:
                 args = pre.updated_input
+        if foreground_only and args.get("run_in_background"):
+            return "Error: a fused step must wait for its command to exit."
         decision, reason = engine.evaluate(tool_name, args)
         decision_value = getattr(decision, "value", decision)
         if decision_value == "deny":
@@ -199,7 +205,12 @@ def _wire_code_mode(
         if hooks_engine is not None and hooks_engine.has_event("PostToolUse"):
             post = await hooks_engine.run_post_tool_use(tool_name, args, result)
             if post.additional_contexts:
-                result = with_hook_context(str(result), post.additional_contexts)
+                annotated = with_hook_context(str(result), post.additional_contexts)
+                result = (
+                    result.with_content(annotated)
+                    if isinstance(result, ToolResult)
+                    else annotated
+                )
         return result
 
     tool_registry.register(
@@ -214,6 +225,18 @@ def _wire_code_mode(
             ),
         )
     )
+
+    if visible_tool_names is not None and os.environ.get(
+        "DEEPCODE_RUN_STEPS", ""
+    ).strip().lower() in {"1", "true", "yes", "on"}:
+        from core.harness.tools.run_steps import RunStepsTool
+
+        async def execute_bash(**arguments: Any) -> str:
+            if "bash" not in visible_tool_names():
+                return "Error: bash is not available in this turn."
+            return await _execute("bash", arguments, foreground_only=True)
+
+        tool_registry.register(RunStepsTool(execute_bash))
 
 
 def _compose_tool_filters(*filters: Any) -> Any:
@@ -606,6 +629,7 @@ def build_agent_session(
             hooks_engine,
             resolved_security_profile,
             approval_callback,
+            visible_tool_names=lambda: session.visible_tool_names(),
         )
     _wire_tool_permissions(tool_registry, engine)
 

@@ -29,10 +29,12 @@ from core.harness.tools.replace import (
     NotFoundError,
     replace,
 )
+from core.harness.tools.run_steps import RunStepsTool
 from core.harness.tools.search import GlobTool, GrepTool
 from core.harness.tools.shell import BashTool
 from core.harness.tools.web import WebFetchTool
 from core.harness.tools.web_search import WebSearchTool
+
 
 __all__ = [
     "ApplyPatchTool",
@@ -46,6 +48,7 @@ __all__ = [
     "NotFoundError",
     "PatchError",
     "ReadTool",
+    "RunStepsTool",
     "WriteTool",
     "WebFetchTool",
     "WebSearchTool",
@@ -92,7 +95,7 @@ def default_coding_tools(
     ``read_only_workspace``: only read / grep / glob, plus a bash whose
     commands cannot write the workspace or reach the network where the
     sandbox can fence writes (none otherwise). Every other argument is
-    ignored.
+    ignored. The session registers optional composed tools after applying its policy.
     """
     from core.agent_runtime.tools.registry import ToolRegistry
     from core.harness.memory import MemoryTool
