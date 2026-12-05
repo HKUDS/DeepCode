@@ -255,8 +255,14 @@ class BashTool(Tool):
 
         # Destructive argv is always refused; under DEEPCODE_COMMAND_SCREEN=strict
         # so are remote scripts piped into an interpreter, installs from unknown
-        # indexes and one-edit package names (see command_guard.screen_all).
-        screened = screen_all(command, known_packages=self._known_packages())
+        # indexes and one-edit package names, and Python calls that would import
+        # a shadow module from the script's directory (see
+        # command_guard.screen_all).
+        screened = screen_all(
+            command,
+            workspace=self._workspace,
+            known_packages=self._known_packages(),
+        )
         if screened:
             return (
                 f"Error: command blocked by policy screen ({screened}). "

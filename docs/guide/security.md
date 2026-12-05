@@ -86,8 +86,10 @@ with `/permissions` in the TUI, or with `--access` on the command line.
   `~/.netrc`.
 - A screen for destructive commands (for example `rm -rf /`) is always on.
   `DEEPCODE_COMMAND_SCREEN=strict` adds screens for piping downloads into a
-  shell and for unusual package installs. `DEEPCODE_RISK_EVALUATOR=1` turns
-  calls that would run without asking, but look risky, into approval requests.
+  shell, for unusual package installs, and for Python calls whose working or
+  script directory would shadow the standard library. `DEEPCODE_RISK_EVALUATOR=1`
+  turns calls that would run without asking, but look risky, into approval
+  requests.
 - Stopping a Turn ends the processes it started. After a crash, interrupted
   Turns are settled without re-running their side effects.
 
