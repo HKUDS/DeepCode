@@ -518,13 +518,14 @@ async def test_session_dispatches_only_visible_and_approved_steps(
             engine, "evaluate", lambda name, args: ("ask", "confirm step")
         )
         bash = session._tools.get("bash")
-        execute = AsyncMock(return_value=_ok())
+        execute = AsyncMock(return_value=_ok("Error summary: 0 failures"))
         monkeypatch.setattr(bash, "execute", execute)
         tool = session._tools.get("run_steps")
         result = await tool.execute(
             steps=["format", "check", "report"], stop_on_error=False
         )
         assert result.metadata["contract"] == CONTRACT_REFUSED
+        assert result.metadata["exit_codes"][0] == 0
         assert [call.args[1]["command"] for call in approve.await_args_list] == [
             "format",
             "check",
