@@ -96,7 +96,14 @@ async def run_turn(
     phases.append("typed_result")
     phases.append("validation")
     if validate is not None:
-        verdict = await validate(result)
+        try:
+            verdict = await validate(result)
+            if not isinstance(verdict, ValidationResult):
+                verdict = ValidationResult(
+                    False, "validator did not return a ValidationResult"
+                )
+        except Exception as exc:
+            verdict = ValidationResult(False, str(exc))
         if not verdict.ok:
             return TurnReceipt(
                 tuple(phases),

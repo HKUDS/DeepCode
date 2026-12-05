@@ -61,9 +61,15 @@ async def _run_one_turn(
 ) -> TurnReceipt:
     """One turn through the transaction; hooks see the 1-based run number."""
     turn_no = runs + 1
+
+    async def validate_outcome(result: RunOutcome) -> ValidationResult:
+        if not isinstance(result, RunOutcome):
+            return ValidationResult(False, "task did not return a RunOutcome")
+        return await validate(result) if validate else ValidationResult(True)
+
     return await run_turn(
         execute=lambda: task(runs),
-        validate=validate,
+        validate=validate_outcome,
         writeback=None
         if writeback is None
         else lambda outcome: writeback(turn_no, outcome),
@@ -122,16 +128,13 @@ async def run_scheduled(
         receipt = await _run_one_turn(
             task, runs=runs, validate=validate, writeback=writeback, spend=spend
         )
-        if receipt.executed and isinstance(receipt.result, RunOutcome):
+        if receipt.outcome in {"no_writeback", "spend_skipped", "spent"}:
             outcome = receipt.result
         else:
-            # A crashed turn, or a task that did not return a RunOutcome: both
-            # are unclean exits, which the keepalive gate already refuses to
-            # retry blindly.
             outcome = RunOutcome(
                 False,
                 clean_exit=False,
-                detail=receipt.reason or "task did not return a RunOutcome",
+                detail=receipt.reason or receipt.outcome,
             )
 
         runs += 1

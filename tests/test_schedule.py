@@ -486,6 +486,48 @@ def test_scheduler_does_not_spend_when_writeback_fails():
     assert spent == []
 
 
+@pytest.mark.parametrize("phase", ["result", "validate", "writeback", "spend"])
+def test_incomplete_transaction_is_reported_once(phase):
+    calls = []
+    reported = []
+
+    async def task(index):
+        calls.append("execute")
+        return None if phase == "result" else RunOutcome(goal_reached=True)
+
+    async def validate(outcome):
+        calls.append("validate")
+        if phase == "validate":
+            raise ValueError("invalid receipt")
+        return ValidationResult(True)
+
+    async def writeback(number, outcome):
+        calls.append("writeback")
+        if phase == "writeback":
+            raise OSError("disk full")
+
+    async def spend(number, outcome):
+        calls.append("spend")
+        raise OSError("settlement unavailable")
+
+    outcomes = asyncio.run(
+        run_scheduled(
+            task,
+            gate=Continuation(max_runs=4),
+            interval=0,
+            validate=validate,
+            writeback=writeback,
+            spend=spend,
+            on_run=lambda number, outcome: reported.append(outcome),
+        )
+    )
+    assert len(outcomes) == 1 and reported == outcomes
+    assert not outcomes[0].clean_exit and not outcomes[0].goal_reached
+    assert outcomes[0].detail
+    phases = ["execute", "validate", "writeback", "spend"]
+    assert calls == phases[: 1 if phase == "result" else phases.index(phase) + 1]
+
+
 # -- `deepcode schedule` -----------------------------------------------------
 
 
