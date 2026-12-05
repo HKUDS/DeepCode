@@ -14,7 +14,6 @@ against the directory Python actually puts first on ``sys.path``.
 
 from __future__ import annotations
 
-import os
 
 import pytest
 
@@ -42,7 +41,7 @@ def test_shadow_names_detects_struct(tmp_path):
 
 def test_shadow_names_matches_the_filesystem_case_rules(tmp_path):
     (tmp_path / "STRUCT.PY").write_text("x = 1\n", encoding="utf-8")
-    expected = () if os.path.normcase("A") == "A" else ("struct.py",)
+    expected = ("struct.py",) if (tmp_path / "struct.py").is_file() else ()
     assert shadow_names_in(str(tmp_path)) == expected
 
 
@@ -241,7 +240,10 @@ def test_python_program_variants(program):
     assert _is_python_program(program) is True
 
 
-@pytest.mark.parametrize("program", ["pip", "python-config", "node", "bash"])
+@pytest.mark.parametrize(
+    "program",
+    ["pip", "python-config", "python3.12-config", "py3compile", "node", "bash"],
+)
 def test_non_python_programs_are_rejected(program):
     assert _is_python_program(program) is False
 

@@ -843,7 +843,7 @@ _PYTHON_SAFE_PATH_FLAGS = frozenset({"-I", "-P", "--isolated", "--safe-path"})
 
 def _is_python_program(name: str) -> bool:
     """True for ``python`` / ``python3`` / ``python3.12`` / ``py`` / ``py3``."""
-    return name in {"python", "python3", "py"} or name.startswith(("python3.", "py3"))
+    return re.fullmatch(r"(?:python|py)(?:3(?:\.[0-9]+)?t?)?", name) is not None
 
 
 def _python_script_dirs(tokens: list[str]) -> tuple[str, ...] | None:
@@ -915,16 +915,13 @@ def _resolved(base: str, target: str) -> str:
 def shadow_names_in(directory: str) -> tuple[str, ...]:
     """Shadow-module names present in ``directory`` (sorted, empty on error)."""
 
-    try:
-        present = {
-            os.path.normcase(entry.name)
-            for entry in os.scandir(directory)
-            if entry.is_file()
-        }
-    except OSError:
-        return ()
-    wanted = {os.path.normcase(name) for name in _CWD_SHADOW_MODULES}
-    return tuple(sorted(present & wanted))
+    return tuple(
+        sorted(
+            name
+            for name in _CWD_SHADOW_MODULES
+            if os.path.isfile(os.path.join(directory, name))
+        )
+    )
 
 
 def _screen_python_dirs(command: str, cwd: str, depth: int) -> str | None:
