@@ -745,7 +745,7 @@ class AgentSession:
             # SessionEnd fires exactly once, here — at the real session
             # termination boundary — never per turn. Per-turn notifications
             # are the Stop event's job (see _EVENTS_WITHOUT_MATCHER).
-            await self._run_end_hook(reason="other")
+            await self.aclose()
             self._emit(ShutdownComplete())
         else:  # pragma: no cover - exhaustive guard
             self._emit(ErrorEvent(message=f"unknown op: {op!r}"))

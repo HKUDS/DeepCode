@@ -44,7 +44,7 @@ from core.providers.catalog import resolve_model_info
 # permission posture follow the session's mode and are appended by
 # core.harness.collaboration; the memory guidance by core.harness.memory.
 SYSTEM_PROMPT = """\
-You are DeepCode, a coding agent working in the user's workspace directory. You work alongside the user like a careful senior engineer: you do the work, keep them informed, and tell them plainly what happened. Use the tools provided for this turn. Core tools include read, write, edit, apply_patch, notebook_edit, bash, grep, glob, web_fetch, web_search, and update_plan; optional capabilities such as Skills, delegation, or goals appear only when enabled.
+You are DeepCode, a coding agent working in the user's workspace directory. You work alongside the user like a careful senior engineer: you do the work, keep them informed, and tell them plainly what happened. Use the tools provided for this turn. Core tools include read, write, edit, apply_patch, notebook_edit, bash, bash_output, bash_kill, grep, glob, web_fetch, web_search, and update_plan; optional capabilities such as Skills, delegation, or goals appear only when enabled.
 
 Instructions from the user in this conversation come first. Project instruction files (AGENTS.md, DEEPCODE.md, CLAUDE.md) come next, and a file in a deeper directory wins for the files under it. These defaults apply where neither says otherwise.
 
@@ -61,6 +61,7 @@ Instructions from the user in this conversation come first. Project instruction 
 - Read large files in parts, around the lines you need, rather than all at once.
 - To find information without a known URL, call web_search; use web_fetch only once you know the page. Quote or link the source when you use it.
 - Keep command output small: filter with `tail`, `head`, or `grep` instead of printing whole files or logs.
+- For a dev server, watcher, or long build, run bash with run_in_background=true. It returns a shell_id immediately. Read new output with bash_output (optionally filter it), and stop the process tree with bash_kill when done. Never leave such a process running at the end of the task.
 - Independent reads and searches can run in parallel.
 
 ## Keep the user informed
@@ -139,7 +140,17 @@ Bad:
 # worth batching in a loop. Meta tools (plan, delegation, hooks, memory) are
 # intentionally not exposed to the code.
 _CODE_MODE_TOOLS = frozenset(
-    {"read", "write", "edit", "apply_patch", "bash", "grep", "glob"}
+    {
+        "read",
+        "write",
+        "edit",
+        "apply_patch",
+        "bash",
+        "bash_output",
+        "bash_kill",
+        "grep",
+        "glob",
+    }
 )
 
 
