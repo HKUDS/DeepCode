@@ -224,6 +224,10 @@ def main():
                             "Permanently delete a conversation Session",
                         ),
                         row(
+                            "deepcode session search <query>",
+                            "Search Session titles and transcripts",
+                        ),
+                        row(
                             "deepcode schema [command]",
                             "Print the machine-readable CLI contract",
                         ),

@@ -271,7 +271,16 @@ class ThreadGoalStore:
                 and _review_shape_ok(value)
             ):
                 # Only the fields clients know: a later version may add more.
-                reviews.append({key: value[key] for key in _REVIEW_FIELDS})
+                review = {key: value[key] for key in _REVIEW_FIELDS}
+                faithfulness = value.get("faithfulness")
+                if faithfulness in (
+                    "supported",
+                    "unsupported",
+                    "contradicted",
+                    "unassessed",
+                ):
+                    review["faithfulness"] = faithfulness
+                reviews.append(review)
         return tuple(reviews[-limit:]) if limit > 0 else ()
 
     def read_guarded(self, thread_id: str, directory: Path) -> ThreadGoal | None:

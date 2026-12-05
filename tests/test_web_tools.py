@@ -45,11 +45,11 @@ def _response(
     )
 
 
-def test_web_fetch_is_the_only_default_web_tool(tmp_path) -> None:
+def test_default_registry_offers_both_web_tools(tmp_path) -> None:
     registry = default_coding_tools(tmp_path, skills=())
 
     assert "web_fetch" in registry.tool_names
-    assert "web_search" not in registry.tool_names
+    assert "web_search" in registry.tool_names
 
 
 def test_web_fetch_accepts_only_one_required_url() -> None:

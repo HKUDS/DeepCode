@@ -70,6 +70,9 @@ tool.
 ```
 
 A `deny` rule applies under every access preset, including Full access.
+Path patterns cover paths passed to file tools, including files named in an
+`apply_patch` payload. They do not inspect paths used inside shell commands;
+use a command rule for `bash` (or another shell tool) to control those calls.
 
 ### Model egress
 

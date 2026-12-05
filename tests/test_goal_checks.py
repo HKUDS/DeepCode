@@ -195,9 +195,33 @@ async def test_a_failed_check_turns_the_claim_back_with_its_output(tmp_path) -> 
         )
     )
     assert not verdict.confirmed and verdict.stage == "checks"
+    assert verdict.faithfulness == "contradicted"
     assert "1 did not pass" in verdict.justification
     assert "tests pass" in verdict.justification and "3 failed" in verdict.justification
     assert [run.exit_code for run in verdict.check_runs] == [0, 1]
+
+
+@pytest.mark.asyncio
+async def test_unfinished_check_is_insufficient(tmp_path) -> None:
+    from core.agent_runtime.goal_checks import GoalCheckRun
+
+    async def unfinished(checks):
+        return (
+            GoalCheckRun(
+                checks[0].requirement,
+                checks[0].command,
+                None,
+                "",
+                0,
+                problem="timed out",
+            ),
+        )
+
+    verdict = await CompletionGate(rule=False, run=unfinished)(
+        _request(_spec("pass", "builds"))
+    )
+    assert not verdict.confirmed
+    assert verdict.faithfulness == "unsupported"
 
 
 @pytest.mark.asyncio
@@ -877,16 +901,22 @@ def test_kept_reviews_match_the_protocol(tmp_path) -> None:
             verdict=GoalVerdict(
                 confirmed=False,
                 justification="no",
+                conflict=True,
                 stage="checks",
                 check_runs=(GoalCheckRun("r", ("c",), 1, "out", 1.0),),
             ),
         ),
     )
     path = sessions.root / thread_id / GOAL_REVIEWS_FILENAME
+    legacy = json.loads(path.read_text())
+    del legacy["faithfulness"]
     with path.open("a") as handle:
+        handle.write(json.dumps(legacy) + "\n")
         # Valid JSON, wrong shape: never handed to clients.
         handle.write(json.dumps({"schemaVersion": 1, "goalId": goal.id}) + "\n")
-    (review,) = goals.read_reviews(thread_id, goals.read(thread_id))
+    review, older = goals.read_reviews(thread_id, goals.read(thread_id))
+    assert review["faithfulness"] == "contradicted"
+    assert "faithfulness" not in older
     schema = json.loads(
         (
             Path(__file__).resolve().parents[1] / "protocol" / "app-server.schema.json"
@@ -902,6 +932,7 @@ def test_kept_reviews_match_the_protocol(tmp_path) -> None:
         assert set(definition["required"]) <= set(value)
 
     conforms(review, "GoalReview")
+    conforms(older, "GoalReview")
     for entry in review["checks"]:
         conforms(entry, "GoalReviewCheck")
     assert review["stage"] in definitions["GoalReview"]["properties"]["stage"]["enum"]

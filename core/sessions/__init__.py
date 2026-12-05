@@ -10,6 +10,8 @@ Sessions are DeepCode's analogue of a Cursor / Codex / Claude Code
 Persistence is JSONL-on-disk (the source of truth: human-readable,
 ``tail -f``-able, survives a corrupt index) with a derived, disposable
 SQLite index (:class:`SessionIndex`) that accelerates list/lookup queries.
+The same index carries an FTS5 search cache over titles and transcripts
+(``SessionStore.search_sessions``) and falls back to a JSONL scan.
 Default root is ``~/.deepcode/sessions/`` with ``index.db`` alongside the
 per-session ``<session_id>/`` directories.
 
@@ -31,6 +33,7 @@ from core.sessions.models import (
     SessionSummary,
     SessionTask,
 )
+from core.sessions.search import SessionSearchHit
 from core.sessions.store import SessionStore, get_default_store
 from core.sessions.thread_goal_store import ThreadGoalRecord, ThreadGoalStore
 
@@ -38,10 +41,11 @@ __all__ = [
     "Session",
     "SessionIndex",
     "SessionMessage",
+    "SessionSearchHit",
     "SessionStore",
     "SessionSummary",
     "SessionTask",
-    "ThreadGoalStore",
     "ThreadGoalRecord",
+    "ThreadGoalStore",
     "get_default_store",
 ]
