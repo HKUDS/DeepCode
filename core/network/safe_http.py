@@ -338,7 +338,7 @@ def _content_type_allowed(content_type: str, accepted: tuple[str, ...]) -> bool:
     )
 
 
-async def _read_limited_body(response: Any, max_bytes: int) -> bytes:
+async def read_limited_body(response: Any, max_bytes: int) -> bytes:
     raw_length = response.headers.get("Content-Length")
     if raw_length is not None:
         try:
@@ -422,7 +422,7 @@ class SafeHttpClient:
                         raise UnexpectedContentTypeError(
                             f"response content type {content_type!r} is not accepted"
                         )
-                    body = await _read_limited_body(response, policy.max_response_bytes)
+                    body = await read_limited_body(response, policy.max_response_bytes)
                     return SafeHttpResponse(
                         url=str(response.url),
                         status=response.status,

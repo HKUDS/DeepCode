@@ -71,6 +71,10 @@ _DEFAULT_TOOL_PARAMETERS = {
         "plan": ("array", True),
     },
     "web_fetch": {"url": ("string", True)},
+    "web_search": {
+        "query": ("string", True),
+        "max_results": ("integer", False),
+    },
 }
 
 
