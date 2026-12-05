@@ -50,6 +50,12 @@ _DEFAULT_TOOL_PARAMETERS = {
         "pattern": ("string", True),
         "path": ("string", False),
         "include": ("string", False),
+        "output_mode": ("string", False),
+        "context": ("integer", False),
+        "context_before": ("integer", False),
+        "context_after": ("integer", False),
+        "case_insensitive": ("boolean", False),
+        "head_limit": ("integer", False),
     },
     "glob": {
         "pattern": ("string", True),
