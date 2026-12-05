@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import time
 from pathlib import Path
@@ -189,6 +190,114 @@ async def test_edit_outside_workspace_refused(tmp_path):
     )
     assert out.startswith("Error: refusing to edit outside")
     assert (tmp_path / "outside.py").read_text() == "secret = 1\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ("write", "edit"))
+async def test_file_tools_reject_directory_link_swap_after_workspace_check(
+    tmp_path, monkeypatch, tool_name
+):
+    workspace = tmp_path / "ws"
+    inside = workspace / "rc"
+    outside = tmp_path / "outside"
+    inside.mkdir(parents=True)
+    outside.mkdir()
+    (inside / "victim.txt").write_text("before")
+    (outside / "victim.txt").write_text("outside")
+    probe = workspace / "probe"
+    try:
+        probe.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"cannot create symlink here: {exc}")
+    probe.unlink()
+
+    original_within = files._within
+    swapped = False
+
+    def swap_after_check(root, target):
+        nonlocal swapped
+        result = original_within(root, target)
+        if result and not swapped:
+            swapped = True
+            inside.rename(workspace / "saved")
+            inside.symlink_to(outside, target_is_directory=True)
+        return result
+
+    monkeypatch.setattr(files, "_within", swap_after_check)
+    if tool_name == "write":
+        result = await WriteTool(str(workspace)).execute(
+            file_path="rc/new.txt", content="leak"
+        )
+        assert not (outside / "new.txt").exists()
+    else:
+        result = await EditTool(str(workspace)).execute(
+            file_path="rc/victim.txt", old_string="before", new_string="after"
+        )
+        assert (outside / "victim.txt").read_text() == "outside"
+    assert result.startswith("Error:"), result
+
+
+def test_fenced_write_creates_root_and_reopens_concurrently_created_parent(
+    tmp_path, monkeypatch
+):
+    if not (
+        hasattr(os, "O_NOFOLLOW")
+        and hasattr(os, "O_DIRECTORY")
+        and os.open in os.supports_dir_fd
+        and os.mkdir in os.supports_dir_fd
+    ):
+        pytest.skip("directory-relative opens are unavailable")
+
+    workspace = tmp_path / "new_workspace"
+    real_mkdir = os.mkdir
+    raced = False
+
+    def create_before_mkdir_returns(path, mode=0o777, *, dir_fd=None):
+        nonlocal raced
+        if path == "sub" and dir_fd is not None and not raced:
+            raced = True
+            real_mkdir(path, mode, dir_fd=dir_fd)
+            raise FileExistsError(path)
+        return real_mkdir(path, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "mkdir", create_before_mkdir_returns)
+    with files._open_fenced(
+        str(workspace), workspace / "sub" / "out.txt", "w", create_parents=True
+    ) as output:
+        output.write("safe")
+
+    assert raced
+    assert (workspace / "sub" / "out.txt").read_text() == "safe"
+
+
+def test_fenced_write_rejects_link_created_during_parent_mkdir(tmp_path, monkeypatch):
+    if not (
+        hasattr(os, "O_NOFOLLOW")
+        and hasattr(os, "O_DIRECTORY")
+        and os.open in os.supports_dir_fd
+        and os.mkdir in os.supports_dir_fd
+        and os.symlink in os.supports_dir_fd
+    ):
+        pytest.skip("directory-relative symlinks are unavailable")
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    real_mkdir = os.mkdir
+
+    def link_before_mkdir_returns(path, mode=0o777, *, dir_fd=None):
+        if path == "sub" and dir_fd is not None:
+            os.symlink(outside, path, dir_fd=dir_fd)
+            raise FileExistsError(path)
+        return real_mkdir(path, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "mkdir", link_before_mkdir_returns)
+    with pytest.raises(OSError):
+        files._open_fenced(
+            str(workspace), workspace / "sub" / "out.txt", "w", create_parents=True
+        )
+    assert not (outside / "out.txt").exists()
 
 
 @pytest.mark.asyncio

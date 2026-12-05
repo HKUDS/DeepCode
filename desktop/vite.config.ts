@@ -75,6 +75,15 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: "jsdom",
       exclude: [...configDefaults.exclude, "e2e/**"],
+      // Node 25 and 26 both define a global `localStorage` for Web Storage:
+      // a method-less stub on 25, and `undefined` on 26 ("not available
+      // because --localstorage-file was not provided"). The key exists either
+      // way, and the jsdom environment only installs globals that are absent,
+      // so jsdom's real Storage never lands and `localStorage.clear()` throws
+      // in beforeEach. Turning the Node global off leaves the key absent and
+      // jsdom fills it. Needed on Node 25.x and 26.x alike — not an
+      // odd-version quirk, and not something an LTS upgrade removes.
+      execArgv: ["--no-experimental-webstorage"],
     },
   };
 });
