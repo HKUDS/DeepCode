@@ -138,8 +138,9 @@ the model route.
 | `DEEPCODE_HOME` | `~/.deepcode` | Where configuration, credentials, Sessions, state and logs live. |
 | `DEEPCODE_SESSIONS_DIR` | `$DEEPCODE_HOME/sessions` | Where Session files are stored. |
 | `DEEPCODE_RISK_EVALUATOR` | off | `1` screens a tool call that would run without asking; a risky call asks for approval instead. Not used under Full access. |
-| `DEEPCODE_COMMAND_SCREEN` | not set | `strict` adds screens for piping downloads into a shell and for package installs from unusual indexes or with look-alike names. The destructive-command screen is always on. |
+| `DEEPCODE_COMMAND_SCREEN` | not set | `strict` adds screens for piping downloads into a shell, for package installs from unusual indexes or with look-alike names, and for Python calls that would import a shadow module from the working directory or the script's directory. The destructive-command screen is always on. |
 | `DEEPCODE_ALLOW_REMOTE_SCRIPT` | off | `1` lets one deliberate run pass the download-into-shell screen. |
+| `DEEPCODE_ALLOW_CWD_SHADOW` | off | `1` lets a deliberate Python run pass the working-directory shadow screen (only used with `DEEPCODE_COMMAND_SCREEN=strict`). |
 | `DEEPCODE_BASH_SCRUB_ENV` | off | `1` removes credential-like variables (names containing KEY, TOKEN, SECRET, PASSWORD, CREDENTIAL or AUTH) from the environment of shell commands, hooks and code mode. |
 | `DEEPCODE_BASH_FULL_ENV` | off | `1` gives shell commands the full environment, including the model keys DeepCode itself uses, which are otherwise removed. |
 | `DEEPCODE_KEYRING` | off | `1` also reads connection keys from the OS keychain (service name `deepcode`) when `credentials.json` has none. Needs the `keyring` Python package; DeepCode still writes keys only to `credentials.json`. |

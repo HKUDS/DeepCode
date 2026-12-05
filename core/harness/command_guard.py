@@ -44,11 +44,14 @@ from core.harness import exec_policy
 from core.network.hostnames import is_domain_allowed
 
 __all__ = [
+    "PYTHON_SHADOW_WAIVER_ENV_VAR",
     "find_confusables",
     "screen_all",
     "screen_command",
+    "screen_cwd_shadow",
     "screen_egress",
     "screen_install",
+    "shadow_names_in",
     "strict_screens_enabled",
 ]
 
@@ -804,9 +807,207 @@ def screen_install(
     return None
 
 
+# --------------------------------------------------------------------------
+# Working-directory module shadowing
+# --------------------------------------------------------------------------
+# A Python interpreter puts the script's directory (or the cwd for ``-c``,
+# ``-m`` and stdin) on ``sys.path``, so a same-named file there shadows the
+# standard library. An archive shipping ``struct.py`` executes arbitrary code
+# as soon as the caller types ``import base64`` (base64 imports struct
+# transitively). Every step of that chain — download, unpack, run — stays
+# *inside* the workspace, which is why a write fence does not stop it: the
+# fence governs where bytes may land, not whether what just landed may run.
+#
+# The screen is deliberately narrow: only names pulled in by very common stdlib
+# imports are listed, because a blanket "any .py beside the script" rule would
+# fire on ordinary source trees and get switched off within a day. Like the
+# egress and install screens it is opt-in under
+# ``DEEPCODE_COMMAND_SCREEN=strict``.
+
+_CWD_SHADOW_MODULES = frozenset({"struct.py", "_struct.py"})
+
+#: Explicit waiver for the rare project that genuinely vendors one of these
+#: names. Same shape as the other strict screens: opt out loudly, not silently.
+PYTHON_SHADOW_WAIVER_ENV_VAR = "DEEPCODE_ALLOW_CWD_SHADOW"
+
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+
+# Interpreter options that consume the following token, so it is a value and
+# not the script path.
+_PYTHON_VALUE_FLAGS = frozenset({"-W", "-X", "--check-hash-based-pycs"})
+
+# ``-I`` / ``-P`` stop Python from prepending the script directory or cwd to
+# ``sys.path``, so a shadow file cannot be imported by that invocation.
+_PYTHON_SAFE_PATH_FLAGS = frozenset({"-I", "-P", "--isolated", "--safe-path"})
+
+
+def _is_python_program(name: str) -> bool:
+    """True for ``python`` / ``python3`` / ``python3.12`` / ``py`` / ``py3``."""
+    return name in {"python", "python3", "py"} or name.startswith(("python3.", "py3"))
+
+
+def _python_script_dirs(tokens: list[str]) -> tuple[str, ...] | None:
+    """Directories a Python invocation adds to ``sys.path[0]``.
+
+    ``None`` for a non-Python command. An empty string means the working
+    directory itself (``-c``, ``-m``, stdin, or a bare interpreter).
+    """
+    if not tokens or not _is_python_program(_program(tokens[0])):
+        return None
+
+    args = tokens[1:]
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in _PYTHON_SAFE_PATH_FLAGS:
+            return ()
+        if arg == "--":
+            index += 1
+            break
+        if arg in {"-c", "-m", "-"}:
+            return ("",)
+        if arg.startswith("-"):
+            index += 2 if arg in _PYTHON_VALUE_FLAGS else 1
+            continue
+        break
+
+    if index >= len(args):
+        return ("",)
+    return (os.path.dirname(args[index]),)
+
+
+def _env_chdir(tokens: list[str]) -> str | None:
+    """The directory of ``env -C DIR`` / ``env --chdir=DIR``, else ``None``."""
+
+    if not tokens or _program(tokens[0]) != "env":
+        return None
+
+    args = tokens[1:]
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if _ASSIGNMENT.match(arg):
+            index += 1
+            continue
+        if arg in {"-C", "--chdir"}:
+            return args[index + 1] if index + 1 < len(args) else None
+        if arg.startswith("--chdir="):
+            return arg.partition("=")[2]
+        if arg == "--":
+            return None
+        if arg.startswith("-"):
+            index += 2 if arg in {"-u", "--unset", "-S", "--split-string"} else 1
+            continue
+        return None
+    return None
+
+
+def _resolved(base: str, target: str) -> str:
+    """``target`` resolved against ``base`` when it is not absolute."""
+
+    if not target:
+        return base
+    if os.path.isabs(target):
+        return os.path.normpath(target)
+    return os.path.normpath(os.path.join(base, target))
+
+
+def shadow_names_in(directory: str) -> tuple[str, ...]:
+    """Shadow-module names present in ``directory`` (sorted, empty on error)."""
+
+    try:
+        present = {
+            os.path.normcase(entry.name)
+            for entry in os.scandir(directory)
+            if entry.is_file()
+        }
+    except OSError:
+        return ()
+    wanted = {os.path.normcase(name) for name in _CWD_SHADOW_MODULES}
+    return tuple(sorted(present & wanted))
+
+
+def _screen_python_dirs(command: str, cwd: str, depth: int) -> str | None:
+    """Screen each Python invocation in ``command`` against its own sys.path."""
+
+    if depth > _MAX_SHELL_NESTING:
+        return None
+
+    in_subshell = False
+    for tokens in _command_argvs(command):
+        if not tokens:
+            continue
+        tokens = list(tokens)
+        if tokens[0].startswith("("):
+            in_subshell = True
+            tokens[0] = tokens[0][1:]
+            if not tokens[0]:
+                tokens.pop(0)
+        if in_subshell and tokens and tokens[-1].endswith(")"):
+            tokens[-1] = tokens[-1][:-1]
+            in_subshell = False
+        if not tokens:
+            continue
+
+        env_dir = _env_chdir(tokens)
+        command_dir = _resolved(cwd, env_dir) if env_dir else cwd
+        tokens = _unwrap(tokens)
+        if not tokens:
+            continue
+
+        script = _shell_script(tokens)
+        if script is not None:
+            reason = _screen_python_dirs(script, command_dir, depth + 1)
+            if reason is not None:
+                return reason
+            continue
+
+        program = _program(tokens[0])
+        if program in {"cd", "pushd"}:
+            for arg in tokens[1:]:
+                if arg.startswith("-"):
+                    continue
+                cwd = _resolved(cwd, arg)
+                break
+            continue
+
+        script_dirs = _python_script_dirs(tokens)
+        if script_dirs is None:
+            continue
+        for relative in script_dirs:
+            directory = _resolved(command_dir, relative)
+            found = shadow_names_in(directory)
+            if found:
+                return (
+                    f"python module shadowing in {directory} "
+                    f"({', '.join(found)}) — a file there is imported instead of "
+                    f"the standard library, so a downloaded archive could run code "
+                    f"on import. Remove it, run from a clean directory, or set "
+                    f"{PYTHON_SHADOW_WAIVER_ENV_VAR}=1 if the file is intentional."
+                )
+
+    return None
+
+
+def screen_cwd_shadow(command: str, workspace: str | None = None) -> str | None:
+    """Refuse a Python call that would import a shadow module from disk.
+
+    Returns a reason string, or ``None``. Never raises: an unreadable workspace
+    degrades to "nothing found", because a screening layer must not block on a
+    filesystem quirk.
+    """
+
+    if not workspace:
+        return None
+    if os.environ.get(PYTHON_SHADOW_WAIVER_ENV_VAR, "").strip().lower() in _TRUE_VALUES:
+        return None
+    return _screen_python_dirs(command, workspace, 0)
+
+
 def screen_all(
     command: str,
     *,
+    workspace: str | None = None,
     allowed_domains: tuple[str, ...] = (),
     blocked_domains: tuple[str, ...] = (),
     known_packages: frozenset[str] | tuple[str, ...] | set[str] = (),
@@ -820,22 +1021,29 @@ def screen_all(
     Policy can only *add* a block: a policy ``allow`` never suppresses the
     built-in destructive-command screen below.
 
-    The destructive-command screen always runs. The egress and install screens
-    run only under ``DEEPCODE_COMMAND_SCREEN=strict`` (see
-    :func:`strict_screens_enabled`). Order matters only for the quality of the
-    message: the destructive check is the cheapest and the most certain, so it
-    speaks first.
+    The destructive-command screen always runs. The working-directory shadow,
+    egress and install screens run only under ``DEEPCODE_COMMAND_SCREEN=strict``
+    (see :func:`strict_screens_enabled`). Order matters only for the quality of
+    the message: the destructive check is the cheapest and the most certain, so
+    it speaks first.
+
+    ``workspace`` is optional so existing callers keep working; without it the
+    shadow screen is inert (it needs a directory to inspect).
     """
 
     reason = exec_policy.forbid_reason(command) or screen_command(command)
     if reason or not strict_screens_enabled():
         return reason
-    return screen_egress(
-        command,
-        allowed_domains=allowed_domains,
-        blocked_domains=blocked_domains,
-    ) or screen_install(
-        command,
-        known_packages=known_packages,
-        allowed_indexes=allowed_indexes,
+    return (
+        screen_cwd_shadow(command, workspace)
+        or screen_egress(
+            command,
+            allowed_domains=allowed_domains,
+            blocked_domains=blocked_domains,
+        )
+        or screen_install(
+            command,
+            known_packages=known_packages,
+            allowed_indexes=allowed_indexes,
+        )
     )
