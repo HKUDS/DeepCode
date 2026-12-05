@@ -65,6 +65,7 @@ _DEFAULT_TOOL_PARAMETERS = {
         "action": ("string", True),
         "name": ("string", False),
         "content": ("string", False),
+        "kind": ("string", False),
     },
     "update_plan": {
         "explanation": ("string", False),
