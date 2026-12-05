@@ -109,6 +109,22 @@ def _approval_decider(approval: Approval) -> ApprovalStatus:
     return ApprovalStatus.DENIED
 
 
+def _result_payload(result, final_message, final_text, exit_code: int) -> dict:
+    profile = result.turn.execution_profile
+    return {
+        "type": "result",
+        "status": result.turn.status.value,
+        "stopReason": getattr(final_message, "stop_reason", None),
+        "finalText": final_text,
+        "sessionId": result.session_id,
+        "turnId": result.turn.id,
+        "model": profile.model_id if profile else None,
+        "effort": profile.reasoning_effort if profile else None,
+        "workspace": result.workspace,
+        "exitCode": exit_code,
+    }
+
+
 def _run(args: argparse.Namespace, *, shared_service: bool = True) -> int:
     transcript_mode = TranscriptMode.parse(
         "verbose" if args.verbose else args.transcript
@@ -122,11 +138,26 @@ def _run(args: argparse.Namespace, *, shared_service: bool = True) -> int:
             flush=True,
         )
 
+    final_message = None
+    final_text = None
+
     def on_event(event) -> None:
+        nonlocal final_message, final_text
+        event_type = getattr(event.msg, "type", None)
+        if event_type == "agent_message":
+            final_text = event.msg.text
+        elif event_type == "task_complete":
+            final_message = event.msg
+            if event.msg.final_text:
+                final_text = event.msg.final_text
         if args.json:
             print(json.dumps(serialize_event(event), ensure_ascii=False), flush=True)
-        else:
+        elif not args.json_result:
             _emit_human(event, transcript_mode)
+
+    def emit_result(payload: dict) -> None:
+        if args.json_result:
+            print(json.dumps(payload, ensure_ascii=False), flush=True)
 
     try:
         runner_options = {}
@@ -158,14 +189,38 @@ def _run(args: argparse.Namespace, *, shared_service: bool = True) -> int:
             **runner_options,
         )
     except ConfigError as exc:
-        print(format_config_error(exc), file=sys.stderr, flush=True)
+        message = format_config_error(exc)
+        print(message, file=sys.stderr, flush=True)
+        emit_result(
+            {
+                "type": "result",
+                "status": "error",
+                "error": message,
+                "exitCode": 1,
+            }
+        )
         return 1
     except (ApplicationError, OSError, ValueError) as exc:
         message = exc.user_message if isinstance(exc, ApplicationError) else str(exc)
         print(f"error: {message}", file=sys.stderr, flush=True)
+        emit_result(
+            {
+                "type": "result",
+                "status": "error",
+                "error": message,
+                "exitCode": 1,
+            }
+        )
         return 1
     except KeyboardInterrupt:
         print("\ninterrupted", file=sys.stderr, flush=True)
+        emit_result(
+            {
+                "type": "result",
+                "status": "interrupted",
+                "exitCode": 130,
+            }
+        )
         return 130
 
     print(
@@ -189,7 +244,9 @@ def _run(args: argparse.Namespace, *, shared_service: bool = True) -> int:
             flush=True,
         )
         return 0
-    return 0 if result.turn.status is TurnStatus.COMPLETED else 1
+    exit_code = 0 if result.turn.status is TurnStatus.COMPLETED else 1
+    emit_result(_result_payload(result, final_message, final_text, exit_code))
+    return exit_code
 
 
 def main(argv: list[str] | None = None, *, shared_service: bool = True) -> int:
@@ -221,6 +278,15 @@ def main(argv: list[str] | None = None, *, shared_service: bool = True) -> int:
         "--json",
         action="store_true",
         help="Emit one JSON event per line (NDJSON) instead of a transcript.",
+    )
+    parser.add_argument(
+        "--json-result",
+        action="store_true",
+        help=(
+            "Print one final result object on stdout after the run. With "
+            "--json it follows the event stream; alone it is the only stdout "
+            "line. Not used with --detach."
+        ),
     )
     transcript = parser.add_mutually_exclusive_group()
     transcript.add_argument(
