@@ -249,7 +249,7 @@ def _run(args: argparse.Namespace, *, shared_service: bool = True) -> int:
     return exit_code
 
 
-def main(argv: list[str] | None = None, *, shared_service: bool = True) -> int:
+def build_parser(*, shared_service: bool = True) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="deepcode exec",
         description="Run one durable coding Turn headlessly.",
@@ -331,6 +331,11 @@ def main(argv: list[str] | None = None, *, shared_service: bool = True) -> int:
         parser.add_argument(
             "--max-iterations", type=int, help="Optional model-sampling limit."
         )
+    return parser
+
+
+def main(argv: list[str] | None = None, *, shared_service: bool = True) -> int:
+    parser = build_parser(shared_service=shared_service)
     args = parser.parse_args(argv)
     if args.detach and not shared_service:
         parser.error("--detach requires the shared service")
