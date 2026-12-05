@@ -175,6 +175,10 @@ def main():
             from cli.automation_cli import run as automation_run
 
             raise SystemExit(automation_run(sys.argv[2:]))
+        elif sys.argv[1] in {"approval", "approvals"}:
+            from cli.approvals_cli import run as approvals_run
+
+            raise SystemExit(approvals_run(sys.argv[2:]))
         elif sys.argv[1] in ["--help", "-h", "help"]:
             print_banner()
 
@@ -258,6 +262,14 @@ def main():
                         row(
                             "deepcode automation <command>",
                             "Manage durable Agent Automations",
+                        ),
+                        row(
+                            "deepcode approvals list",
+                            "List pending approval requests",
+                        ),
+                        row(
+                            "deepcode approvals approve|deny <id>",
+                            "Resolve a pending approval request",
                         ),
                         "",
                         "Examples:",
