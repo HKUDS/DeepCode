@@ -1,192 +1,148 @@
-"""Background shell support: start, read, and stop long-running commands.
-
-A coding agent needs to keep a dev server, watcher, or long build running
-while it continues working. Foreground ``bash`` waits for exit, so this module
-adds a small per-workspace registry: ``bash`` with ``run_in_background``
-starts a process group, appends its output to a log file, and returns a shell
-id; ``bash_output`` reads new output; ``bash_kill`` stops the whole tree.
-
-Shells outlive a single Turn (the registry is process-global, keyed by
-workspace) but not the service: an ``atexit`` hook terminates whatever is
-still running so a restart never leaves orphan servers.
-"""
+"""Start, read, and stop shell processes owned by one live agent session."""
 
 from __future__ import annotations
 
 import asyncio
 import atexit
 import codecs
-import hashlib
 import os
 import re
-import tempfile
-import time
+import signal
+import uuid
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
-from core.agent_runtime.processes import (
-    start_process_group,
-    terminate_process_tree,
-)
+from core.agent_runtime.processes import start_process_group
 from core.agent_runtime.tools.base import Tool, ToolResult, tool_parameters
+from core.harness.sandbox import WrappedCommand, background_command_argv
 
 _MAX_SHELLS = 16
 _MAX_FINISHED = 24
 _OUTPUT_CAP = 30_000
-_READ_CHUNK = 4 * 1024 * 1024
 _WAIT_CAP_SECONDS = 30.0
 
 
 @dataclass
 class BackgroundShell:
     id: str
-    command: str
     process: asyncio.subprocess.Process
-    log_path: Path
-    started_at: float = field(default_factory=time.monotonic)
+    output: str = ""
+    truncated: bool = False
+    tree_stopped: bool = False
+    changed: asyncio.Event = field(default_factory=asyncio.Event)
     exit_code: int | None = None
-    read_offset: int = 0
     waiter: asyncio.Task[None] | None = None
-    wrapped: Any = None
 
     @property
     def running(self) -> bool:
         return self.exit_code is None
 
     def status(self) -> str:
-        if self.exit_code is None:
-            return f"running (pid {self.process.pid})"
-        return f"exited (code {self.exit_code})"
+        return "running" if self.running else f"exited (code {self.exit_code})"
+
+    def append(self, text: str) -> None:
+        combined = self.output + text
+        self.truncated |= len(combined) > _OUTPUT_CAP
+        self.output = combined[-_OUTPUT_CAP:]
+        self.changed.set()
+
+    def stop_tree(self) -> None:
+        if self.tree_stopped:
+            return
+        try:
+            if os.name == "nt":
+                # The registered process owns the kill-on-close Windows job.
+                if self.process.returncode is None:
+                    self.process.kill()
+            else:
+                os.killpg(self.process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.tree_stopped = True
 
 
 class BackgroundShells:
-    """Own the background commands of one workspace."""
+    """A session capability. Output and handles never enter a workspace-wide table."""
 
-    def __init__(self, workspace: str) -> None:
-        self.workspace = str(Path(workspace).resolve())
-        digest = hashlib.sha1(self.workspace.encode("utf-8")).hexdigest()[:12]
-        self.log_dir = Path(tempfile.gettempdir()) / "deepcode-shells" / digest
+    def __init__(self) -> None:
         self._shells: dict[str, BackgroundShell] = {}
-        self._counter = 0
-
-    def _ensure_log_dir(self) -> None:
-        self.log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if os.name != "nt":
-            try:
-                os.chmod(self.log_dir, 0o700)
-            except OSError:
-                pass
+        self._lock = asyncio.Lock()
+        self._closed = False
 
     async def start(
-        self,
-        *,
-        command: str,
-        argv: list[str],
-        cwd: str,
-        env: dict[str, str] | None,
-        wrapped: Any,
+        self, *, cwd: str, env: dict[str, str], wrapped: WrappedCommand
     ) -> BackgroundShell:
-        running = sum(1 for shell in self._shells.values() if shell.running)
-        if running >= _MAX_SHELLS:
-            raise RuntimeError(
-                f"too many background shells ({running}); stop one with bash_kill"
-            )
-        self._ensure_log_dir()
-        self._counter += 1
-        shell_id = f"bash-{self._counter}"
-        log_path = self.log_dir / f"{shell_id}-{os.getpid()}.log"
-        log_handle = open(
-            log_path, "w", encoding="utf-8", errors="replace", buffering=1
-        )
-        if os.name != "nt":
-            try:
-                os.chmod(log_path, 0o600)
-            except OSError:
-                pass
-        try:
-            process = await start_process_group(
-                *argv,
+        async with self._lock:
+            if self._closed:
+                raise RuntimeError("this session is closed")
+            if sum(shell.running for shell in self._shells.values()) >= _MAX_SHELLS:
+                raise RuntimeError(
+                    "background shell limit reached; stop one with bash_kill"
+                )
+            proc = await start_process_group(
+                *background_command_argv(wrapped),
                 cwd=cwd,
                 env=env,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
-        except BaseException:
-            log_handle.close()
-            try:
-                wrapped.cleanup()
-            except Exception:  # noqa: BLE001 - cleanup is best effort
-                pass
-            raise
-        shell = BackgroundShell(
-            id=shell_id,
-            command=command,
-            process=process,
-            log_path=log_path,
-            wrapped=wrapped,
-        )
-        self._shells[shell_id] = shell
-        shell.waiter = asyncio.create_task(self._drain(shell, log_handle))
-        self._evict()
-        return shell
+            shell = BackgroundShell(id=f"bash-{uuid.uuid4().hex}", process=proc)
+            self._shells[shell.id] = shell
+            atexit.register(shell.stop_tree)
+            shell.waiter = asyncio.create_task(self._supervise(shell, wrapped))
+            return shell
 
-    async def _drain(self, shell: BackgroundShell, log_handle: Any) -> None:
-        stream = shell.process.stdout
-        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    async def _supervise(self, shell: BackgroundShell, wrapped: WrappedCommand) -> None:
+        proc = shell.process
+
+        async def drain() -> None:
+            assert proc.stdout is not None
+            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            while chunk := await proc.stdout.read(8192):
+                shell.append(decoder.decode(chunk))
+            shell.append(decoder.decode(b"", final=True))
+
+        reader = asyncio.create_task(drain())
         try:
-            if stream is not None:
-                while True:
-                    chunk = await stream.read(4096)
-                    if not chunk:
-                        break
-                    text = decoder.decode(chunk)
-                    if text:
-                        log_handle.write(text)
-                        log_handle.flush()
-                tail = decoder.decode(b"", final=True)
-                if tail:
-                    log_handle.write(tail)
-            await shell.process.wait()
-        except asyncio.CancelledError:
-            raise
+            # Process.wait() can wait for pipe EOF after the leader has exited.
+            # Reap its group before waiting for an inherited pipe to close.
+            while proc.returncode is None:
+                await asyncio.sleep(0.05)
         finally:
-            shell.exit_code = shell.process.returncode
             try:
-                log_handle.write(
-                    f"\n[exit {shell.exit_code if shell.exit_code is not None else '?'}]\n"
-                )
-                log_handle.flush()
-            except (OSError, ValueError):
+                shell.stop_tree()
+                await asyncio.wait_for(reader, 2)
+            except TimeoutError:
                 pass
-            try:
-                log_handle.close()
-            except (OSError, ValueError):
-                pass
-            try:
-                if shell.wrapped is not None:
-                    shell.wrapped.cleanup()
-            except Exception:  # noqa: BLE001 - cleanup is best effort
-                pass
-            shell.wrapped = None
+            finally:
+                atexit.unregister(shell.stop_tree)
+                reader.cancel()
+                await asyncio.gather(reader, return_exceptions=True)
+                if proc.returncode is None:
+                    await proc.wait()
+                shell.exit_code = proc.returncode
+                shell.changed.set()
+                wrapped.cleanup()
+                finished = [item for item in self._shells.values() if not item.running]
+                for item in finished[:-_MAX_FINISHED]:
+                    self._shells.pop(item.id, None)
 
     def get(self, shell_id: str) -> BackgroundShell | None:
         return self._shells.get(shell_id)
 
-    def list(self) -> list[BackgroundShell]:
-        return list(self._shells.values())
-
     async def kill(self, shell: BackgroundShell) -> None:
         if shell.running:
-            await terminate_process_tree(shell.process)
-            if shell.waiter is not None:
-                try:
-                    await asyncio.wait_for(asyncio.shield(shell.waiter), timeout=5)
-                except (asyncio.TimeoutError, asyncio.CancelledError):
-                    pass
-            if shell.exit_code is None:
-                shell.exit_code = shell.process.returncode
+            shell.stop_tree()
+        if shell.waiter is not None:
+            await asyncio.shield(shell.waiter)
+
+    async def aclose(self) -> None:
+        self._closed = True
+        async with self._lock:
+            shells = list(self._shells.values())
+        await asyncio.gather(*(self.kill(shell) for shell in shells))
+        self._shells.clear()
 
     async def read_output(
         self,
@@ -195,104 +151,27 @@ class BackgroundShells:
         filter_pattern: str | None = None,
         wait_seconds: float = 0.0,
     ) -> tuple[str, bool]:
-        """Return new output since the last read and whether it was filtered."""
-        regex = None
-        if filter_pattern:
-            try:
-                regex = re.compile(filter_pattern, re.IGNORECASE)
-            except re.error as exc:
-                # Compile before consuming output, so a bad filter loses nothing.
-                return f"Error: invalid filter regular expression: {exc}", False
-        if wait_seconds > 0 and shell.running:
-            await self._wait_for_change(shell, min(wait_seconds, _WAIT_CAP_SECONDS))
-        start = shell.read_offset
         try:
-            with open(shell.log_path, "rb") as handle:
-                handle.seek(start)
-                raw = handle.read(_READ_CHUNK)
-                shell.read_offset = start + len(raw)
-        except OSError as exc:
-            return f"Error: could not read the shell log: {exc}", False
-        text = raw.decode("utf-8", errors="replace")
-        truncated = len(raw) == _READ_CHUNK
-        filtered = False
+            regex = (
+                re.compile(filter_pattern, re.IGNORECASE) if filter_pattern else None
+            )
+        except re.error as exc:
+            return f"Error: invalid filter regular expression: {exc}", False
+        if wait_seconds > 0 and not shell.output and shell.running:
+            shell.changed.clear()
+            try:
+                await asyncio.wait_for(
+                    shell.changed.wait(), min(wait_seconds, _WAIT_CAP_SECONDS)
+                )
+            except TimeoutError:
+                pass
+        text, shell.output = shell.output, ""
+        truncated, shell.truncated = shell.truncated, False
         if regex is not None:
-            lines = [line for line in text.splitlines() if regex.search(line)]
-            text = "\n".join(lines)
-            filtered = True
-        if len(text) > _OUTPUT_CAP:
-            text = text[-_OUTPUT_CAP:]
-            truncated = True
+            text = "\n".join(line for line in text.splitlines() if regex.search(line))
         if truncated:
-            text += "\n... [output truncated; read again for the remainder]"
-        return text, filtered
-
-    async def _wait_for_change(self, shell: BackgroundShell, seconds: float) -> None:
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            if (
-                shell.exit_code is not None
-                or _log_size(shell.log_path) > shell.read_offset
-            ):
-                return
-            await asyncio.sleep(0.05)
-
-    def _evict(self) -> None:
-        finished = [shell for shell in self._shells.values() if not shell.running]
-        if len(finished) <= _MAX_FINISHED:
-            return
-        finished.sort(key=lambda shell: shell.started_at)
-        for shell in finished[: len(finished) - _MAX_FINISHED]:
-            self._shells.pop(shell.id, None)
-            try:
-                shell.log_path.unlink()
-            except OSError:
-                pass
-
-    def shutdown(self) -> None:
-        """Best-effort synchronous kill for interpreter exit."""
-        for shell in self._shells.values():
-            if not shell.running:
-                continue
-            try:
-                if os.name == "nt":
-                    import subprocess
-
-                    subprocess.run(
-                        ["taskkill", "/PID", str(shell.process.pid), "/T", "/F"],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        timeout=5,
-                    )
-                else:
-                    os.killpg(shell.process.pid, 9)
-            except (OSError, ValueError):
-                pass
-
-
-def _log_size(path: Path) -> int:
-    try:
-        return path.stat().st_size
-    except OSError:
-        return 0
-
-
-_REGISTRIES: dict[str, BackgroundShells] = {}
-
-
-def get_background_shells(workspace: str) -> BackgroundShells:
-    key = str(Path(workspace).resolve())
-    registry = _REGISTRIES.get(key)
-    if registry is None:
-        registry = BackgroundShells(key)
-        _REGISTRIES[key] = registry
-    return registry
-
-
-@atexit.register
-def _shutdown_registries() -> None:
-    for registry in list(_REGISTRIES.values()):
-        registry.shutdown()
+            text = "... [older unread output truncated]\n" + text
+        return text, regex is not None
 
 
 # -- tools -------------------------------------------------------------------
@@ -350,7 +229,7 @@ class BashOutputTool(Tool):
             return "Error: shell_id is required."
         shell = self._shells.get(shell_id)
         if shell is None:
-            return f"Error: no background shell {shell_id!r} in this workspace."
+            return f"Error: no background shell {shell_id!r} in this session."
         try:
             wait_seconds = float(kwargs.get("wait_seconds") or 0)
         except (TypeError, ValueError):
@@ -414,7 +293,7 @@ class BashKillTool(Tool):
             return "Error: shell_id is required."
         shell = self._shells.get(shell_id)
         if shell is None:
-            return f"Error: no background shell {shell_id!r} in this workspace."
+            return f"Error: no background shell {shell_id!r} in this session."
         was_running = shell.running
         await self._shells.kill(shell)
         return ToolResult(

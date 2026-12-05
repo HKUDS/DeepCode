@@ -23,7 +23,7 @@ from core.domain.execution_security import (
 from core.harness.tools.background import (
     BashKillTool,
     BashOutputTool,
-    get_background_shells,
+    BackgroundShells,
 )
 from core.harness.tools.files import EditTool, ReadTool, WriteTool
 from core.harness.tools.notebook import NotebookEditTool
@@ -152,7 +152,8 @@ def default_coding_tools(
         or execution_security_profile.access_preset
         is not ExecutionAccessPreset.FULL_ACCESS
     )
-    background_shells = get_background_shells(workspace)
+    background_shells = BackgroundShells()
+    registry.on_close(background_shells.aclose)
     tools = [
         ReadTool(workspace),
         WriteTool(
