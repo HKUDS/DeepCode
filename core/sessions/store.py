@@ -119,6 +119,7 @@ class SessionStore:
             SessionIndex(self.root / "index.db") if use_index else None
         )
         self._disk_signatures: dict[str, tuple[int, ...]] | None = None
+        self._dirty_search: set[str] = set()
         self._deletions = SessionDeletionJournal(self.root)
 
     def close(self) -> None:
@@ -783,13 +784,15 @@ class SessionStore:
             if self._index is None or not self._index.available:
                 return 0
             sessions: list[Session] = []
-            for sid in self._disk_session_ids():
+            current = self._all_disk_signatures()
+            for sid in current:
                 session = self.get_session(sid)
                 if session is None:
                     continue
                 sessions.append(session)
-            self._index.rebuild(sessions)
-            self._disk_signatures = self._all_disk_signatures()
+            self._index.rebuild(sessions, current)
+            self._disk_signatures = current
+            self._dirty_search.clear()
             return len(sessions)
 
     # ------------------------------------------------------------------
@@ -817,7 +820,9 @@ class SessionStore:
         self._index.upsert_session(self._summary_of(session))
         for task in session.tasks:
             self._index.upsert_task(session.session_id, task)
-        if search:
+        if not search:
+            self._dirty_search.add(session.session_id)
+        else:
             # Appends skip this: re-indexing a whole transcript on every
             # message is quadratic. The next list/search reconciles the file
             # signature and refreshes the document once.
@@ -825,6 +830,7 @@ class SessionStore:
                 session.session_id,
                 session.title,
                 search_text(session),
+                self._cache_signatures.get(session.session_id),
             )
 
     def _ensure_reconciled(self) -> None:
@@ -838,6 +844,8 @@ class SessionStore:
             return
         current = self._all_disk_signatures()
         previous = self._disk_signatures
+        if previous is None:
+            previous = self._index.reconciled_signatures()
         disk_ids = list(current)
         if previous is None or set(previous) != set(current):
             sessions: list[Session] = []
@@ -848,17 +856,16 @@ class SessionStore:
                 if session is None:
                     continue
                 sessions.append(session)
-            self._index.rebuild(sessions)
+            self._index.rebuild(sessions, current)
         else:
             for sid, signature in current.items():
-                if previous.get(sid) == signature:
+                if previous.get(sid) == signature and sid not in self._dirty_search:
                     continue
-                self._cache.pop(sid, None)
-                self._cache_signatures.pop(sid, None)
                 session = self.get_session(sid)
                 if session is not None:
                     self._index_session(session)
         self._disk_signatures = current
+        self._dirty_search.clear()
 
     def _disk_session_ids(self) -> list[str]:
         if not self.root.exists():

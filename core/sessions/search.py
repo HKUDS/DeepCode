@@ -8,6 +8,7 @@ when the index is unavailable or cannot answer the query.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
@@ -32,27 +33,20 @@ class SessionSearchHit:
         return asdict(self)
 
 
-def search_text(session: Session) -> str:
-    """Bounded transcript text for the search index.
-
-    One huge tool output must not crowd every other message out of the index,
-    so each message and the whole session are capped.
-    """
-
+def search_text(session: Session) -> str | None:
+    """Return a complete bounded search document, or use JSONL for this session."""
     parts: list[str] = []
     remaining = MAX_SEARCH_BODY_CHARS
     for message in session.messages:
-        if remaining <= 0:
-            break
         if message.role == "system":
             continue
         content = message.content.strip()
         if not content:
             continue
-        content = content[:MAX_SEARCH_MESSAGE_CHARS]
-        content = content[:remaining]
+        if len(content) > min(MAX_SEARCH_MESSAGE_CHARS, remaining):
+            return None
         parts.append(content)
-        remaining -= len(content)
+        remaining -= len(content) + 1
     return "\n".join(parts)
 
 
@@ -70,17 +64,29 @@ def search_sessions(
             store._ensure_reconciled()
             hits = store._index.search(text, limit=limit)
             if hits is not None:
-                return hits
+                if len(hits) >= limit:
+                    return hits
+                unindexed = store._index.unindexed_search_ids()
+                if unindexed is not None:
+                    return hits + _scan(
+                        store, text, limit=limit - len(hits), session_ids=unindexed
+                    )
         return _scan(store, text, limit=limit)
 
 
-def _scan(store: SessionStore, query: str, *, limit: int) -> list[SessionSearchHit]:
+def _scan(
+    store: SessionStore,
+    query: str,
+    *,
+    limit: int,
+    session_ids: Iterable[str] | None = None,
+) -> list[SessionSearchHit]:
     needle = query.casefold()
     terms = [term for term in needle.split() if term]
     if not terms:
         return []
     hits: list[tuple[int, SessionSearchHit]] = []
-    for session_id in store._disk_session_ids():
+    for session_id in store._disk_session_ids() if session_ids is None else session_ids:
         session = store.get_session(session_id)
         if session is None:
             continue

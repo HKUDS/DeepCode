@@ -24,8 +24,8 @@ process.
 
 from __future__ import annotations
 
+import json
 import os
-import re
 import sqlite3
 import threading
 from pathlib import Path
@@ -51,6 +51,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     task_count    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at);
+CREATE TABLE IF NOT EXISTS session_search_state (
+    session_id TEXT PRIMARY KEY,
+    signature TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS session_tasks (
     task_id    TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,
@@ -63,10 +67,6 @@ CREATE INDEX IF NOT EXISTS idx_tasks_session ON session_tasks(session_id);
 _FTS_SCHEMA = (
     "CREATE VIRTUAL TABLE IF NOT EXISTS session_search USING fts5("
     "session_id UNINDEXED, title, body, tokenize='{tokenizer}')"
-)
-
-_CJK_RE = re.compile(
-    r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]"
 )
 
 
@@ -104,6 +104,12 @@ class SessionIndex:
     def _init_fts(self, connection: sqlite3.Connection) -> bool:
         """Create the FTS table, preferring trigram for CJK and substrings."""
 
+        exists = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_search'"
+        ).fetchone()
+        if exists is None:
+            connection.execute("DELETE FROM session_search_state")
+            connection.commit()
         for tokenizer in ("trigram", "unicode61"):
             try:
                 connection.execute(_FTS_SCHEMA.format(tokenizer=tokenizer))
@@ -168,7 +174,13 @@ class SessionIndex:
             except sqlite3.Error:
                 pass
 
-    def upsert_search(self, session_id: str, title: str, body: str) -> None:
+    def upsert_search(
+        self,
+        session_id: str,
+        title: str,
+        body: str | None,
+        signature: tuple[int, ...] | None,
+    ) -> None:
         """Replace one session's search document (title + transcript text)."""
 
         with self._lock:
@@ -178,18 +190,30 @@ class SessionIndex:
                 self._conn.execute(
                     "DELETE FROM session_search WHERE session_id = ?", (session_id,)
                 )
-                self._conn.execute(
-                    "INSERT INTO session_search (session_id, title, body) "
-                    "VALUES (?, ?, ?)",
-                    (
-                        session_id,
-                        (title or "").replace("\x00", " "),
-                        (body or "").replace("\x00", " "),
-                    ),
-                )
+                if body is not None:
+                    self._conn.execute(
+                        "INSERT INTO session_search (session_id, title, body) "
+                        "VALUES (?, ?, ?)",
+                        (
+                            session_id,
+                            (title or "").replace("\x00", " "),
+                            (body or "").replace("\x00", " "),
+                        ),
+                    )
+                if signature is not None:
+                    self._conn.execute(
+                        "INSERT OR REPLACE INTO session_search_state VALUES (?, ?)",
+                        (session_id, json.dumps(signature)),
+                    )
+                else:
+                    self._conn.execute(
+                        "DELETE FROM session_search_state WHERE session_id = ?",
+                        (session_id,),
+                    )
                 self._conn.commit()
             except sqlite3.Error:
-                pass
+                self._conn.rollback()
+                self._fts_ready = False
 
     def remove_session(self, session_id: str) -> None:
         with self._lock:
@@ -202,6 +226,10 @@ class SessionIndex:
                 self._conn.execute(
                     "DELETE FROM sessions WHERE session_id = ?", (session_id,)
                 )
+                self._conn.execute(
+                    "DELETE FROM session_search_state WHERE session_id = ?",
+                    (session_id,),
+                )
                 if self._fts_ready:
                     self._conn.execute(
                         "DELETE FROM session_search WHERE session_id = ?",
@@ -209,15 +237,19 @@ class SessionIndex:
                     )
                 self._conn.commit()
             except sqlite3.Error:
-                pass
+                self._conn.rollback()
+                self._fts_ready = False
 
-    def rebuild(self, sessions: list[Session]) -> None:
+    def rebuild(
+        self, sessions: list[Session], signatures: dict[str, tuple[int, ...]]
+    ) -> None:
         """Replace the whole index from a full disk scan (the cold path)."""
         with self._lock:
             if self._conn is None:
                 return
             try:
                 self._conn.execute("DELETE FROM session_tasks")
+                self._conn.execute("DELETE FROM session_search_state")
                 self._conn.execute("DELETE FROM sessions")
                 if self._fts_ready:
                     self._conn.execute("DELETE FROM session_search")
@@ -254,14 +286,24 @@ class SessionIndex:
                             (
                                 s.session_id,
                                 (s.title or "").replace("\x00", " "),
-                                search_text(s).replace("\x00", " "),
+                                body.replace("\x00", " "),
                             )
                             for s in sessions
+                            if (body := search_text(s)) is not None
                         ],
+                    )
+                    self._conn.executemany(
+                        "INSERT INTO session_search_state VALUES (?, ?)",
+                        (
+                            (s.session_id, json.dumps(signatures[s.session_id]))
+                            for s in sessions
+                            if s.session_id in signatures
+                        ),
                     )
                 self._conn.commit()
             except sqlite3.Error:
-                pass
+                self._conn.rollback()
+                self._fts_ready = False
 
     # -- queries -----------------------------------------------------------
 
@@ -330,6 +372,36 @@ class SessionIndex:
             except sqlite3.Error:
                 return None
 
+    def reconciled_signatures(self) -> dict[str, tuple[int, ...]] | None:
+        """Recover the file revisions committed alongside their search documents."""
+        with self._lock:
+            if self._conn is None or not self._fts_ready:
+                return None
+            try:
+                rows = self._conn.execute(
+                    "SELECT session_id, signature FROM session_search_state"
+                )
+                return {
+                    sid: tuple(json.loads(signature)) for sid, signature in rows
+                } or None
+            except (sqlite3.Error, ValueError, TypeError):
+                return None
+
+    def unindexed_search_ids(self) -> list[str] | None:
+        """Large transcripts remain searchable directly from their canonical files."""
+        with self._lock:
+            if self._conn is None or not self._fts_ready:
+                return None
+            try:
+                return [
+                    row[0]
+                    for row in self._conn.execute(
+                        "SELECT session_id FROM sessions EXCEPT SELECT session_id FROM session_search"
+                    )
+                ]
+            except sqlite3.Error:
+                return None
+
     def search(self, query: str, *, limit: int = 20) -> list[SessionSearchHit] | None:
         """Ranked full-text matches, or ``None`` when the FTS index cannot serve."""
 
@@ -342,7 +414,7 @@ class SessionIndex:
             try:
                 rows = self._conn.execute(
                     "SELECT f.session_id, f.title, s.updated_at, "
-                    "snippet(session_search, 2, '[', ']', '…', 16) "
+                    "snippet(session_search, -1, '[', ']', '…', 16) "
                     "FROM session_search f JOIN sessions s "
                     "ON s.session_id = f.session_id "
                     "WHERE session_search MATCH ? "
@@ -371,24 +443,14 @@ class SessionIndex:
 
 
 def _fts_match_expression(query: str, tokenizer: str) -> str | None:
-    """Build a quoted FTS5 MATCH expression, or ``None`` to force a scan.
+    """Use FTS when all terms support substring matching; otherwise scan JSONL."""
 
-    Trigram cannot match tokens shorter than three characters, and unicode61
-    treats a run of CJK as one token; both cases are left to the JSONL scan so
-    a search never silently misses text the user can see.
-    """
-
-    tokens = [token for token in re.split(r"\s+", query.strip()) if token]
-    tokens = [
-        token
-        for token in tokens
-        if any(character.isalnum() or _CJK_RE.match(character) for character in token)
-    ]
-    if not tokens:
-        return None
-    if tokenizer == "trigram":
-        if any(len(token) < 3 for token in tokens):
-            return None
-    elif any(_CJK_RE.search(token) for token in tokens):
+    tokens = query.split()
+    if (
+        tokenizer != "trigram"
+        or not tokens
+        or "\x00" in query
+        or any(len(t) < 3 for t in tokens)
+    ):
         return None
     return " ".join('"' + token.replace('"', '""') + '"' for token in tokens)
