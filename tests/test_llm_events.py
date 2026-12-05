@@ -141,3 +141,39 @@ def test_type_field_is_stable_and_not_constructor_arg():
     # ``type`` is a fixed discriminator, not something callers pass in.
     ev = TextDelta(text="hi")
     assert ev.type == "text_delta"
+
+
+def test_responses_cache_usage_reaches_events_with_and_without_streaming():
+    import asyncio
+    from types import SimpleNamespace
+    from core.providers.openai_responses import (
+        consume_sdk_stream,
+        parse_response_output,
+    )
+
+    raw = {
+        "input_tokens": 100,
+        "output_tokens": 8,
+        "total_tokens": 108,
+        "input_tokens_details": {"cached_tokens": 60},
+    }
+    non_streaming = parse_response_output({"usage": raw, "status": "completed"})
+
+    async def stream():
+        usage = SimpleNamespace(
+            **{**raw, "input_tokens_details": SimpleNamespace(cached_tokens=60)}
+        )
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(status="completed", usage=usage),
+        )
+
+    _, _, _, streamed_usage, _, _ = asyncio.run(consume_sdk_stream(stream()))
+    expected = UsageInfo(
+        prompt_tokens=100, completion_tokens=8, total_tokens=108, cached_tokens=60
+    )
+    assert llm_response_to_events(non_streaming)[-1] == expected
+    assert (
+        llm_response_to_events(LLMResponse(content=None, usage=streamed_usage))[-1]
+        == expected
+    )

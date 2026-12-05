@@ -111,6 +111,7 @@ def _cached_tokens(usage: dict[str, Any]) -> int:
         ("prompt_cache_hit_tokens",),
         ("cache_read_input_tokens",),
         ("prompt_tokens_details", "cached_tokens"),
+        ("input_tokens_details", "cached_tokens"),
     ):
         value = _usage_int(usage, *path)
         if value:
