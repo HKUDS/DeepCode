@@ -423,6 +423,23 @@ def test_chain_key_folds_extended_length_spelling(
     assert bus._chain_key(tmp_path / "llm.jsonl") == expected
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows extended-length paths")
+def test_windows_file_keeps_one_tail_across_namespaces(tmp_path):
+    path = tmp_path / "MixedCase.jsonl"
+    path.touch()
+    alternate_case = tmp_path / "mixedcase.jsonl"
+    if alternate_case.exists():
+        assert bus._chain_key(alternate_case) == bus._chain_key(path)
+    from pathlib import PureWindowsPath
+
+    extended = PureWindowsPath(path).as_posix()
+    if extended.startswith("//"):
+        extended = "//?/UNC/" + extended[2:]
+    else:
+        extended = "//?/" + extended
+    assert bus._chain_key(Path(extended)) == bus._chain_key(path)
+
+
 def test_different_case_sensitive_files_keep_independent_chain_tails(tmp_path):
     upper, lower = tmp_path / "Log", tmp_path / "log"
     upper.touch()
