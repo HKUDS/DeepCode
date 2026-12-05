@@ -111,11 +111,6 @@ _ICACLS_ABANDON_AFTER_SECONDS = _ICACLS_TIMEOUT_SECONDS + 5.0
 # 20-second waits in a row would add up to the exact minute a test watchdog
 # allows and turn a degraded host into a wedged run.
 _ACL_TOTAL_BUDGET_SECONDS = 10.0
-# Once a spawn is abandoned, later ones are likely to stall the same way. Stop
-# paying the budget for a while (the ACLs stay as they were, which is the
-# documented fail-safe) instead of stalling every connect of a busy runtime.
-_ICACLS_SPAWN_STALL_COOLDOWN_SECONDS = 120.0
-_spawn_stalled_until = 0.0
 
 
 def _run_icacls(
@@ -133,9 +128,6 @@ def _run_icacls(
     ``abandon_after`` shortens that wait when the caller has a shared deadline.
     """
 
-    global _spawn_stalled_until
-    if time.monotonic() < _spawn_stalled_until:
-        return False
     completed = threading.Event()
     succeeded: list[bool] = []
     wait = _ICACLS_ABANDON_AFTER_SECONDS if abandon_after is None else abandon_after
@@ -164,15 +156,11 @@ def _run_icacls(
     worker = threading.Thread(target=_attempt, name="deepcode-icacls", daemon=True)
     worker.start()
     if not completed.wait(max(0.0, wait)):
-        # Process creation is stalling; paying the budget again for every
-        # subsequent path would wedge whatever is waiting on us. Leave the ACLs
-        # as inherited (fail safe) and let the next repair sweep catch up.
-        _spawn_stalled_until = time.monotonic() + _ICACLS_SPAWN_STALL_COOLDOWN_SECONDS
         return False
     return bool(succeeded and succeeded[0])
 
 
-def _restrict_windows_acl(path: Path) -> None:
+def _restrict_windows_acl(path: Path) -> bool:
     """Restrict ``path`` to the current user, failing safe.
 
     The current user is granted full control **before** inherited access
@@ -185,7 +173,7 @@ def _restrict_windows_acl(path: Path) -> None:
     identity = _windows_identity()
     executable = _windows_icacls()
     if identity is None or executable is None:
-        return
+        return False
     deadline = time.monotonic() + _ACL_TOTAL_BUDGET_SECONDS
 
     def attempt(*arguments: str) -> bool:
@@ -202,14 +190,14 @@ def _restrict_windows_acl(path: Path) -> None:
     grant = f"{identity}:{'(OI)(CI)' if path.is_dir() else ''}F"
     if not attempt("/grant:r", grant):
         # Fail safe: keep the inherited ACLs; the path stays accessible.
-        return
+        return False
     if not attempt("/inheritance:r"):
         # Strip failed: the path is merely less restricted, still usable.
-        return
+        return False
     # ``/inheritance:r`` removes inherited ACEs but deliberately leaves
     # explicit entries alone. Remove the broad built-in principals as a final
     # best-effort step so hardening also repairs legacy explicit grants.
-    attempt("/remove", *_WINDOWS_BROAD_ACCESS_SIDS)
+    return attempt("/remove", *_WINDOWS_BROAD_ACCESS_SIDS)
 
 
 def _open_private_descriptor(target: Path, flags: int) -> tuple[int, bool]:
@@ -327,14 +315,19 @@ def open_existing_private_file(
 
 def ensure_private_file(path: Path | str) -> None:
     """Repair one existing regular file without following symbolic links."""
+    _repair_private_file(Path(path))
 
-    target = Path(path)
+
+def _repair_private_file(target: Path) -> bool:
     try:
         metadata = target.lstat()
+    except FileNotFoundError:
+        return True
     except OSError:
-        return
+        return False
     if stat.S_ISREG(metadata.st_mode):
-        _chmod(target, PRIVATE_FILE_MODE, force=True)
+        return _chmod(target, PRIVATE_FILE_MODE, force=True)
+    return True
 
 
 def _acl_sweep_is_fresh(base: Path) -> bool:
@@ -343,10 +336,13 @@ def _acl_sweep_is_fresh(base: Path) -> bool:
     if os.name != "nt":
         return False
     try:
-        stamp = (base / _ACL_SWEEP_STAMP_NAME).stat().st_mtime
+        stamp = (base / _ACL_SWEEP_STAMP_NAME).lstat()
     except OSError:
         return False
-    return (time.time() - stamp) < _ACL_SWEEP_INTERVAL_SECONDS
+    return (
+        stat.S_ISREG(stamp.st_mode)
+        and 0 <= time.time() - stamp.st_mtime < _ACL_SWEEP_INTERVAL_SECONDS
+    )
 
 
 def _mark_acl_sweep(base: Path) -> None:
@@ -358,9 +354,7 @@ def _mark_acl_sweep(base: Path) -> None:
     if os.name != "nt":
         return
     try:
-        (base / _ACL_SWEEP_STAMP_NAME).write_text(
-            str(int(time.time())), encoding="utf-8"
-        )
+        atomic_write_private_json(base / _ACL_SWEEP_STAMP_NAME, int(time.time()))
     except OSError:
         pass
 
@@ -380,17 +374,37 @@ def harden_private_tree(root: Path | str, *, force: bool = False) -> Path:
     if not force and _acl_sweep_is_fresh(base):
         return base
 
-    for current, directories, files in os.walk(base, followlinks=False):
+    if os.name == "nt":
+        # Invalidate even a fresh stamp before a forced retry. A failed or
+        # interrupted sweep must be retried at the next startup.
+        try:
+            (base / _ACL_SWEEP_STAMP_NAME).unlink(missing_ok=True)
+        except OSError:
+            # Read-only state must not prevent the repair attempt.
+            pass
+    complete = True
+
+    def walk_error(_error: OSError) -> None:
+        nonlocal complete
+        complete = False
+
+    for current, directories, files in os.walk(
+        base, followlinks=False, onerror=walk_error
+    ):
         current_path = Path(current)
-        _chmod(current_path, PRIVATE_DIRECTORY_MODE, force=True)
+        if (
+            not _chmod(current_path, PRIVATE_DIRECTORY_MODE, force=True)
+            and os.name == "nt"
+        ):
+            return base
         directories[:] = [
             name for name in directories if not _is_directory_link(current_path / name)
         ]
-        for name in directories:
-            _chmod(current_path / name, PRIVATE_DIRECTORY_MODE, force=True)
         for name in files:
-            ensure_private_file(current_path / name)
-    _mark_acl_sweep(base)
+            if not _repair_private_file(current_path / name) and os.name == "nt":
+                return base
+    if complete:
+        _mark_acl_sweep(base)
     return base
 
 
@@ -407,21 +421,20 @@ def _is_directory_link(path: Path) -> bool:
         return True
 
 
-def _chmod(path: Path, mode: int, *, force: bool = False) -> None:
+def _chmod(path: Path, mode: int, *, force: bool = False) -> bool:
     if os.name == "nt":
         # harden_private_tree (force=True) deliberately re-applies the
         # restriction even to existing paths (it repairs legacy trees whose
         # ACLs may be absent or permissive). Default callers pass force=False
         # so an already-restricted path is not re-churned on every open.
-        if force:
-            _restrict_windows_acl(path)
-        return
+        return _restrict_windows_acl(path) if force else True
     try:
         os.chmod(path, mode, follow_symlinks=False)
     except (NotImplementedError, OSError):
         # Creation/opening will still fail naturally if the path is unusable.
         # Permission repair is best-effort for filesystems without chmod.
-        pass
+        return False
+    return True
 
 
 __all__ = [
