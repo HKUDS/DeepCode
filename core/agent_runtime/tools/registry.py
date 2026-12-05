@@ -2,10 +2,11 @@
 
 import asyncio
 import os
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import Any
 
-from core.agent_runtime.tools.base import Tool
+from core.agent_runtime.tools.base import Tool, ToolResult, format_invalid_input
 from core.agent_runtime.tools.semantic_hint import build_miss_message
 from core.agent_runtime.tools.model_notes import ERROR_HINT
 
@@ -97,14 +98,20 @@ class ToolRegistry:
                 ),
             )
 
-        cast_params = tool.cast_params(params)
-        errors = tool.validate_params(cast_params)
-        if errors:
-            return (
-                tool,
-                cast_params,
-                (f"Error: Invalid parameters for tool '{name}': " + "; ".join(errors)),
+        errors = []
+        unknown = tool.unknown_param_names(params)
+        if unknown:
+            accepted = (
+                ", ".join(sorted(tool.parameters.get("properties", {}))) or "none"
             )
+            errors = [
+                f"unknown parameter {key!r} is not declared (accepted: {accepted})"
+                for key in unknown
+            ]
+        cast_params = tool.cast_params(params)
+        errors.extend(tool.validate_params(cast_params))
+        if errors:
+            return tool, cast_params, format_invalid_input(name, errors)
         return tool, cast_params, None
 
     async def execute(self, name: str, params: dict[str, Any]) -> Any:
@@ -115,6 +122,10 @@ class ToolRegistry:
         try:
             assert tool is not None
             result = await tool.execute(**params)
+            if isinstance(result, ToolResult):
+                if result.is_error and result.startswith("Error"):
+                    return result.with_content(str(result) + ERROR_HINT)
+                return result
             if isinstance(result, str) and result.startswith("Error"):
                 return result + ERROR_HINT
             return result
@@ -135,6 +146,10 @@ class ToolRegistry:
 
     def __contains__(self, name: str) -> bool:
         return name in self._tools
+
+    def on_close(self, cleanup: Callable[[], Awaitable[None]]) -> None:
+        """Release a session-owned resource when this registry closes."""
+        self._exit_stack.push_async_callback(cleanup)
 
     def attach_server_stack(self, server_name: str, stack: AsyncExitStack) -> None:
         """Track a per-MCP-server :class:`AsyncExitStack` so :meth:`aclose` can drain it."""
