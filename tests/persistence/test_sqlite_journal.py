@@ -85,7 +85,14 @@ def test_cannot_silently_use_wal_when_rollback_is_required(tmp_path, monkeypatch
     database = Database(tmp_path / "state.sqlite3")
     connection = MagicMock()
     connection.execute.return_value.fetchone.return_value = ("wal",)
-    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: connection)
+    real_connect = sqlite3.connect
+
+    def connect(path, *args, **kwargs):
+        if path == database.path:
+            return connection
+        return real_connect(path, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
     with pytest.raises(sqlite3.OperationalError, match="rollback journaling"):
         with database.read():
             pytest.fail("a connection with the wrong journal mode was handed out")
@@ -104,3 +111,27 @@ def test_extended_local_path_is_not_classified_as_unc(monkeypatch):
     assert sqlite_journal.is_network_filesystem(
         prefix + "UNC" + chr(92) + "server" + chr(92) + "share"
     )
+
+
+def test_existing_wal_database_reopens_in_rollback_mode(tmp_path, monkeypatch):
+    path = tmp_path / "state.sqlite3"
+    monkeypatch.setenv("DEEPCODE_SQLITE_JOURNAL_MODE", "wal")
+    first = Database(path)
+    try:
+        first.initialize()
+        with first.transaction() as conn:
+            conn.execute("CREATE TABLE journal_probe(value TEXT)")
+            conn.execute("INSERT INTO journal_probe VALUES ('kept')")
+    finally:
+        first.close()
+    monkeypatch.setenv("DEEPCODE_SQLITE_JOURNAL_MODE", "truncate")
+    reopened = Database(path)
+    try:
+        reopened.initialize()
+        with reopened.read() as conn:
+            assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "truncate"
+            assert (
+                conn.execute("SELECT value FROM journal_probe").fetchone()[0] == "kept"
+            )
+    finally:
+        reopened.close()
