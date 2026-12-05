@@ -590,6 +590,7 @@ def build_agent_session(
         skill_runtime=skill_runtime,
         ask_user=ask_user_callback,
         agent_control=control,
+        parent_tool_names=lambda: session.visible_tool_names(),
         goal_runtime=goal_runtime,
         execution_security_profile=resolved_security_profile,
         read_only_workspace=read_only_workspace,

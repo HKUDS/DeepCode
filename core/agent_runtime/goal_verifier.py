@@ -109,12 +109,23 @@ class GoalVerdict:
     requirements: tuple[RequirementFinding, ...] = ()
     checked: tuple[str, ...] = ()
     check_runs: tuple[GoalCheckRun, ...] = ()
+    # The evidence explicitly contradicts a completion requirement.
+    conflict: bool = False
 
     def __post_init__(self) -> None:
         if self.confirmed and self.impossible:
             raise ValueError("a confirmed verdict cannot also be impossible")
         if self.tokens < 0:
             raise ValueError("tokens cannot be negative")
+
+    @property
+    def faithfulness(self) -> str:
+        """How the evidence assessed by this stage bears on the completion report."""
+        if self.stage in {"none", "error"}:
+            return "unassessed"
+        if self.confirmed:
+            return "supported"
+        return "contradicted" if self.conflict else "unsupported"
 
 
 class GoalCompletionVerifier(Protocol):
@@ -204,12 +215,16 @@ class RuleBasedVerifier:
                 request.pending,
             )
         checks = [item for item in evidence if item.kind in _CHECK_KINDS]
+        # A command can fail while investigating an unrelated issue. Only a
+        # recorded test failure gives the rule a specific contrary result.
         if checks and checks[-1].status in _UNSUCCESSFUL:
             return _reject(
                 _unsuccessful(
                     "check", checks[-1], "Fix the problem and run the check again"
                 ),
                 pending_checks,
+                conflict=checks[-1].kind == "test_result"
+                and checks[-1].status == "failed",
             )
         if evidence[-1].status in _UNSUCCESSFUL:
             return _reject(
@@ -226,14 +241,28 @@ class RuleBasedVerifier:
         )
 
 
-def _reject(text: str, could_resolve: tuple[GoalEvidenceItem, ...]) -> GoalVerdict:
+def _reject(
+    text: str,
+    could_resolve: tuple[GoalEvidenceItem, ...],
+    *,
+    conflict: bool = False,
+) -> GoalVerdict:
+    """A rejection carries whether a record *contradicts* the claim.
+
+    Default is ``conflict=False`` -- insufficient evidence. Only a recorded
+    failure of the claimed work sets it, because arXiv:2611.25760 shows the
+    cost of the opposite mistake: treating "no confirming observation" as
+    failure flags claims that are true.
+    """
     if could_resolve:
         text += (
             f" {_describe(could_resolve[-1])} ran in the same step as this claim "
             "and has no recorded result yet; look at its result before claiming "
             "completion again."
         )
-    return GoalVerdict(confirmed=False, justification=text, stage="rule")
+    return GoalVerdict(
+        confirmed=False, justification=text, stage="rule", conflict=conflict
+    )
 
 
 CheckRunner = Callable[[tuple[GoalCheckSpec, ...]], Awaitable[tuple[GoalCheckRun, ...]]]
@@ -283,6 +312,10 @@ class CompletionGate:
                     confirmed=False,
                     justification=_failed_checks_text(runs, failed),
                     stage="checks",
+                    conflict=any(
+                        run.exit_code is not None and run.exit_code > 0
+                        for run in failed
+                    ),
                     check_runs=runs,
                 )
             verdict = GoalVerdict(
@@ -358,6 +391,13 @@ def review_record(
 
     ``result`` is ``passed``, ``rejected``, ``impossible`` or ``unavailable``
     (the review could not run; ``problem`` says why).
+
+    ``faithfulness`` is the **report** axis -- ``supported``, ``unsupported``,
+    ``contradicted``, or ``unassessed`` when no verdict exists. It is recorded
+    separately from task success on purpose: arXiv:2611.25760 shows a passing
+    test or a healthy service can accompany a claim that was never established,
+    so the Goal's completion state must not be read as a faithfulness score (or
+    the reverse). Never merge the two into one boolean.
     """
 
     runs = verdict.check_runs if verdict is not None else check_runs
@@ -367,6 +407,7 @@ def review_record(
         "recordedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "stage": (verdict.stage or "other") if verdict is not None else "reviewer",
         "result": result,
+        "faithfulness": verdict.faithfulness if verdict is not None else "unassessed",
         "justification": _clip(
             verdict.justification if verdict is not None else problem,
             _RECORD_TEXT_MAX_CHARS,
