@@ -72,6 +72,13 @@ class McpToolAdapter(Tool):
     def parameters(self) -> dict[str, Any]:
         return self._parameters
 
+    def unknown_param_names(self, params: dict[str, Any]) -> list[str]:
+        # Remote input schemas follow JSON Schema: additional properties are
+        # allowed unless the server explicitly closes the object.
+        if self._parameters.get("additionalProperties") is not False:
+            return []
+        return super().unknown_param_names(params)
+
     @property
     def read_only(self) -> bool:
         # MCP annotations are hints, not grants. Unknown is deliberately
