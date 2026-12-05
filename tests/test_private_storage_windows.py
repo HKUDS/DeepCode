@@ -212,6 +212,7 @@ def test_incomplete_windows_sweep_is_retried(tmp_path, monkeypatch):
     base = tmp_path / "state"
     base.mkdir()
     (base / "note").touch()
+    (base / "other").touch()
     calls = []
 
     def repair(path):
@@ -221,9 +222,16 @@ def test_incomplete_windows_sweep_is_retried(tmp_path, monkeypatch):
     monkeypatch.setattr(ps, "_restrict_windows_acl", repair)
     ps.harden_private_tree(base)
     assert ps._acl_sweep_is_fresh(base)
-    monkeypatch.setattr(ps, "_restrict_windows_acl", lambda path: path.name != "note")
+    calls.clear()
+
+    def partial(path):
+        calls.append(path.name)
+        return path.name != "note"
+
+    monkeypatch.setattr(ps, "_restrict_windows_acl", partial)
     ps.harden_private_tree(base, force=True)
     assert not ps._acl_sweep_is_fresh(base)
+    assert "other" in calls
     calls.clear()
     monkeypatch.setattr(ps, "_restrict_windows_acl", repair)
     ps.harden_private_tree(base)

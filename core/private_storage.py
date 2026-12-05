@@ -111,6 +111,10 @@ _ICACLS_ABANDON_AFTER_SECONDS = _ICACLS_TIMEOUT_SECONDS + 5.0
 # 20-second waits in a row would add up to the exact minute a test watchdog
 # allows and turn a degraded host into a wedged run.
 _ACL_TOTAL_BUDGET_SECONDS = 10.0
+# Back off bulk sweeps after an abandoned spawn. New files still get their
+# creation-time ACL attempt regardless of another operation's failure.
+_sweep_retry_after = 0.0
+_SWEEP_STALL_BACKOFF = 120.0
 
 
 def _run_icacls(
@@ -128,6 +132,7 @@ def _run_icacls(
     ``abandon_after`` shortens that wait when the caller has a shared deadline.
     """
 
+    global _sweep_retry_after
     completed = threading.Event()
     succeeded: list[bool] = []
     wait = _ICACLS_ABANDON_AFTER_SECONDS if abandon_after is None else abandon_after
@@ -156,6 +161,7 @@ def _run_icacls(
     worker = threading.Thread(target=_attempt, name="deepcode-icacls", daemon=True)
     worker.start()
     if not completed.wait(max(0.0, wait)):
+        _sweep_retry_after = time.monotonic() + _SWEEP_STALL_BACKOFF
         return False
     return bool(succeeded and succeeded[0])
 
@@ -371,6 +377,9 @@ def harden_private_tree(root: Path | str, *, force: bool = False) -> Path:
     base = ensure_private_directory(root)
     if _is_directory_link(base):
         raise UnsafePrivateFileError("private storage root must not be a link")
+    previous_backoff = _sweep_retry_after
+    if os.name == "nt" and not force and time.monotonic() < previous_backoff:
+        return base
     if not force and _acl_sweep_is_fresh(base):
         return base
 
@@ -392,16 +401,17 @@ def harden_private_tree(root: Path | str, *, force: bool = False) -> Path:
         base, followlinks=False, onerror=walk_error
     ):
         current_path = Path(current)
-        if (
-            not _chmod(current_path, PRIVATE_DIRECTORY_MODE, force=True)
-            and os.name == "nt"
-        ):
+        if not _chmod(current_path, PRIVATE_DIRECTORY_MODE, force=True):
+            complete = False
+        if _sweep_retry_after > previous_backoff:
             return base
         directories[:] = [
             name for name in directories if not _is_directory_link(current_path / name)
         ]
         for name in files:
-            if not _repair_private_file(current_path / name) and os.name == "nt":
+            if not _repair_private_file(current_path / name):
+                complete = False
+            if _sweep_retry_after > previous_backoff:
                 return base
     if complete:
         _mark_acl_sweep(base)
