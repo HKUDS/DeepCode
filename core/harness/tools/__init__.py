@@ -13,8 +13,6 @@ These are pure mechanism: file I/O + the permission/sandbox seams from P1.
 :class:`~core.events.session.AgentSession` can consume.
 """
 
-import os
-
 from collections.abc import Callable, Collection
 
 from core.domain.execution_security import (
@@ -34,17 +32,6 @@ from core.harness.tools.run_steps import RunStepsTool
 from core.harness.tools.search import GlobTool, GrepTool
 from core.harness.tools.shell import BashTool
 from core.harness.tools.web import WebFetchTool
-
-
-def _run_steps_enabled() -> bool:
-    """Whether the fused run_steps tool is registered (env DEEPCODE_RUN_STEPS).
-
-    Off by default: the default tool set is part of the capability contract,
-    so fusion is opt-in and callers that want it say so explicitly.
-    """
-
-    value = os.environ.get("DEEPCODE_RUN_STEPS", "").strip().lower()
-    return value in {"1", "true", "yes", "on"}
 
 
 __all__ = [
@@ -103,7 +90,7 @@ def default_coding_tools(
     ``read_only_workspace``: only read / grep / glob, plus a bash whose
     commands cannot write the workspace or reach the network where the
     sandbox can fence writes (none otherwise). Every other argument is
-    ignored. ``DEEPCODE_RUN_STEPS=1`` adds the fused run_steps tool.
+    ignored. The session registers optional composed tools after applying its policy.
     """
     from core.agent_runtime.tools.registry import ToolRegistry
     from core.harness.memory import MemoryTool
@@ -152,7 +139,6 @@ def default_coding_tools(
         or execution_security_profile.access_preset
         is not ExecutionAccessPreset.FULL_ACCESS
     )
-    _bash = BashTool(workspace, sandbox_enabled=command_sandbox)
     tools = [
         ReadTool(workspace),
         WriteTool(
@@ -167,11 +153,7 @@ def default_coding_tools(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
         ),
-        # One bash instance serves both entry points: ``run_steps`` fuses the
-        # sequencing, but screening/sandboxing stay in exactly one place.
-        _bash,
-        # Opt-in action fusion; the default capability set stays unchanged.
-        *([RunStepsTool(_bash)] if _run_steps_enabled() else []),
+        BashTool(workspace, sandbox_enabled=command_sandbox),
         GrepTool(workspace, protect_sensitive_paths=protect_sensitive_paths),
         GlobTool(workspace, protect_sensitive_paths=protect_sensitive_paths),
         MemoryTool(workspace),

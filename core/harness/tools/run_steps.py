@@ -455,17 +455,11 @@ class StepFusion:
 
 
 class RunStepsTool(Tool):
-    """Fuse a command sequence into one tool call, screened step by step.
+    """Run a sequence through the host's governed Bash dispatcher."""
 
-    ``bash`` is the same tool instance the model can call directly. Fusion
-    borrows its ``execute`` rather than re-implementing screening, so the policy
-    screen, sandbox fence, environment scrub and output cap cannot diverge
-    between the two entry points.
-    """
-
-    def __init__(self, bash: Any, *, fusion: StepFusion | None = None):
-        self._bash = bash
-        self._fusion = fusion or StepFusion(self._dispatch)
+    def __init__(self, execute_bash: Callable[..., Awaitable[Any]]):
+        self._execute_bash = execute_bash
+        self._fusion = StepFusion(self._dispatch)
 
     @property
     def name(self) -> str:
@@ -514,15 +508,11 @@ class RunStepsTool(Tool):
         """A sequence of arbitrary commands must not interleave with other tools."""
         return True
 
-    def uses(self, bash: Any) -> bool:
-        """Whether *bash* is the execution path this tool delegates to."""
-        return bash is self._bash
-
     async def _dispatch(self, command: str, timeout_s: int | None) -> Any:
         kwargs: dict[str, Any] = {"command": command}
         if timeout_s is not None:
             kwargs["timeout"] = timeout_s
-        return await self._bash.execute(**kwargs)
+        return await self._execute_bash(**kwargs)
 
     async def execute(self, **kwargs: Any) -> Any:
         try:

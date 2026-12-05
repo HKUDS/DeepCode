@@ -401,22 +401,14 @@ class _StubBash:
         return result if result is not None else _ok()
 
 
-def test_tool_reports_the_same_execution_path_as_bash():
-    """Fusion must not own a second exec path: screening lives in one place."""
-    bash = _StubBash()
-    tool = RunStepsTool(bash)
-    assert tool.uses(bash)
-    assert not tool.uses(_StubBash())
-
-
 def test_tool_is_exclusive_and_not_read_only():
-    tool = RunStepsTool(_StubBash())
+    tool = RunStepsTool(_StubBash().execute)
     assert tool.read_only is False
     assert tool.exclusive is True
 
 
 def test_tool_description_and_schema_are_declared():
-    tool = RunStepsTool(_StubBash())
+    tool = RunStepsTool(_StubBash().execute)
     assert tool.name == "run_steps"
     assert "run" in tool.description.lower()
     schema = tool.parameters
@@ -430,7 +422,9 @@ def test_tool_executes_a_sequence_end_to_end():
     import asyncio
 
     bash = _StubBash()
-    result = asyncio.run(RunStepsTool(bash).execute(steps=["pytest -q", "ruff check"]))
+    result = asyncio.run(
+        RunStepsTool(bash.execute).execute(steps=["pytest -q", "ruff check"])
+    )
     assert result.is_error is False
     assert result.metadata["contract"] == CONTRACT_OK
     assert result.metadata["executed"] == 2
@@ -440,7 +434,7 @@ def test_tool_executes_a_sequence_end_to_end():
 def test_tool_returns_an_error_result_for_bad_arguments():
     import asyncio
 
-    result = asyncio.run(RunStepsTool(_StubBash()).execute(steps="pytest"))
+    result = asyncio.run(RunStepsTool(_StubBash().execute).execute(steps="pytest"))
     assert result.is_error
     assert result.metadata["contract"] == "invalid"
     assert "steps must be a list" in str(result)
@@ -454,7 +448,7 @@ def test_tool_surfaces_a_blocked_step_as_an_error_result():
     )
     bash = _StubBash({"rm -rf /": blocked})
     result = asyncio.run(
-        RunStepsTool(bash).execute(steps=["rm -rf /", "echo still-here"])
+        RunStepsTool(bash.execute).execute(steps=["rm -rf /", "echo still-here"])
     )
     assert result.is_error
     assert result.metadata["contract"] == CONTRACT_REFUSED
@@ -467,7 +461,9 @@ def test_tool_coerces_a_non_boolean_stop_on_error():
     import asyncio
 
     bash = _StubBash()
-    result = asyncio.run(RunStepsTool(bash).execute(steps=["a"], stop_on_error="yes"))
+    result = asyncio.run(
+        RunStepsTool(bash.execute).execute(steps=["a"], stop_on_error="yes")
+    )
     assert result.metadata["contract"] == CONTRACT_OK
 
 
@@ -476,7 +472,7 @@ def test_tool_forwards_step_timeouts():
 
     bash = _StubBash()
     asyncio.run(
-        RunStepsTool(bash).execute(steps=[{"command": "slow", "timeout_s": 11}])
+        RunStepsTool(bash.execute).execute(steps=[{"command": "slow", "timeout_s": 11}])
     )
     assert bash.seen[0]["timeout"] == 11
 
@@ -485,7 +481,7 @@ def test_tool_omits_timeout_when_not_declared():
     import asyncio
 
     bash = _StubBash()
-    asyncio.run(RunStepsTool(bash).execute(steps=["a"]))
+    asyncio.run(RunStepsTool(bash.execute).execute(steps=["a"]))
     assert "timeout" not in bash.seen[0]
 
 
@@ -494,26 +490,50 @@ def test_tool_omits_timeout_when_not_declared():
 # --------------------------------------------------------------------------
 
 
-def test_run_steps_is_opt_in_and_shares_the_bash_instance(tmp_path, monkeypatch):
-    """Fusion is opt-in; when enabled it must delegate to the registered bash."""
+@pytest.mark.asyncio
+async def test_session_dispatches_only_visible_and_approved_steps(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from core import agent_setup
     from core.harness.tools import default_coding_tools
 
-    def names_of(registry):
-        return (
-            registry.tool_names
-            if isinstance(registry.tool_names, list)
-            else registry.tool_names()
-        )
-
-    # Default: the capability contract is unchanged, so fusion is absent.
-    monkeypatch.delenv("DEEPCODE_RUN_STEPS", raising=False)
-    assert "run_steps" not in names_of(default_coding_tools(str(tmp_path)))
-
-    # Opted in: registered, and it reuses the one bash instance.
     monkeypatch.setenv("DEEPCODE_RUN_STEPS", "1")
-    registry = default_coding_tools(str(tmp_path))
-    assert "run_steps" in names_of(registry)
-    bash = registry.get("bash")
-    tool = registry.get("run_steps")
-    assert isinstance(tool, RunStepsTool)
-    assert tool.uses(bash)
+    assert "run_steps" not in default_coding_tools(str(tmp_path)).tool_names
+    profile = SimpleNamespace(model="test-model")
+    monkeypatch.setattr(
+        agent_setup, "get_workflow_provider", lambda **_: (object(), profile)
+    )
+    allowed = {"run_steps", "bash"}
+    approve = AsyncMock(side_effect=[True, False])
+    session, _, engine = agent_setup.build_agent_session(
+        workspace=str(tmp_path),
+        runtime=SimpleNamespace(config=object()),
+        tool_filter=lambda names: tuple(n for n in names if n in allowed),
+        approval_callback=approve,
+    )
+    try:
+        monkeypatch.setattr(
+            engine, "evaluate", lambda name, args: ("ask", "confirm step")
+        )
+        bash = session._tools.get("bash")
+        execute = AsyncMock(return_value=_ok())
+        monkeypatch.setattr(bash, "execute", execute)
+        tool = session._tools.get("run_steps")
+        result = await tool.execute(
+            steps=["format", "check", "report"], stop_on_error=False
+        )
+        assert result.metadata["contract"] == CONTRACT_REFUSED
+        assert [call.args[1]["command"] for call in approve.await_args_list] == [
+            "format",
+            "check",
+        ]
+        execute.assert_awaited_once_with(command="format")
+        allowed.remove("bash")
+        result = await tool.execute(steps=["report"])
+        assert (
+            result.metadata["contract"] == CONTRACT_REFUSED and execute.await_count == 1
+        )
+    finally:
+        await session.aclose()
