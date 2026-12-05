@@ -182,3 +182,26 @@ def test_search_api_key_resolution_honours_the_explicit_override(monkeypatch):
     # through to whatever the provider connection is configured with.
     monkeypatch.setenv("DEEPCODE_WEB_SEARCH_API_KEY", "")
     assert web_search_module.resolve_search_api_key() is None
+
+
+@pytest.mark.parametrize(
+    ("base", "expected"),
+    [
+        ("https://api.deepseek.com/v1", "demo"),
+        ("https://search.example.invalid/v1", None),
+        ("https://api.deepseek.com:8443", None),
+    ],
+)
+def test_model_credential_stays_on_its_configured_origin(monkeypatch, base, expected):
+    from types import SimpleNamespace
+    from core.providers.profiles import ConnectionResolver
+
+    monkeypatch.delenv("DEEPCODE_WEB_SEARCH_API_KEY", raising=False)
+    monkeypatch.setattr("core.config.load_config", lambda: None)
+    monkeypatch.setattr(ConnectionResolver, "__init__", lambda self, config: None)
+    monkeypatch.setattr(
+        ConnectionResolver,
+        "resolve_connection",
+        lambda self, name: SimpleNamespace(api_key="demo", api_base=base),
+    )
+    assert web_search_module.resolve_search_api_key() == expected

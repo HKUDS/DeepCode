@@ -21,6 +21,7 @@ logged or included in errors.
 from __future__ import annotations
 
 import asyncio
+import json
 import base64
 import os
 import re
@@ -31,7 +32,13 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import aiohttp
 
 from core.agent_runtime.tools.base import Tool, ToolResult, tool_parameters
-from core.network.safe_http import SafeHttpClient, SafeHttpError, SafeHttpResponse
+from core.network.safe_http import (
+    SafeHttpClient,
+    SafeHttpError,
+    SafeHttpResponse,
+    SafeHttpPolicy,
+    read_limited_body,
+)
 
 _DUCKDUCKGO = "https://html.duckduckgo.com/html/"
 _BING = "https://www.bing.com/search"
@@ -93,7 +100,10 @@ class _AiohttpJsonPoster:
                         raise SafeHttpError(
                             f"search API returned HTTP {response.status}"
                         )
-                    data = await response.json(content_type=None)
+                    body_bytes = await read_limited_body(
+                        response, SafeHttpPolicy().max_response_bytes
+                    )
+                    data = json.loads(body_bytes)
         except SafeHttpError:
             raise
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as exc:
@@ -122,6 +132,19 @@ def resolve_search_api_key() -> str | None:
 
         connection = ConnectionResolver(load_config()).resolve_connection("deepseek")
     except Exception:  # noqa: BLE001 - search must never crash on config
+        return None
+    # A connection named deepseek can point at a privately configured gateway.
+    # Its credential belongs to that origin; the search API has a fixed origin.
+    try:
+        base = urlsplit(connection.api_base or "")
+        if (
+            base.scheme != "https"
+            or base.hostname != urlsplit(_DEEPSEEK_SEARCH).hostname
+            or base.port not in (443, None)
+            or base.username is not None
+        ):
+            return None
+    except ValueError:
         return None
     key = connection.api_key
     return key.strip() if isinstance(key, str) and key.strip() else None
@@ -460,7 +483,9 @@ class WebSearchTool(Tool):
             )
         else:
             api_key = (
-                self._api_key if self._api_key is not None else resolve_search_api_key()
+                self._api_key
+                if self._api_key is not None
+                else await asyncio.to_thread(resolve_search_api_key)
             )
             if api_key:
                 poster = self._search_api or _AiohttpJsonPoster()
@@ -479,10 +504,14 @@ class WebSearchTool(Tool):
             try:
                 results = await engine()
             except SafeHttpError as exc:
-                errors.append(f"{name}: {exc}")
+                errors.append(
+                    f"{name}: request failed"
+                    if name == "DeepSeek"
+                    else f"{name}: {exc}"
+                )
                 continue
-            except Exception as exc:  # noqa: BLE001 - network failures are tool data
-                errors.append(f"{name}: {exc}")
+            except Exception:  # noqa: BLE001 - network failures are tool data
+                errors.append(f"{name}: request failed")
                 continue
             if results:
                 return self._render(results)
