@@ -337,6 +337,7 @@ def test_default_coding_tools_registry(tmp_path):
         "write",
         "edit",
         "apply_patch",
+        "notebook_edit",
         "bash",
         "grep",
         "glob",

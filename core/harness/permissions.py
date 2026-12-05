@@ -737,7 +737,7 @@ def is_shell_tool(tool_name: str) -> bool:
 
 # Tools whose only effect is changing files: DeepCode's own, and the names
 # file-editing MCP servers commonly use.
-_FILE_EDIT_TOOL_NAMES = ("write", "edit", "apply_patch")
+_FILE_EDIT_TOOL_NAMES = ("write", "edit", "apply_patch", "notebook_edit")
 _FILE_EDIT_TOOL_SUFFIXES = ("write_file", "edit_file", "create_file")
 
 

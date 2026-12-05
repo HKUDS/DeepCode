@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -74,9 +75,8 @@ def _within(workspace: str, target: Path) -> bool:
         return False
 
 
-def _open_fenced(
-    workspace: str, target: Path, mode: str, *, create_parents: bool = False
-):
+@contextmanager
+def _fenced_parent(workspace: str, target: Path, *, create_parents: bool = False):
     """Open beneath the workspace without following a swapped directory link."""
     root = Path(workspace).resolve()
     try:
@@ -112,15 +112,8 @@ def _open_fenced(
                 if parent_fd != root_fd:
                     os.close(parent_fd)
                 parent_fd = next_fd
-            flags = os.O_NOFOLLOW | (
-                os.O_RDWR if mode == "r+" else os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-            )
-            fd = os.open(relative.name, flags, 0o666, dir_fd=parent_fd)
-            try:
-                return os.fdopen(fd, mode, encoding="utf-8")
-            except BaseException:
-                os.close(fd)
-                raise
+            yield parent_fd
+            return
         finally:
             if parent_fd != root_fd:
                 os.close(parent_fd)
@@ -134,7 +127,26 @@ def _open_fenced(
         target.parent.mkdir(parents=True, exist_ok=True)
         if not _within(workspace, Path(os.path.realpath(target))):
             raise PermissionError(f"path left workspace: {target}")
-    return target.open(mode, encoding="utf-8")
+    yield None
+
+
+def _open_fenced(
+    workspace: str, target: Path, mode: str, *, create_parents: bool = False
+):
+    with _fenced_parent(workspace, target, create_parents=create_parents) as parent_fd:
+        if parent_fd is None:
+            return target.open(mode, encoding="utf-8")
+        flags = {
+            "r": os.O_RDONLY,
+            "r+": os.O_RDWR,
+            "w": os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+        }[mode]
+        fd = os.open(target.name, flags | os.O_NOFOLLOW, 0o666, dir_fd=parent_fd)
+        try:
+            return os.fdopen(fd, mode, encoding="utf-8")
+        except BaseException:
+            os.close(fd)
+            raise
 
 
 @tool_parameters(
