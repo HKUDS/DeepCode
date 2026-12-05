@@ -22,6 +22,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from loguru import logger
+
 from core.harness.hooks.discovery import Handler, discover_hooks
 from core.harness.hooks.events import matches_matcher
 from core.harness.hooks.execution import (
@@ -30,6 +32,9 @@ from core.harness.hooks.execution import (
     run_command,
 )
 from core.harness.hooks.trust import ProjectHookApproval
+
+
+_MAX_BACKGROUND_HOOKS = 32
 
 
 @dataclass(slots=True)
@@ -348,6 +353,11 @@ class HooksEngine:
         return completions
 
     def _start_background(self, handler: Handler, payload_json: str) -> None:
+        if len(self._background_tasks) >= _MAX_BACKGROUND_HOOKS:
+            logger.warning(
+                "skipping async {} hook at session capacity", handler.event_name
+            )
+            return
         task = asyncio.create_task(self._run_background(handler, payload_json))
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
@@ -355,24 +365,23 @@ class HooksEngine:
     async def _run_background(self, handler: Handler, payload_json: str) -> None:
         """Run one fire-and-forget hook; failures are logged, never raised."""
         try:
-            await run_command(handler, payload_json, self._cwd)
+            result = await run_command(handler, payload_json, self._cwd)
+            if result.error or result.exit_code != 0:
+                logger.warning(
+                    "async {} hook failed (exit {})",
+                    handler.event_name,
+                    result.exit_code,
+                )
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 - a hook must not crash the session
-            from loguru import logger
-
-            logger.warning(
-                "async hook failed: event={} command={} error={}",
-                handler.event_name,
-                handler.command,
-                exc,
-            )
+        except Exception:  # noqa: BLE001 - a hook must not crash the session
+            logger.warning("async {} hook raised an exception", handler.event_name)
 
     async def wait_for_background(self, timeout: float | None = None) -> None:
         """Wait for in-flight async hooks (clean shutdown and tests).
 
-        Best-effort: with ``timeout`` set, remaining tasks are abandoned rather
-        than delaying shutdown indefinitely.
+        Best-effort: with ``timeout`` set, remaining tasks are cancelled and their subprocesses
+        are reaped by the command runner.
         """
         if not self._background_tasks:
             return

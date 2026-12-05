@@ -150,7 +150,10 @@ def test_discovery_skips_unsupported_and_warns(tmp_path):
     assert any("empty" in w for w in result.warnings)
 
 
-def test_discovery_accepts_async_handlers(tmp_path):
+@pytest.mark.parametrize(
+    ("setting", "expected"), [(True, True), (False, False), ("false", False)]
+)
+def test_discovery_accepts_async_handlers(tmp_path, setting, expected):
     (tmp_path / ".deepcode").mkdir()
     (tmp_path / ".deepcode" / "hooks.json").write_text(
         json.dumps(
@@ -163,7 +166,7 @@ def test_discovery_accepts_async_handlers(tmp_path):
                                 {
                                     "type": "command",
                                     "command": "echo x",
-                                    "async": True,
+                                    "async": setting,
                                 }
                             ],
                         }
@@ -175,7 +178,7 @@ def test_discovery_accepts_async_handlers(tmp_path):
     result = discover_hooks(str(tmp_path), home=str(tmp_path / "no_home"))
     assert result.warnings == []
     assert len(result.handlers) == 1
-    assert result.handlers[0].async_ is True
+    assert result.handlers[0].async_ is expected
 
 
 def test_async_hooks_run_in_background_and_never_block(tmp_path):
@@ -195,6 +198,49 @@ def test_async_hooks_run_in_background_and_never_block(tmp_path):
         return marker.read_text().strip()
 
     assert asyncio.run(scenario()) == "done"
+
+
+def test_session_shutdown_drains_observers_without_session_end_hook(tmp_path):
+    engine = _engine(
+        [_handler("PostToolUse", "echo done > drained", async_=True)], cwd=str(tmp_path)
+    )
+
+    async def scenario():
+        session = _session(engine)
+        await engine.run_post_tool_use("Read", {}, {})
+        await session._run_end_hook()
+
+    asyncio.run(scenario())
+    assert (tmp_path / "drained").read_text().strip() == "done"
+
+
+def test_observer_capacity_and_timeout(monkeypatch):
+    from core.harness.hooks import engine as hooks_module
+
+    started = []
+    cancelled = []
+
+    async def slow_command(handler, payload, cwd):
+        started.append(handler)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.append(handler)
+
+    monkeypatch.setattr(hooks_module, "_MAX_BACKGROUND_HOOKS", 1)
+    monkeypatch.setattr(hooks_module, "run_command", slow_command)
+    handler = _handler("PostToolUse", "observer", async_=True)
+
+    async def scenario():
+        engine = _engine([handler])
+        await engine.run_post_tool_use("Read", {}, {})
+        await engine.run_post_tool_use("Read", {}, {})
+        await asyncio.sleep(0)
+        await engine.wait_for_background(timeout=0.01)
+        assert not engine._background_tasks
+
+    asyncio.run(scenario())
+    assert started == cancelled == [handler]
 
 
 def test_async_hook_decisions_are_ignored(tmp_path):

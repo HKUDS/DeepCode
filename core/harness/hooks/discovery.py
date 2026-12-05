@@ -215,7 +215,7 @@ def _append_group(
                 f"skipping {htype!r} hook in {path}: only command hooks supported"
             )
             continue
-        is_async = bool(handler.get("async"))
+        is_async = handler.get("async") is True
         command = handler.get("command")
         if not isinstance(command, str) or not command.strip():
             warnings.append(f"skipping empty hook command in {path}")
