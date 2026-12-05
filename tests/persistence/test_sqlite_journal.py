@@ -75,3 +75,32 @@ def test_fstype_classifier_recognizes_network_mounts():
 
 def test_unc_paths_are_network_without_statfs():
     assert sqlite_journal.is_network_filesystem(r"\\server\share\state.sqlite3") is True
+
+
+def test_cannot_silently_use_wal_when_rollback_is_required(tmp_path, monkeypatch):
+    import sqlite3
+    from unittest.mock import MagicMock
+
+    monkeypatch.setenv("DEEPCODE_SQLITE_JOURNAL_MODE", "truncate")
+    database = Database(tmp_path / "state.sqlite3")
+    connection = MagicMock()
+    connection.execute.return_value.fetchone.return_value = ("wal",)
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: connection)
+    with pytest.raises(sqlite3.OperationalError, match="rollback journaling"):
+        with database.read():
+            pytest.fail("a connection with the wrong journal mode was handed out")
+    connection.close.assert_called_once()
+
+
+def test_extended_local_path_is_not_classified_as_unc(monkeypatch):
+    import ntpath
+
+    monkeypatch.setattr(sqlite_journal, "_posix_filesystem_type", lambda p: "local")
+    monkeypatch.setattr(sqlite_journal, "_windows_drive_is_remote", lambda p: False)
+    prefix = chr(92) * 2 + "?" + chr(92)
+    assert not sqlite_journal.is_network_filesystem(
+        ntpath.join(prefix + "C:", "local", "db")
+    )
+    assert sqlite_journal.is_network_filesystem(
+        prefix + "UNC" + chr(92) + "server" + chr(92) + "share"
+    )

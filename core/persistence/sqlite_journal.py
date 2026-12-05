@@ -82,7 +82,9 @@ def is_network_filesystem(path: Path | str) -> bool:
 
     text = str(path)
     # UNC / double-slash paths are remote even when statfs is unavailable.
-    if text.startswith(("\\\\", "//")):
+    if text.startswith(("\\\\", "//")) and not text.startswith("\\\\?\\"):
+        return True
+    if text.casefold().startswith("\\\\?\\unc\\"):
         return True
     try:
         if os.name == "nt":
@@ -170,13 +172,18 @@ class _MacStatfs(ctypes.Structure):
         ("f_fstypename", ctypes.c_char * 16),
         ("f_mntonname", ctypes.c_char * 1024),
         ("f_mntfromname", ctypes.c_char * 1024),
+        ("f_flags_ext", ctypes.c_uint32),
+        ("f_reserved", ctypes.c_uint32 * 7),
     ]
 
 
 def _macos_fstype(path: Path) -> str | None:
     libc = ctypes.CDLL(None, use_errno=True)
     buffer = _MacStatfs()
-    if libc.statfs(os.fsencode(path), ctypes.byref(buffer)) != 0:
+    statfs = libc.statfs64
+    statfs.argtypes = [ctypes.c_char_p, ctypes.POINTER(_MacStatfs)]
+    statfs.restype = ctypes.c_int
+    if statfs(os.fsencode(path), ctypes.byref(buffer)) != 0:
         return None
     return buffer.f_fstypename.decode("utf-8", "replace").strip().lower() or None
 

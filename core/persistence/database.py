@@ -80,7 +80,7 @@ class Database:
             anchor.close()
 
     def _ensure_anchor(self) -> None:
-        if os.name == "nt" or self._anchor is not None:
+        if self._journal_mode != "wal" or os.name == "nt" or self._anchor is not None:
             # Windows locks are per handle, so closing another descriptor
             # cannot drop a connection's lock and no anchor is needed. Holding
             # one there would be harmful: an open handle blocks os.replace(),
@@ -141,7 +141,8 @@ class Database:
             # network mount.
             connection = self._connect(anchor=False)
             try:
-                self._configure_journal(connection)
+                if self._journal_mode == "wal":
+                    self._configure_journal(connection)
                 installed_version = current_version(connection)
                 if had_existing_database and installed_version != target_version:
                     self._backup_before_migration(
@@ -174,12 +175,9 @@ class Database:
     def _configure_journal(self, connection: sqlite3.Connection) -> None:
         """Use WAL on local disks and TRUNCATE on network mounts.
 
-        Switching journal modes needs no other connection holding a lock in
-        this process, so release the idle anchor first. The migration lock
-        already keeps other processes out of this window.
+        Retry transient lock contention before handing the connection to callers.
         """
 
-        self.close()
         mode = self._journal_mode
         desired = "WAL" if mode == "wal" else "TRUNCATE"
         deadline = time.monotonic() + 10.0
@@ -193,6 +191,10 @@ class Database:
                 time.sleep(0.01)
         actual = str(row[0]).lower() if row else ""
         if actual != mode:
+            if mode == "truncate":
+                raise sqlite3.OperationalError(
+                    f"cannot open {self.path} with rollback journaling; SQLite kept {actual!r}"
+                )
             logger.warning(
                 "requested SQLite journal mode {} for {} but SQLite kept {}",
                 mode,
@@ -208,25 +210,21 @@ class Database:
             timeout=10.0,
             isolation_level=None,
         )
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA busy_timeout = 10000")
-        connection.execute("PRAGMA synchronous = NORMAL")
-        if self._journal_mode == "truncate":
-            # Rollback-journal modes are per connection: SQLite reverts to
-            # DELETE when the connection closes, so a network mount needs this
-            # on every connection, not only during initialize().
-            try:
-                connection.execute("PRAGMA journal_mode = TRUNCATE")
-            except sqlite3.Error as exc:
-                logger.warning(
-                    "could not select TRUNCATE journal mode for {}: {}",
-                    self.path,
-                    exc,
-                )
-        self._harden_files()
-        if anchor:
-            self._ensure_anchor()
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA busy_timeout = 10000")
+            # TRUNCATE is per connection. Do not operate on a WAL file when a
+            # network mount or explicit override requires rollback journaling.
+            if self._journal_mode == "truncate":
+                self._configure_journal(connection)
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("PRAGMA synchronous = NORMAL")
+            self._harden_files()
+            if anchor:
+                self._ensure_anchor()
+        except BaseException:
+            connection.close()
+            raise
         return connection
 
     def _ensure_database_file(self) -> None:
