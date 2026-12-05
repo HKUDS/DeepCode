@@ -72,15 +72,20 @@ def _check_config() -> dict:
     try:
         load_config()
     except Exception as exc:  # noqa: BLE001 - a broken config is the finding
-        return {"name": "config", "status": "fail", "detail": str(exc)[:500]}
+        return {
+            "name": "config",
+            "status": "fail",
+            "detail": f"configuration could not be loaded ({type(exc).__name__})",
+        }
     return {"name": "config", "status": "pass", "detail": "configuration loads"}
 
 
 def _check_sessions() -> dict:
     from core.sessions import SessionStore
 
-    store = SessionStore()
+    store = None
     try:
+        store = SessionStore()
         sessions = store.list_sessions(limit=1)
         index = store._index
         if index is None or not index.available:
@@ -97,7 +102,8 @@ def _check_sessions() -> dict:
     except Exception as exc:  # noqa: BLE001 - a doctor check reports, never raises
         return {"name": "sessions", "status": "fail", "detail": str(exc)[:500]}
     finally:
-        store.close()
+        if store is not None:
+            store.close()
 
 
 def _check_sandbox() -> dict:

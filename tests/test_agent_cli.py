@@ -39,7 +39,7 @@ def test_schema_session_exposes_subcommands(capsys):
     assert agent_cli.run(["schema", "session"]) == 0
 
     payload = _stdout_json(capsys)
-    assert "delete" in payload["parser"]["subcommands"]
+    assert {"delete", "search"} <= payload["parser"]["subcommands"].keys()
 
 
 def test_schema_unknown_command_is_a_typed_error(capsys):
@@ -104,3 +104,13 @@ def test_doctor_human_output_on_success(monkeypatch, capsys):
     output = capsys.readouterr().out
     assert "[PASS] x: fine" in output
     assert "OK · deepcode" in output
+
+
+def test_doctor_reports_session_store_startup_failure(monkeypatch):
+    import core.sessions
+
+    def unavailable():
+        raise OSError("storage unavailable")
+
+    monkeypatch.setattr(core.sessions, "SessionStore", unavailable)
+    assert agent_cli._check_sessions()["status"] == "fail"
