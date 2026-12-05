@@ -12,11 +12,14 @@ from copy import deepcopy
 from typing import Any, Iterable, Mapping
 
 from core.agent_runtime.context import EnvironmentContext
-from core.domain.message_provenance import TurnInputSource
+from core.agent_runtime.helpers import CONTEXT_NOTE_KEY, named_tool_calls
+from core.domain.message_provenance import TurnInputSource, goal_prompt
 from core.sessions.continuation import session_message_history_entry
 from core.sessions.models import SessionMessage
 
 COMPACTION_META = "compaction"
+# A user-role record the runtime wrote, when no note sink recorded it as one.
+CONTEXT_NOTE_META = "contextNote"
 TOOL_CALLS_META = "toolCalls"
 TOOL_CALL_ID_META = "toolCallId"
 TOOL_NAME_META = "name"
@@ -40,7 +43,7 @@ def kernel_message_to_record(message: Mapping[str, Any]) -> SessionMessage | Non
     if EnvironmentContext.is_history_message(message):
         return None
     content = _as_text(message.get("content"))
-    tool_calls = message.get("tool_calls")
+    tool_calls = named_tool_calls(message.get("tool_calls"))
     if role == "assistant" and not content and not tool_calls:
         return None
     if role == "user" and not content:
@@ -50,13 +53,17 @@ def kernel_message_to_record(message: Mapping[str, Any]) -> SessionMessage | Non
     metadata: dict[str, Any] = {}
     if role == "assistant":
         if tool_calls:
-            metadata[TOOL_CALLS_META] = deepcopy(list(tool_calls))
+            metadata[TOOL_CALLS_META] = deepcopy(tool_calls)
         provider_state = message.get("provider_state")
         if isinstance(provider_state, dict) and provider_state:
             metadata["providerState"] = deepcopy(provider_state)
         summary = message.get("reasoning_summary")
         if isinstance(summary, str) and summary.strip():
             metadata["reasoningSummary"] = summary.strip()
+    if role == "user":
+        note = message.get(CONTEXT_NOTE_KEY)
+        if isinstance(note, str) and note:
+            metadata[CONTEXT_NOTE_META] = note
     if role == "tool":
         call_id = message.get("tool_call_id")
         if call_id:
@@ -116,8 +123,7 @@ def record_fingerprint(message: SessionMessage) -> tuple[Any, ...]:
         "" if message.role == "tool" and call_id else message.content,
         tuple(
             str(call.get("id", ""))
-            for call in metadata.get(TOOL_CALLS_META) or ()
-            if isinstance(call, dict)
+            for call in named_tool_calls(metadata.get(TOOL_CALLS_META))
         ),
         call_id,
     )
@@ -135,17 +141,23 @@ def session_message_to_kernel(message: SessionMessage) -> dict[str, Any] | None:
     if message.role not in {"user", "assistant", "tool"}:
         return None
     metadata = message.metadata or {}
-    if (
-        message.role in {"user", "assistant"}
-        and not message.content
-        and not metadata.get(TOOL_CALLS_META)
-    ):
+    tool_calls = (
+        named_tool_calls(metadata.get(TOOL_CALLS_META))
+        if message.role == "assistant"
+        else []
+    )
+    if message.role in {"user", "assistant"} and not message.content and not tool_calls:
         return None
     entry = session_message_history_entry(message)
+    if message.role == "user":
+        note = _context_note_source(message)
+        if note:
+            # The live history marks what the runtime wrote; a resumed one must
+            # say the same, or a compaction would quote it as the user's words.
+            entry[CONTEXT_NOTE_KEY] = note
     if message.role == "assistant":
-        tool_calls = metadata.get(TOOL_CALLS_META)
         if tool_calls:
-            entry["tool_calls"] = deepcopy(list(tool_calls))
+            entry["tool_calls"] = deepcopy(tool_calls)
     if message.role == "tool":
         call_id = metadata.get(TOOL_CALL_ID_META)
         if call_id:
@@ -157,6 +169,19 @@ def session_message_to_kernel(message: SessionMessage) -> dict[str, Any] | None:
     if isinstance(compaction, dict) and compaction:
         entry["compaction"] = dict(compaction)
     return entry
+
+
+def _context_note_source(message: SessionMessage) -> str | None:
+    """Who wrote a user-role record, when it was not the user."""
+    metadata = message.metadata or {}
+    note = metadata.get(CONTEXT_NOTE_META)
+    if isinstance(note, str) and note:
+        return note
+    if is_context_note(message):
+        return str(metadata.get("source") or "note")
+    if goal_prompt(metadata) is not None:
+        return TurnInputSource.GOAL_CONTINUATION.value
+    return None
 
 
 def _latest_reset(records: list[SessionMessage]) -> tuple[int, int] | None:
@@ -224,7 +249,9 @@ def new_records_from_history(
             retain = _retained_window(items[index + 1 :], unmatched, [*records, *added])
             record.metadata = {
                 **(record.metadata or {}),
-                COMPACTION_META: {"reset": True, "retain": retain},
+                # Keep what the strategy recorded (the quotes it carried);
+                # only the retained window is the file's to decide.
+                COMPACTION_META: {**marker, "reset": True, "retain": retain},
             }
         added.append(record)
     return added

@@ -18,7 +18,8 @@ docs/P1_SECURITY_BASE.md), adapted rather than copied:
   matches on both the permission name (usually the tool name) and an
   argument pattern (e.g. the bash command string or the target path), so
   ``{"bash": {"git push *": "ask", "*": "allow"}}`` is expressible. Later
-  rules override earlier ones.
+  rules override earlier ones for each command or path. A call touching
+  several commands or paths keeps the strictest decision.
 * **Three modes**: ``default`` (mutating tools ask), ``plan`` (mutating
   tools denied — read-only exploration), ``full_auto`` (rules only, no
   implicit ask; used by non-interactive workflows).
@@ -26,8 +27,8 @@ docs/P1_SECURITY_BASE.md), adapted rather than copied:
 Evaluation precedence (first decisive wins):
   1. sensitive-path protection          → DENY   (when enabled)
   2. canonical Read only upper bound    → DENY   (mutating tools)
-  3. explicit rule match (last-wins)    → its action
-  4. mode default for read-only vs mutating tools; where that default is
+  3. explicit rule match (last-wins per command/path) → its action
+  4. mode default for unmatched commands/paths; where that default is
      ``allow``, an optional risk evaluator may raise it to ``ask`` (never
      the other way)
 """
@@ -37,10 +38,12 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import shlex
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from core.domain.execution_security import (
     ApprovalPolicy,
@@ -177,14 +180,91 @@ class PermissionRule:
         )
 
 
+# A ``file:`` URL holds no raw whitespace (a space is written ``%20``), which
+# tells it apart from text that merely starts with "file:".
+_FILE_URL = re.compile(r"file:\S*", re.IGNORECASE)
+
+
+def _strip_file_scheme(raw: str) -> str:
+    """Return the filesystem path a ``file:`` URL denotes; other strings pass through.
+
+    A tool argument carrying a ``file:`` URL (``url="file:///home/u/.ssh/id_rsa"``,
+    the shape browser- and fetch-style MCP tools accept) would otherwise
+    resolve as a cwd-relative literal and miss every credential pattern.
+    Decoding mirrors what the consuming tool does before it opens the file, so
+    ``%69d_rsa`` cannot smuggle ``id_rsa`` past the probe either. A non-local
+    netloc stays a UNC-style ``//host/path``.
+    """
+    url = raw.strip()
+    if _FILE_URL.fullmatch(url) is None:
+        return raw
+    try:
+        parts = urlparse(url)
+    except ValueError:
+        return raw
+    path = unquote(parts.path or "")
+    if parts.netloc and parts.netloc.lower() not in ("localhost", "127.0.0.1", "::1"):
+        path = f"//{parts.netloc}{path}"
+    if re.match(r"^/[A-Za-z]:", path):
+        # Windows drive form: file:///C:/x -> /C:/x -> C:/x.
+        path = path[1:]
+    return path or raw
+
+
 def _normalize_path(raw: str, cwd: str | None) -> str:
     try:
         base = Path(cwd) if cwd else Path.cwd()
-        p = Path(os.path.expanduser(raw))
+        p = Path(os.path.expanduser(_strip_file_scheme(raw)))
         resolved = p if p.is_absolute() else (base / p)
         return os.path.normpath(str(resolved))
     except (OSError, ValueError):
         return raw
+
+
+def _path_rule_forms(raw: str, cwd: str | None) -> set[str]:
+    """Lexical and symlink-resolved absolute spellings for a path rule probe."""
+    try:
+        expanded = os.path.expanduser(_strip_file_scheme(raw))
+        base = cwd or os.getcwd()
+        joined = expanded if os.path.isabs(expanded) else os.path.join(base, expanded)
+        forms = {os.path.abspath(joined), os.path.realpath(joined)}
+        return forms
+    except (OSError, ValueError):
+        return {raw}
+
+
+def _path_rule_matches(pattern: str, raw: str, cwd: str | None) -> bool:
+    """Compare relative rules below cwd, without matching cwd's own name."""
+    try:
+        expanded = os.path.expanduser(_strip_file_scheme(pattern))
+        paths = _path_rule_forms(raw, cwd)
+        if os.path.isabs(expanded):
+            return any(
+                fnmatch.fnmatch(path, rule)
+                for path in paths
+                for rule in _path_rule_forms(pattern, cwd)
+            )
+        base = os.path.abspath(cwd or os.getcwd())
+        real_base = os.path.realpath(base)
+        raw_path = os.path.expanduser(_strip_file_scheme(raw))
+        absolute = os.path.abspath(
+            raw_path if os.path.isabs(raw_path) else os.path.join(base, raw_path)
+        )
+        relative_paths = {
+            os.path.relpath(absolute, base),
+            os.path.relpath(os.path.realpath(absolute), real_base),
+        }
+        rules = {
+            os.path.normpath(expanded),
+            os.path.relpath(os.path.realpath(os.path.join(base, expanded)), real_base),
+        }
+        # A lexical spelling and a resolved alias may each match a relative
+        # rule. Neither includes an unrelated directory in the cwd prefix.
+        return any(
+            fnmatch.fnmatch(path, rule) for path in relative_paths for rule in rules
+        )
+    except (OSError, ValueError):
+        return fnmatch.fnmatch(raw, pattern)
 
 
 def is_sensitive_path(raw: str, cwd: str | None = None) -> bool:
@@ -205,16 +285,21 @@ def is_sensitive_path(raw: str, cwd: str | None = None) -> bool:
         candidates = {normalized, os.path.realpath(normalized)}
     except (OSError, ValueError):
         candidates = {normalized}
-    probes: set[str] = set()
-    for candidate in candidates:
-        probe = candidate.replace(os.sep, "/").casefold()
-        probes.add(probe)
-        # Keep "." and ".." components intact (rstrip would blank them).
-        probes.add("/".join(p.rstrip(" .") or p for p in probe.split("/")))
-    for probe in probes:
-        name = probe.rsplit("/", 1)[-1]
+    return any(_names_sensitive_path(candidate) for candidate in candidates)
+
+
+def _names_sensitive_path(path: str) -> bool:
+    """Whether the absolute ``path``, as given, matches a protected pattern.
+
+    Case is ignored, and a variant with trailing dots and spaces stripped from
+    each component is tried too (see :func:`is_sensitive_path`).
+    """
+    probe = path.replace(os.sep, "/").casefold()
+    # Keep "." and ".." components intact (rstrip would blank them).
+    for variant in {probe, "/".join(p.rstrip(" .") or p for p in probe.split("/"))}:
+        name = variant.rsplit("/", 1)[-1]
         for pattern in SENSITIVE_PATH_PATTERNS:
-            if fnmatch.fnmatchcase(probe, pattern) or fnmatch.fnmatchcase(
+            if fnmatch.fnmatchcase(variant, pattern) or fnmatch.fnmatchcase(
                 name, pattern
             ):
                 return True
@@ -272,14 +357,23 @@ def public_files_in_sensitive_locations() -> tuple[str, ...]:
 
 
 def _path_values(arguments: Mapping[str, object]):
-    """Strings under path-like keys in ``arguments``, nested ones included."""
+    """Strings under path-like keys in ``arguments``, nested ones included.
+
+    A ``file:`` URL names a filesystem path by construction, so it counts
+    under *any* key (``url``, ``uri``, ``href`` …). Only a value that is a
+    whole URL counts, never text that mentions or starts with one.
+    """
     for name, value in arguments.items():
         name = str(name)
         items = value if isinstance(value, (list, tuple)) else [value]
         for item in items:
             if isinstance(item, Mapping):
                 yield from _path_values(item)
-            elif isinstance(item, str) and item.strip() and _PATH_KEY.search(name):
+            elif (
+                isinstance(item, str)
+                and item.strip()
+                and (_PATH_KEY.search(name) or _FILE_URL.fullmatch(item.strip()))
+            ):
                 yield item
 
 
@@ -292,6 +386,349 @@ def _is_shell_tool(tool_name: str) -> bool:
     )
 
 
+# Shell operators are split off the words around them. A newline ends a
+# command as ``;`` does, so a second line or a here-document body is read too.
+_SHELL_OPERATORS = "();<>|&\n"
+_SHELL_OPERATOR_CHARS = frozenset(_SHELL_OPERATORS)
+# shlex slows down sharply on very long words; past this, split by pattern.
+_SHLEX_MAX_CHARS = 20_000
+_SHELL_WORD_RE = re.compile(r"[();<>|&\n]+|[^\s();<>|&]+")
+# Command text inside a word (``bash -c '…'``, ``"$(…)"``) is read this deep.
+_NESTED_COMMAND_DEPTH = 2
+
+
+def _shell_words(command: str) -> list[str]:
+    """Split a command into words, with shell operators as words of their own.
+
+    ``echo x >out`` and ``echo x>out`` both yield ``[..., ">", "out"]``, so a
+    redirection target is a word like any other operand. ``#`` is an ordinary
+    character, as it is for bash anywhere but the start of a word. Unbalanced
+    quotes and very long commands are split by a pattern instead.
+    """
+    if len(command) <= _SHLEX_MAX_CHARS:
+        try:
+            lexer = shlex.shlex(command, posix=True, punctuation_chars=_SHELL_OPERATORS)
+            lexer.whitespace = " \t\r"
+            lexer.whitespace_split = True
+            lexer.commenters = ""
+            return list(lexer)
+        except ValueError:
+            pass
+    return _SHELL_WORD_RE.findall(command)
+
+
+def _mask_command_substitutions(command: str) -> tuple[str, list[str]]:
+    """Keep executable substitutions, leaving single-quoted text literal."""
+    masked: list[str] = []
+    nested: list[str] = []
+    quote: str | None = None
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if char == "\\" and quote != "'" and index + 1 < len(command):
+            masked.append(command[index : index + 2])
+            index += 2
+            continue
+        if char in ("'", '"'):
+            if quote is None:
+                quote = char
+            elif quote == char:
+                quote = None
+        if quote != "'" and command.startswith("$(", index):
+            start = index + 2
+            level = 1
+            inner_quote: str | None = None
+            end = start
+            while end < len(command) and level:
+                current = command[end]
+                if current == "\\" and inner_quote != "'":
+                    end += 2
+                    continue
+                if current in ("'", '"'):
+                    if inner_quote is None:
+                        inner_quote = current
+                    elif inner_quote == current:
+                        inner_quote = None
+                elif inner_quote is None:
+                    if current == "(":
+                        level += 1
+                    elif current == ")":
+                        level -= 1
+                end += 1
+            if level == 0:
+                nested.append(command[start : end - 1])
+                masked.append("__substitution__")
+                index = end
+                continue
+        if quote != "'" and char == "`":
+            end = index + 1
+            while end < len(command):
+                if command[end] == "\\":
+                    end += 2
+                elif command[end] == "`":
+                    break
+                else:
+                    end += 1
+            if end < len(command):
+                nested.append(command[index + 1 : end])
+                masked.append("__substitution__")
+                index = end + 1
+                continue
+        masked.append(char)
+        index += 1
+    return "".join(masked), nested
+
+
+def _shell_c_operand(tokens: list[str]) -> str | None:
+    """Only shell options before a script operand may supply -c's command."""
+    index = 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--":
+            break
+        if token in ("--rcfile", "--init-file", "-o", "-O", "+o", "+O"):
+            index += 2
+            continue
+        if token.startswith("--"):
+            index += 1
+            continue
+        if token.startswith("-") and token != "-":
+            if "c" in token[1:]:
+                return tokens[index + 1] if index + 1 < len(tokens) else None
+            index += 1
+            continue
+        break
+    return None
+
+
+def _command_rule_forms(command: str, depth: int = 0) -> list[set[str]]:
+    """Return alternative spellings for each command that can run."""
+    masked, substitutions = _mask_command_substitutions(command)
+    words = _shell_words(masked)
+    segments: list[list[str]] = []
+    segment: list[str] = []
+    for word in words:
+        if (
+            word
+            and set(word) <= _SHELL_OPERATOR_CHARS
+            and any(ch in ";|&()\n" for ch in word)
+        ):
+            if segment:
+                segments.append(segment)
+                segment = []
+        else:
+            segment.append(word)
+    if segment:
+        segments.append(segment)
+
+    result: list[set[str]] = []
+    for segment in segments:
+        tokens = segment[:]
+        while tokens:
+            head = tokens[0]
+            if head in (
+                "!",
+                "time",
+                "if",
+                "elif",
+                "while",
+                "until",
+                "then",
+                "do",
+                "{",
+                "}",
+            ):
+                tokens.pop(0)
+                if head == "time" and tokens and tokens[0] == "-p":
+                    tokens.pop(0)
+            elif head in ("<", ">", "<<", ">>", "<<<", "<>", ">&", "<&"):
+                tokens = tokens[2:]
+            elif (
+                len(tokens) > 2 and head.isdigit() and tokens[1].startswith(("<", ">"))
+            ):
+                tokens = tokens[3:]
+            elif head == "env":
+                tokens.pop(0)
+                split_expansions = 0
+                while tokens:
+                    option = tokens[0]
+                    if option == "--":
+                        tokens.pop(0)
+                        break
+                    if (
+                        option in ("-S", "--split-string")
+                        and len(tokens) > 1
+                        and split_expansions < 2
+                    ):
+                        split_expansions += 1
+                        try:
+                            tokens = shlex.split(tokens[1]) + tokens[2:]
+                        except ValueError:
+                            tokens = tokens[2:]
+                    elif option in ("-S", "--split-string"):
+                        tokens = tokens[2:]
+                    elif option in ("-u", "-C", "--unset", "--chdir"):
+                        tokens = tokens[2:]
+                    elif option.startswith("-") or _ASSIGNMENT.fullmatch(option):
+                        tokens.pop(0)
+                    else:
+                        break
+            elif head == "command" and len(tokens) > 1 and tokens[1] in ("-v", "-V"):
+                break  # Query only; the following word is not executed.
+            elif head == "command":
+                tokens.pop(0)
+                if tokens and tokens[0] == "-p":
+                    tokens.pop(0)
+            elif head == "exec":
+                tokens.pop(0)
+                while tokens and tokens[0] in ("-c", "-l", "-a"):
+                    flag = tokens.pop(0)
+                    if flag == "-a" and tokens:
+                        tokens.pop(0)
+            elif head == "builtin" or _ASSIGNMENT.fullmatch(head):
+                tokens.pop(0)
+            else:
+                break
+        if not tokens:
+            continue
+        executable = tokens[0].replace("\\", "/").rsplit("/", 1)[-1]
+        result.append({" ".join(tokens), " ".join([executable, *tokens[1:]])})
+        if depth < _NESTED_COMMAND_DEPTH and executable in (
+            "sh",
+            "bash",
+            "dash",
+            "zsh",
+        ):
+            nested = _shell_c_operand(tokens)
+            if nested is not None:
+                result.extend(_command_rule_forms(nested, depth + 1))
+
+    if len(segments) == 1 and result:
+        result[0].add(command)
+    if depth < _NESTED_COMMAND_DEPTH:
+        for nested in substitutions:
+            result.extend(_command_rule_forms(nested, depth + 1))
+    return result or [{command}]
+
+
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z_0-9]*=.*")
+
+
+def _shell_operands(command: str, depth: int = 0) -> Iterable[str]:
+    """The words of ``command`` that may name a file, as written.
+
+    ``argv[0]`` is the program, not an operand. ``--opt=value``, ``if=value``
+    and curl's ``@file`` name a file by their value. A word that itself holds
+    command text is read again, so ``bash -c 'cat video.mp4'`` and
+    ``"$(cat video.mp4)"`` reach ``video.mp4``.
+    """
+    words = _shell_words(command)
+    for index, word in enumerate(words):
+        if not word or set(word) <= _SHELL_OPERATOR_CHARS:
+            continue
+        if depth < _NESTED_COMMAND_DEPTH and (
+            "$(" in word or "`" in word or any(ch.isspace() for ch in word)
+        ):
+            nested = word.replace("$(", " ( ").replace("`", " ")
+            yield from _shell_operands(nested, depth + 1)
+        if word.startswith("-"):
+            values = [word.partition("=")[2]]
+        elif "=" in word:
+            values = [word, word.partition("=")[2]]
+        else:
+            values = [word]
+        for value in values:
+            # Strip shell punctuation that wraps a path (``a.mp4;``, ``(x)``).
+            cleaned = value.strip("'\"`").rstrip(";,&|)").lstrip("@")
+            if not cleaned:
+                continue
+            if (
+                index == 0
+                and value is word
+                and "/" not in cleaned
+                and "\\" not in cleaned
+            ):
+                continue
+            yield cleaned
+
+
+def shell_command_symlink_alias(
+    command: str, cwd: str | None = None
+) -> tuple[str, str] | None:
+    """Return ``(alias, target)`` when a command word reaches a secret through a link.
+
+    A shell tool carries its operands inside the command string, under a key no
+    path rule names, so ``_path_values`` never sees them. Screening every word
+    would make ordinary commands impossible to approve, though: ``cp
+    .env.example .env``, ``source .env`` and ``git add .env.example`` would all
+    become denials that no rule can override, and builds legitimately read
+    files with those names.
+
+    The shape that actually hides a target from the approval prompt is narrower:
+    a word whose own path says nothing, but which resolves through a symlink --
+    the file itself or a directory on the way (``data/credentials`` with
+    ``data`` linked to ``~/.aws``) -- to a protected path. The prompt then shows
+    ``video.mp4`` while the write lands on ``.env``. Only that shape is
+    returned here.
+
+    A word that reaches no link is left alone: a plain ``.env`` is already
+    governed by the sandbox, which keeps shell commands away from the home
+    credential stores. A word whose own path is already sensitive is also left
+    to the ordinary path check, so this helper never weakens it.
+
+    Redirections count as operands: ``echo x >video.mp4`` and ``cat
+    <video.mp4`` touch the link as surely as ``cp video.mp4 out/``. A word-based
+    reading cannot follow ``cd`` or expand globs and variables; the sandbox
+    remains the boundary.
+    """
+    try:
+        base = os.path.abspath(cwd) if cwd else os.getcwd()
+        real_base = os.path.realpath(base)
+    except (OSError, ValueError):
+        return None
+    # Directories resolve once per scan: most words share a directory, and a
+    # word that is no link then costs one lstat.
+    real_dirs: dict[str, str] = {}
+    seen: set[str] = set()
+    for word in _shell_operands(command):
+        if word in seen:
+            continue
+        seen.add(word)
+        try:
+            expanded = os.path.expanduser(_strip_file_scheme(word))
+            relative = not os.path.isabs(expanded)
+            joined = os.path.join(base, expanded) if relative else expanded
+            parent, name = os.path.split(joined)
+            real_parent = real_dirs.get(parent)
+            if real_parent is None:
+                # ``..`` is resolved after the link before it, as the OS does.
+                real_parent = real_dirs[parent] = os.path.realpath(parent)
+            reached = os.path.join(real_parent, name)
+            # A Windows directory junction is a link too, though not to islink().
+            target = (
+                os.path.realpath(reached)
+                if os.path.islink(reached) or os.path.isjunction(reached)
+                else os.path.normpath(reached)
+            )
+        except (OSError, ValueError):
+            continue
+        # The workspace's own location is the user's choice, not a disguise: a
+        # relative word is measured from the workspace's resolved path.
+        expected = os.path.normpath(
+            os.path.join(real_base, expanded) if relative else expanded
+        )
+        if target == expected:
+            continue  # no link on the way
+        # "Own path" is judged without resolving the link, by the same rules
+        # as the target; is_sensitive_path() would resolve it and answer for
+        # the TARGET, skipping the one shape this helper exists to report.
+        if _names_sensitive_path(os.path.normpath(joined)):
+            continue
+        if _names_sensitive_path(target):
+            return word, target
+    return None
+
+
 def is_shell_tool(tool_name: str) -> bool:
     """Whether ``tool_name`` runs a shell command."""
 
@@ -300,7 +737,7 @@ def is_shell_tool(tool_name: str) -> bool:
 
 # Tools whose only effect is changing files: DeepCode's own, and the names
 # file-editing MCP servers commonly use.
-_FILE_EDIT_TOOL_NAMES = ("write", "edit", "apply_patch")
+_FILE_EDIT_TOOL_NAMES = ("write", "edit", "apply_patch", "notebook_edit")
 _FILE_EDIT_TOOL_SUFFIXES = ("write_file", "edit_file", "create_file")
 
 
@@ -420,6 +857,34 @@ class PermissionEngine:
                 return raw
         return None
 
+    def shell_symlink_alias(
+        self, tool_name: str, arguments: Mapping[str, object]
+    ) -> tuple[str, str] | None:
+        """Return ``(alias, target)`` for a shell word that links to a secret.
+
+        Shell operands live inside the command string, so no path-keyed rule
+        sees them; the aliasing shape is described on
+        :func:`shell_command_symlink_alias`. Kept separate from
+        :meth:`hits_sensitive_path` because the two answer different questions:
+        that one is a non-overridable deny, this one is a named confirmation.
+        """
+        if not tool_name or not _is_shell_tool(tool_name):
+            return None
+        for key in ("command", "cmd", "commands", "script"):
+            value = arguments.get(key)
+            if isinstance(value, str):
+                found = shell_command_symlink_alias(value, self.cwd)
+                if found is not None:
+                    return found
+            elif isinstance(value, (list, tuple)):
+                for item in value:
+                    if not isinstance(item, str):
+                        continue
+                    found = shell_command_symlink_alias(item, self.cwd)
+                    if found is not None:
+                        return found
+        return None
+
     def hits_hook_config_path(self, arguments: Mapping[str, object]) -> str | None:
         """Return the raw path if any argument targets a hook-discovery file."""
         for raw in self._candidate_paths(arguments):
@@ -524,6 +989,16 @@ class PermissionEngine:
                 ),
             )
 
+        # A shell word that is a link to a secret hides its target from the
+        # approval prompt: the operator reads ``video.mp4`` and the write lands
+        # on ``.env``. This is a named confirmation, not a deny -- the denylist
+        # above stays reserved for paths that are secret by their own name.
+        symlink_alias = (
+            self.shell_symlink_alias(tool_name, arguments)
+            if self.protect_sensitive_paths
+            else None
+        )
+
         read_only = (
             self.is_read_only(tool_name)
             if read_only_override is None
@@ -549,67 +1024,101 @@ class PermissionEngine:
         )
 
         argument = self._argument_string(tool_name, arguments)
-        matched: PermissionRule | None = None
-        for rule in self.rules:  # last match wins
-            if rule.matches(tool_name, argument):
-                matched = rule
-        if matched is not None:
-            if matched.action is PermissionDecision.ALLOW and hook_config is not None:
-                return self._apply_approval_policy(
-                    PermissionDecision.ASK,
-                    (
-                        f"Writing '{hook_config}' requires confirmation: hook "
-                        "handlers run commands in a later session"
-                    ),
-                )
-            rule = f"{matched.permission} {matched.pattern}"
-            if matched.action is PermissionDecision.ASK:
-                reason = f"Your permission rule `{rule}` asks before this runs."
-            elif matched.action is PermissionDecision.DENY:
-                reason = f"Blocked by your permission rule `{rule}`."
-            else:
-                reason = f"Allowed by your permission rule `{rule}`."
-            return self._apply_approval_policy(matched.action, reason)
+        if _is_shell_tool(tool_name):
+            probes = [(forms, False) for forms in _command_rule_forms(argument)]
+        else:
+            paths = self._candidate_paths(arguments)
+            probes = (
+                [({path}, True) for path in paths] if paths else [({argument}, False)]
+            )
 
         if self.mode is PermissionMode.PLAN:
-            if read_only:
-                return self._mode_default_allow(
-                    tool_name,
-                    arguments,
-                    "plan mode: read-only tool allowed",
-                )
-            return (
-                PermissionDecision.DENY,
-                "plan mode: mutating tools are denied; only read-only "
-                "exploration is permitted until the plan is approved.",
+            default_action = (
+                PermissionDecision.ALLOW if read_only else PermissionDecision.DENY
             )
-        if self.mode is PermissionMode.FULL_AUTO:
-            if hook_config is not None:
-                return self._apply_approval_policy(
-                    PermissionDecision.ASK,
-                    (
-                        f"Writing '{hook_config}' requires confirmation: hook "
-                        "handlers run commands in a later session"
-                    ),
-                )
-            return self._mode_default_allow(
-                tool_name, arguments, "full_auto mode: no implicit gate"
+            default_reason = (
+                "plan mode: read-only tool allowed"
+                if read_only
+                else "plan mode: mutating tools are denied; only read-only "
+                "exploration is permitted until the plan is approved."
             )
-        # DEFAULT
-        if read_only:
-            return self._mode_default_allow(
-                tool_name, arguments, "default mode: read-only tool allowed"
+        elif self.mode is PermissionMode.FULL_AUTO:
+            default_action = PermissionDecision.ALLOW
+            default_reason = "full_auto mode: no implicit gate"
+        elif read_only:
+            default_action = PermissionDecision.ALLOW
+            default_reason = "default mode: read-only tool allowed"
+        else:
+            default_action = PermissionDecision.ASK
+            default_reason = confirmation_reason(tool_name)
+
+        priority = {
+            PermissionDecision.ALLOW: 0,
+            PermissionDecision.ASK: 1,
+            PermissionDecision.DENY: 2,
+        }
+        decision = PermissionDecision.ALLOW
+        reason = default_reason
+        used_default = False
+        for forms, is_path in probes:
+            matched: PermissionRule | None = None
+            for rule in self.rules:  # last match wins within this one command/path
+                if not fnmatch.fnmatch(tool_name, rule.permission):
+                    continue
+                if is_path:
+                    matches = any(
+                        _path_rule_matches(rule.pattern, path, self.cwd)
+                        for path in forms
+                    )
+                else:
+                    matches = any(fnmatch.fnmatch(form, rule.pattern) for form in forms)
+                if matches:
+                    matched = rule
+            if matched is None:
+                action = default_action
+                item_reason = default_reason
+                used_default = True
+            else:
+                action = matched.action
+                rule = f"{matched.permission} {matched.pattern}"
+                item_reason = {
+                    PermissionDecision.ALLOW: f"Allowed by your permission rule `{rule}`.",
+                    PermissionDecision.ASK: f"Your permission rule `{rule}` asks before this runs.",
+                    PermissionDecision.DENY: f"Blocked by your permission rule `{rule}`.",
+                }[action]
+            if priority[action] > priority[decision] or (
+                priority[action] == priority[decision] and matched is not None
+            ):
+                decision, reason = action, item_reason
+
+        if decision is PermissionDecision.DENY:
+            return self._apply_approval_policy(decision, reason)
+        if symlink_alias is not None:
+            return self._apply_approval_policy(
+                PermissionDecision.ASK,
+                self._alias_reason(symlink_alias),
             )
-        return self._apply_approval_policy(
-            PermissionDecision.ASK,
-            confirmation_reason(tool_name),
-        )
+        if decision is PermissionDecision.ASK:
+            return self._apply_approval_policy(decision, reason)
+        if hook_config is not None:
+            return self._apply_approval_policy(
+                PermissionDecision.ASK,
+                (
+                    f"Writing '{hook_config}' requires confirmation: hook "
+                    "handlers run commands in a later session"
+                ),
+            )
+        if used_default:
+            return self._mode_default_allow(tool_name, arguments, reason)
+        return self._apply_approval_policy(decision, reason)
 
     def _mode_default_allow(
         self,
         tool_name: str,
         arguments: Mapping[str, object],
         reason: str,
+        *,
+        symlink_alias: tuple[str, str] | None = None,
     ) -> tuple[PermissionDecision, str]:
         """Return the mode-default ``allow``, after an optional risk second look.
 
@@ -626,6 +1135,12 @@ class PermissionEngine:
         feature.
         """
 
+        if symlink_alias is not None:
+            return self._apply_approval_policy(
+                PermissionDecision.ASK,
+                self._alias_reason(symlink_alias),
+            )
+
         if self.risk_evaluator is None:
             return PermissionDecision.ALLOW, reason
 
@@ -635,6 +1150,14 @@ class PermissionEngine:
         return self._apply_approval_policy(
             PermissionDecision.ASK,
             f"risk evaluator flagged this call: {risk_reason}",
+        )
+
+    @staticmethod
+    def _alias_reason(symlink_alias: tuple[str, str]) -> str:
+        """Name both ends of the link: the visible word and the real target."""
+        alias, target = symlink_alias
+        return (
+            f"'{alias}' links to '{target}', a protected path; confirm before this runs"
         )
 
     def _risk_opinion(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import subprocess
@@ -112,6 +113,47 @@ def test_packaged_web_manifest_requires_its_entry_assets():
     del files["web/assets/app.js"]
     with pytest.raises(release.DistributionVerificationError, match="resource missing"):
         release.verify_web_assets(files.__getitem__, list(files), "web/", "2.2.0")
+
+
+def test_wheel_package_allowlist_accepts_product_packages(tmp_path):
+    release.verify_wheel_packages(
+        [
+            "app_server/__init__.py",
+            "cli/__init__.py",
+            "core/application/__init__.py",
+            "deepcode.py",
+        ],
+        source=tmp_path / "artifact.whl",
+    )
+
+
+def test_wheel_package_allowlist_matches_setup_py():
+    tree = ast.parse((REPOSITORY_ROOT / "setup.py").read_text(encoding="utf-8"))
+    declared = next(
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "PRODUCT_PACKAGES"
+            for target in node.targets
+        )
+    )
+    assert set(ast.literal_eval(declared)) == release.PRODUCT_TOP_LEVEL_PACKAGES
+
+
+def test_wheel_package_allowlist_rejects_working_tree_experiments(tmp_path):
+    with pytest.raises(
+        release.DistributionVerificationError,
+        match="quant_trading",
+    ):
+        release.verify_wheel_packages(
+            [
+                "core/__init__.py",
+                "quant_trading/__init__.py",
+                "game_theory_arsenal/__init__.py",
+            ],
+            source=tmp_path / "artifact.whl",
+        )
 
 
 def test_smoke_failure_reports_output_that_the_reader_cannot_decode(tmp_path):

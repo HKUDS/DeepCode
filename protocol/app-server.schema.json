@@ -4703,6 +4703,16 @@
             "unavailable"
           ]
         },
+        "faithfulness": {
+          "type": "string",
+          "enum": [
+            "supported",
+            "unsupported",
+            "contradicted",
+            "unassessed"
+          ],
+          "description": "How the review evidence bears on the completion report. Older reviews may omit this field."
+        },
         "justification": {
           "type": "string"
         },

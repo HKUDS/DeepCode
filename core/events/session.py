@@ -31,6 +31,7 @@ from loguru import logger
 
 from core.agent_runtime.compaction import message_chars
 from core.agent_runtime.context import EnvironmentContext
+from core.agent_runtime.helpers import user_message
 from core.agent_runtime.hook import AgentHook, AgentHookContext
 from core.agent_runtime.microcompact import MicrocompactPolicy
 from core.agent_runtime.runner import AgentRunner, AgentRunSpec
@@ -632,6 +633,19 @@ class AgentSession:
             out.append(self._events.get_nowait())
         return out
 
+    def visible_tool_names(self) -> tuple[str, ...]:
+        """Resolve the live registry through the active Skill and session filters."""
+        names = tuple(self._tools.tool_names)
+        if self._skill_runtime is not None:
+            skill_names = self._skill_runtime.visible_tool_names(names)
+            if skill_names is not None:
+                names = tuple(skill_names)
+        if self._tool_filter is not None:
+            value = self._tool_filter(names)
+            if value is not None:
+                names = tuple(str(name) for name in value)
+        return names
+
     @property
     def history(self) -> list[dict[str, Any]]:
         return list(self._history)
@@ -935,7 +949,9 @@ class AgentSession:
                 skill_context.on_warning = lambda message: self._emit(
                     ErrorEvent(message=message, warning=True)
                 )
-            terminal = await self._execute_turn(text, skill_context)
+            terminal = await self._execute_turn(
+                text, skill_context, context_note=user_input.context_note
+            )
         except asyncio.CancelledError:
             terminal = TaskComplete(final_text=None, stop_reason="interrupted")
         finally:
@@ -962,6 +978,8 @@ class AgentSession:
         self,
         text: str,
         skill_context: SkillTurnContext | None,
+        *,
+        context_note: str | None = None,
     ) -> TaskComplete:
         # External-command hooks (C3): SessionStart (once) + UserPromptSubmit
         # (every prompt). UserPromptSubmit may block the turn outright or inject
@@ -978,14 +996,14 @@ class AgentSession:
                 )
             if blocked is not None:
                 self._sync_environment_context()
-                self._history.append({"role": "user", "content": text})
+                self._history.append(user_message(text, context_note=context_note))
                 return TaskComplete(
                     final_text=blocked,
                     stop_reason="blocked_by_hook",
                 )
 
         self._sync_environment_context()
-        self._history.append({"role": "user", "content": text})
+        self._history.append(user_message(text, context_note=context_note))
 
         initial: list[dict[str, Any]] = []
         if self._system_prompt:
@@ -1068,18 +1086,6 @@ class AgentSession:
             tools=self._tools,
         )
 
-        def visible_tool_names() -> tuple[str, ...] | None:
-            names = tuple(self._tools.tool_names)
-            if self._skill_runtime is not None:
-                skill_names = self._skill_runtime.visible_tool_names(names)
-                if skill_names is not None:
-                    names = tuple(skill_names)
-            if self._tool_filter is not None:
-                value = self._tool_filter(names)
-                if value is not None:
-                    names = tuple(str(name) for name in value)
-            return names
-
         spec = AgentRunSpec(
             initial_messages=initial,
             tools=self._tools,
@@ -1104,7 +1110,7 @@ class AgentSession:
             pre_compact_hook=pre_compact_hook,
             post_compact_hook=post_compact_hook,
             tool_filter=(
-                visible_tool_names
+                self.visible_tool_names
                 if self._skill_runtime is not None or self._tool_filter is not None
                 else None
             ),

@@ -233,8 +233,9 @@ export function Composer({
   useEffect(() => {
     const textarea = textareaRef.current;
     if (!textarea) return;
-    textarea.style.height = "0px";
-    textarea.style.height = `${Math.min(textarea.scrollHeight, 190)}px`;
+    // The height itself is CSS now (`field-sizing: content` plus the
+    // textarea's min/max-height in Composer.module.css), so nothing here
+    // forces a layout just to measure scrollHeight on every keystroke.
     // A dictated transcript is inserted mid-text, so the caret has to be put
     // back where the text ended instead of jumping to the end of the draft.
     const caret = caretRef.current;

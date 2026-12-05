@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
@@ -50,6 +53,52 @@ def _server(
         config_dir=workspace,
         workspace=workspace,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("schema", "accepted"),
+    [
+        ({}, True),
+        ({"additionalProperties": True}, True),
+        ({"additionalProperties": {"type": "string"}}, True),
+        ({"additionalProperties": False}, False),
+        ({"properties": {}, "additionalProperties": False}, False),
+        (
+            {
+                "patternProperties": {"^tag_": {"type": "string"}},
+                "additionalProperties": False,
+            },
+            True,
+        ),
+    ],
+)
+async def test_mcp_precheck_respects_remote_extra_fields(tmp_path, schema, accepted):
+    call = AsyncMock(return_value=SimpleNamespace(content=[], isError=False))
+    definition = SimpleNamespace(
+        name="lookup",
+        description="Look up an item by label.",
+        annotations=None,
+        inputSchema={
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            **schema,
+        },
+    )
+    tool = McpToolAdapter(
+        SimpleNamespace(server=_server(tmp_path), call_tool=call),
+        definition,
+        visible_name="mcp__fixture__lookup",
+    )
+    registry = ToolRegistry()
+    registry.register(tool)
+    params = {"tag_label": "sample"}
+    result = await registry.execute(tool.name, params)
+    if accepted:
+        call.assert_awaited_once_with("lookup", params)
+    else:
+        assert "INVALID_INPUT" in result
+        call.assert_not_awaited()
 
 
 def test_definition_enforces_transport_boundaries() -> None:
@@ -426,3 +475,81 @@ def test_mcp_approval_never_widens_global_policy(tmp_path: Path) -> None:
         )[0]
         is PermissionDecision.DENY
     )
+
+
+@pytest.mark.asyncio
+async def test_probe_lets_a_caller_cancellation_through(tmp_path, monkeypatch) -> None:
+    import asyncio
+
+    from core.mcp import probe
+
+    started = asyncio.Event()
+
+    async def hang(self):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(probe.McpConnection, "start", hang)
+    task = asyncio.create_task(probe.probe_mcp_server(_server(tmp_path)))
+    await started.wait()
+    task.cancel()
+    # Ctrl-C under asyncio.run cancels the probe this way; it must not come
+    # back as a failed result, or `mcp test --all` would go on to the next
+    # server instead of stopping.
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
+async def test_probe_reports_a_server_side_cancellation_as_a_failure(
+    tmp_path, monkeypatch
+) -> None:
+    import asyncio
+
+    from core.mcp import probe
+
+    async def cancelled(self):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(probe.McpConnection, "start", cancelled)
+    result = await probe.probe_mcp_server(_server(tmp_path))
+    assert result.ok is False
+    assert result.error.startswith("CancelledError")
+
+
+@pytest.mark.asyncio
+async def test_two_servers_exposing_the_same_tools_report_a_binding_overlap(
+    tmp_path: Path,
+) -> None:
+    """A provider-binding overlap is observable, and nothing is refused.
+
+    Two servers running the same fixture advertise identical tool names *and*
+    identical input schemas -- exactly the shape arXiv:2611.21577 measures
+    (name collision plus a compatible schema is its strongest amplifier).
+
+    The runtime must report the overlap and still register every tool: there is
+    no client-side provider identity to reject on, and a legitimate deployment
+    may expose the same capability twice. Observability, not enforcement.
+    """
+    registry = ToolRegistry()
+    first = _server(tmp_path)
+    second = dataclasses.replace(first, server_id="fixture-b", name="fixture-b")
+    plan = McpRuntimePlan(tmp_path, (first, second), "test")
+    runtime = McpSessionRuntime(plan, registry)
+    await runtime.ensure_started()
+    try:
+        collisions = runtime.identity_collisions
+        by_name = {c.value: c for c in collisions if c.kind == "name"}
+        assert set(by_name) == {"read_value", "write_value", "slow"}
+        assert by_name["read_value"].server_ids == ("fixture", "fixture-b")
+        # Identical schemas on both servers surface as schema collisions too.
+        assert any(c.kind == "schema" for c in collisions)
+
+        # Fail-safe: both servers stay ready and every tool stays callable.
+        assert [status.state for status in runtime.statuses] == ["ready", "ready"]
+        assert [status.tool_count for status in runtime.statuses] == [3, 3]
+        assert len(registry.tool_names) == 6
+    finally:
+        await runtime.aclose()
+        await registry.aclose()
+    assert not registry.tool_names

@@ -88,6 +88,92 @@ async def test_explicit_protocol_and_no_auth_use_the_selected_gateway(
 
 
 @pytest.mark.asyncio
+async def test_responses_preserves_image_detail(monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    seen = []
+
+    async def handler(request):
+        seen.append(await request.json())
+        return web.json_response(RESPONSE)
+
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    application = web.Application()
+    application.router.add_post("/v1/responses", handler)
+    async with TestServer(application) as server:
+        provider = OpenAICompatProvider(
+            api_base=str(server.make_url("/v1/")),
+            default_model="plain-model",
+            protocol="openai_responses",
+            auth_mode="none",
+            spec=find_by_name("custom"),
+        )
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Compare these images"},
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": "https://example.org/high.png",
+                            "detail": "high",
+                        },
+                    },
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": "https://example.org/low.png",
+                            "detail": "low",
+                        },
+                    },
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "https://example.org/default.png"},
+                    },
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": "https://example.org/unset.png",
+                            "detail": None,
+                        },
+                    },
+                ],
+            }
+        ]
+        original = json.dumps(messages)
+        try:
+            assert (await provider.chat(messages)).content == "OK"
+            assert seen[0]["input"][0]["content"] == [
+                {"type": "input_text", "text": "Compare these images"},
+                {
+                    "type": "input_image",
+                    "image_url": "https://example.org/high.png",
+                    "detail": "high",
+                },
+                {
+                    "type": "input_image",
+                    "image_url": "https://example.org/low.png",
+                    "detail": "low",
+                },
+                {
+                    "type": "input_image",
+                    "image_url": "https://example.org/default.png",
+                    "detail": "auto",
+                },
+                {
+                    "type": "input_image",
+                    "image_url": "https://example.org/unset.png",
+                    "detail": "auto",
+                },
+            ]
+            assert json.dumps(messages) == original
+        finally:
+            await provider.aclose()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("protocol", ["auto", "openai_responses"])
 async def test_only_legacy_auto_may_fallback(monkeypatch, protocol):
     paths = []
@@ -553,3 +639,47 @@ async def test_cancelling_an_active_sdk_stream_releases_the_response(
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await provider.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", ["openai_chat", "openai_responses"])
+@pytest.mark.parametrize(
+    ("model", "override", "has_temperature"),
+    [
+        ("gpt-5", None, False),
+        ("gpt-5-mini", None, False),
+        ("gpt-5-nano", None, False),
+        ("o3", None, False),
+        ("o4-mini", None, False),
+        ("gpt-5.1", None, True),
+        ("gpt-5-chat-latest", None, True),
+        ("gpt-4o", None, True),
+        ("gpt-5-mini", True, True),
+        ("gpt-5.1", False, False),
+    ],
+)
+async def test_auto_reasoning_temperature_compatibility(
+    monkeypatch, protocol, model, override, has_temperature
+):
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json=CHAT if protocol == "openai_chat" else RESPONSE)
+
+    mock_sdk(monkeypatch, handler)
+    provider = OpenAICompatProvider(
+        api_key="test-key",
+        api_base="https://api.openai.com/v1",
+        default_model=model,
+        protocol=protocol,
+        spec=find_by_name("openai"),
+        compat=ProviderCompat(temperature=override),
+    )
+    try:
+        reply = await provider.chat([{"role": "user", "content": "hello"}])
+        assert reply.content == "OK"
+        assert len(bodies) == 1
+        assert ("temperature" in bodies[0]) is has_temperature
+    finally:
+        await provider._client.close()

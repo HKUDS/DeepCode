@@ -5,6 +5,69 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-11-26 · Fixes
+
+- **Slow model calls no longer abort Paper2Code.** The implementation phase
+  again leaves time spent waiting on the model, and time spent before the
+  loop starts (such as creating the file tree), out of its five-minute stall
+  check, so one slow response no longer ends the run as a progress stall.
+
+## 2026-11-23 · Community fixes
+
+- **Test every MCP server at once.** `deepcode mcp test --all` probes each
+  enabled server in turn, prints one line per server and a summary, and exits
+  1 when any fails, so it works as a startup or CI check; `--json` gives a
+  machine-readable report. A server that cannot be probed, such as a project
+  entry the workspace has not trusted, is reported as failed instead of
+  stopping the run. (#313)
+- **Clearer refusals for blocked commands.** When the command screen blocks a
+  shell command, the agent is told not to retry it unchanged but to use a
+  narrower command or ask you; it no longer points to a `DEEPCODE_*` waiver
+  that destructive commands do not have. (#314, fixes #312)
+- **The wheel ships only DeepCode's packages.** Packaging lists DeepCode's own
+  packages by name, so a local experiment folder in the working tree can no
+  longer end up in a wheel, and the release check rejects anything else. (#317)
+- **README.** The README shows the organizations of DeepCode's stargazers, and
+  the header links are grouped in three rows.
+
+## 2026-11-17 · Long sessions keep your words, and community fixes
+
+- **Compaction keeps your own words.** When a long session is compacted, your
+  earlier requests are carried over word for word, not only as a summary,
+  and they survive a second compaction. (#303)
+- **A malformed tool call no longer stalls a session.** A tool call without a
+  name is dropped before it runs and the model is told, so the session
+  recovers instead of repeating itself. (#293)
+- **Links to protected files are caught.** A shell command that reaches a
+  protected file through a symbolic link, a linked folder or a Windows
+  junction is treated like a command on that file, and the prompt names the
+  real target. (#307)
+- **New README figures.** The framework figure highlights what DeepCode adds,
+  and both READMEs use the same figures.
+- **Smaller changes.** A test pins the `agent_runtime` layering rule (#289);
+  Desktop moves to Tauri 2.12 with patched rustls, webpki and zip.
+
+## 2026-11-16 · DeepCode v2.4.0: community fixes
+
+- **GPT-5 and o-series models work with the default settings.** gpt-5,
+  gpt-5-mini, gpt-5-nano and the o1/o3/o4 models reject `temperature` even
+  when no reasoning effort is set; DeepCode no longer sends it to them.
+  gpt-5.1 and later keep it at their default effort. (#286)
+- **`file:` URLs are checked against protected paths.** A tool argument such
+  as `url="file:///home/you/.ssh/id_rsa"`, percent-encoded or not, is refused
+  in Ask and Read only like the plain path. (#292)
+- **Memory tidy-up keeps every topic link.** Two links whose file names start
+  the same way, such as `api.md` and `api.md.v2.md`, are both kept in
+  `MEMORY.md`. (#287)
+- **Paper2Code fixes.** Reading or writing several different files in a row is
+  no longer taken for a loop, only repeated calls with the same arguments
+  are (#299, #290); a `#` comment inside a fenced code block no longer splits
+  the paper into a new section (#288).
+- **Smaller fixes.** Responses requests keep an image's `detail` (#296); tests
+  pin sub-agent history isolation (#297) and the Goal-editing TUI test no
+  longer races the running Turn (#298); the Python packages bundled with
+  Desktop move to pypdf 6.21.4, which patches seven published advisories.
+
 ## 2026-11-02 · Goals that are checked before they count as complete
 
 - **A checklist DeepCode runs itself.** Early in a Goal the agent proposes a

@@ -2,6 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+from typing import Any
+
+import pytest
+
+from core.agent_runtime.tools.registry import ToolRegistry
+from core.events import AgentSession
+from core.events.protocol import UserInput
+from core.providers.base import LLMResponse, ToolCallRequest
 from core.sessions.models import SessionMessage
 from core.sessions.transcript import (
     is_context_note,
@@ -184,6 +193,142 @@ def test_a_tool_result_pruned_under_pressure_is_not_saved_again() -> None:
     assert [(item.role, item.content) for item in added] == [("assistant", "done")]
 
 
+def test_a_nameless_call_is_dropped_before_it_is_stored() -> None:
+    # A parser glitch can hand back a call whose function carries the raw
+    # payload but no name. The API rejects a request that replays one
+    # (400/422 missing field name), so it must never reach the store.
+    history = [
+        {"role": "user", "content": "run echo"},
+        {
+            "role": "assistant",
+            "content": "calling",
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"arguments": '{"command":"echo hi"}'},
+                },
+                {"id": "c2", "type": "function", "function": {"name": "   "}},
+                {
+                    "id": "c3",
+                    "type": "function",
+                    "function": {"name": "bash", "arguments": '{"command":"echo hi"}'},
+                },
+            ],
+        },
+        {"role": "tool", "content": "hi", "tool_call_id": "c3", "name": "bash"},
+    ]
+    stored = new_records_from_history(history, stored=())
+    calls = (stored[1].metadata or {})["toolCalls"]
+    assert [call["id"] for call in calls] == ["c3"]
+
+
+def test_a_stored_nameless_call_is_dropped_on_resume() -> None:
+    # A record poisoned before this guard existed self-heals on resume:
+    # its text stays, the undeliverable call goes.
+    stored = [
+        SessionMessage(role="user", content="run echo"),
+        SessionMessage(
+            role="assistant",
+            content="calling",
+            metadata={
+                "toolCalls": [
+                    {
+                        "id": "c1",
+                        "type": "function",
+                        "function": {"arguments": '{"command":"echo hi"}'},
+                    }
+                ]
+            },
+        ),
+    ]
+    rebuilt = visible_kernel_history(stored)
+    assert rebuilt[1]["content"] == "calling"
+    assert "tool_calls" not in rebuilt[1]
+
+
+def test_a_turn_of_only_nameless_calls_leaves_nothing_behind() -> None:
+    # No text and no deliverable call means there is no message to keep.
+    history = [
+        {"role": "user", "content": "run echo"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"id": "c1", "type": "function", "function": {}}],
+        },
+    ]
+    stored = new_records_from_history(history, stored=())
+    assert [item.role for item in stored] == ["user"]
+    assert [item["role"] for item in visible_kernel_history(stored)] == ["user"]
+
+
+def test_a_resumed_poisoned_turn_is_not_stored_again() -> None:
+    # The fingerprint must see the same surviving calls the replay does,
+    # or every resume re-saves the cleaned turn as a second message.
+    stored = [
+        SessionMessage(role="user", content="run echo"),
+        SessionMessage(
+            role="assistant",
+            content="calling",
+            metadata={
+                "toolCalls": [
+                    {
+                        "id": "c1",
+                        "type": "function",
+                        "function": {"arguments": "{}"},
+                    },
+                    {
+                        "id": "c2",
+                        "type": "function",
+                        "function": {"name": "bash", "arguments": "{}"},
+                    },
+                ]
+            },
+        ),
+    ]
+    history = [
+        *visible_kernel_history(stored),
+        {"role": "assistant", "content": "done"},
+    ]
+    added = new_records_from_history(history, stored)
+    assert [(item.role, item.content) for item in added] == [("assistant", "done")]
+
+
+def test_runtime_written_user_records_come_back_marked() -> None:
+    """A resumed history marks what the runtime wrote, as the live one does."""
+    from core.agent_runtime.helpers import CONTEXT_NOTE_KEY
+
+    stored = [
+        SessionMessage("user", "build the parser", metadata={"source": "start"}),
+        SessionMessage(
+            "user",
+            "Continue the Goal.",
+            metadata={"source": "goal_continuation", "client": "internal"},
+        ),
+        SessionMessage(
+            "user",
+            "you repeated yourself",
+            metadata={"delivery": "mid_turn", "source": "repeat_guard"},
+        ),
+        SessionMessage(
+            "user", "also add --strict", metadata={"source": "steer", "messageId": "m1"}
+        ),
+        SessionMessage(
+            "user",
+            "[The previous Turn was interrupted before it completed.]",
+            metadata={"source": "turn_interrupt", "client": "internal"},
+        ),
+    ]
+    rebuilt = visible_kernel_history(stored)
+    assert [entry.get(CONTEXT_NOTE_KEY) for entry in rebuilt] == [
+        None,
+        "goal_continuation",
+        "repeat_guard",
+        None,
+        "turn_interrupt",
+    ]
+
+
 def test_only_runtime_notes_count_as_context_notes() -> None:
     def user(**metadata: str) -> SessionMessage:
         return SessionMessage("user", "text", metadata=metadata)
@@ -197,3 +342,290 @@ def test_only_runtime_notes_count_as_context_notes() -> None:
     assert not is_context_note(
         SessionMessage("assistant", "text", metadata={"delivery": "mid_turn"})
     )
+
+
+class _NamelessCallProvider:
+    """Records every request and replays a scripted response list."""
+
+    def __init__(self, responses: list[LLMResponse]) -> None:
+        self.responses = list(responses)
+        self.calls = 0
+        self.requests: list[list[dict[str, Any]]] = []
+
+    def get_default_model(self) -> str:
+        return "fake-model"
+
+    async def chat_with_retry(self, **kwargs: Any) -> LLMResponse:
+        self.requests.append(list(kwargs.get("messages") or []))
+        index = min(self.calls, len(self.responses) - 1)
+        self.calls += 1
+        return self.responses[index]
+
+
+def _nameless_calls(messages: list[dict[str, Any]]) -> list[str]:
+    """Ids of the tool calls in ``messages`` that name no function."""
+    found: list[str] = []
+    for message in messages:
+        if message.get("role") != "assistant":
+            continue
+        for call in message.get("tool_calls") or ():
+            function = call.get("function") if isinstance(call, dict) else None
+            name = (function or {}).get("name")
+            if not isinstance(name, str) or not name.strip():
+                found.append(str(call.get("id")))
+    return found
+
+
+@pytest.mark.asyncio
+async def test_a_live_session_never_sends_a_nameless_tool_call() -> None:
+    """Storage is healed by the record boundary; a live run must heal too.
+
+    ``AgentSession._history`` is kept in memory between turns, so dropping the
+    nameless call on save and on rebuild is not enough: the follow-up request in
+    the same turn, and every later turn, would still carry it until a restart.
+    """
+    provider = _NamelessCallProvider(
+        [
+            LLMResponse(
+                content="",
+                tool_calls=[ToolCallRequest(id="nameless-1", name="", arguments={})],
+                finish_reason="tool_calls",
+            ),
+            LLMResponse(content="after the tool turn", finish_reason="stop"),
+            LLMResponse(content="second turn", finish_reason="stop"),
+        ]
+    )
+    session = AgentSession(provider, ToolRegistry(), model="fake-model")
+
+    await session.submit(UserInput(text="first"))
+    first_events = session.drain_events()
+    await session.submit(UserInput(text="second"))
+    second_events = session.drain_events()
+
+    # The follow-up request of the same turn, and every later request, is clean.
+    assert len(provider.requests) >= 3
+    for index, request in enumerate(provider.requests[1:], start=1):
+        assert _nameless_calls(request) == [], (
+            f"request {index} carried a nameless tool call"
+        )
+
+    # The poisoned turn ends, and the turn after it succeeds.
+    assert [event.msg.type for event in first_events][-1] == "task_complete"
+    assert [event.msg.type for event in second_events][-1] == "task_complete"
+
+
+@pytest.mark.asyncio
+async def test_a_nameless_call_is_not_run_and_the_model_is_told() -> None:
+    """The model learns its call went nowhere, instead of resending it blind."""
+    from core.agent_runtime.runner import _NAMELESS_CALL_NOTE
+
+    provider = _NamelessCallProvider(
+        [
+            LLMResponse(
+                content="",
+                tool_calls=[ToolCallRequest(id="c1", name="", arguments={"x": 1})],
+                finish_reason="tool_calls",
+            ),
+            LLMResponse(content="done", finish_reason="stop"),
+        ]
+    )
+    session = AgentSession(provider, ToolRegistry(), model="fake-model")
+    await session.submit(UserInput(text="go"))
+    events = session.drain_events()
+
+    assert [event.msg.type for event in events][-1] == "task_complete"
+    assert not any(m.get("role") == "tool" for m in session.history)
+    follow_up = provider.requests[1]
+    assert follow_up[-1]["role"] == "user"
+    assert follow_up[-1]["content"] == _NAMELESS_CALL_NOTE
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_keeps_sending_nameless_calls_still_ends_the_turn() -> None:
+    provider = _NamelessCallProvider(
+        [
+            LLMResponse(
+                content="Let me check.",
+                tool_calls=[ToolCallRequest(id="c1", name="", arguments={})],
+                finish_reason="tool_calls",
+            )
+        ]
+    )
+    session = AgentSession(provider, ToolRegistry(), model="fake-model")
+    await asyncio.wait_for(session.submit(UserInput(text="go")), 10)
+    events = session.drain_events()
+    assert [event.msg.type for event in events][-1] == "task_complete"
+    assert len(provider.requests) <= 4
+
+
+def test_the_request_view_drops_only_the_results_of_dropped_calls() -> None:
+    """Ids repeat across turns with some providers; pairing must not rely on them."""
+    from core.agent_runtime.runner import AgentRunner
+
+    def call(call_id: str, name: str) -> dict[str, Any]:
+        return {
+            "id": call_id,
+            "type": "function",
+            "function": {"name": name, "arguments": "{}"},
+        }
+
+    reused = [
+        {"role": "user", "content": "q1"},
+        {"role": "assistant", "content": "", "tool_calls": [call("call_0", "bash")]},
+        {"role": "tool", "tool_call_id": "call_0", "content": "ok"},
+        {"role": "assistant", "content": "done"},
+        {"role": "user", "content": "q2"},
+        {"role": "assistant", "content": "", "tool_calls": [call("call_0", "")]},
+        {"role": "tool", "tool_call_id": "call_0", "content": "Error: unknown tool"},
+    ]
+    view = AgentRunner._drop_nameless_tool_calls(reused)
+    assert [m["role"] for m in view] == [
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "user",
+    ]
+
+    # A stream split one call into a named and a nameless half with one id.
+    split = [
+        {"role": "user", "content": "list"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [call("call_X", "bash"), call("call_X", "")],
+        },
+        {"role": "tool", "tool_call_id": "call_X", "content": "result 1"},
+        {"role": "tool", "tool_call_id": "call_X", "content": "result 2"},
+    ]
+    view = AgentRunner._drop_nameless_tool_calls(split)
+    assert [m["role"] for m in view] == ["user", "assistant", "tool"]
+    assert view[1]["tool_calls"] == [call("call_X", "bash")]
+
+
+def test_carried_user_words_survive_save_and_resume() -> None:
+    """The quotes a checkpoint carried are saved with it and come back."""
+    history = [
+        {
+            "role": "user",
+            "content": "SUMMARY",
+            "compaction": {"reset": True, "retain": 1, "user_words": ["keep the API"]},
+        },
+        {"role": "user", "content": "latest"},
+    ]
+    stored = new_records_from_history(history, stored=())
+    rebuilt = visible_kernel_history(stored)
+    assert rebuilt[0]["compaction"]["user_words"] == ["keep the API"]
+
+
+def test_a_note_no_sink_recorded_still_comes_back_marked() -> None:
+    from core.agent_runtime.helpers import CONTEXT_NOTE_KEY
+
+    history = [
+        {"role": "user", "content": "go"},
+        {
+            "role": "user",
+            "content": "you repeated yourself",
+            CONTEXT_NOTE_KEY: "repeat_guard",
+        },
+    ]
+    stored = new_records_from_history(history, stored=())
+    rebuilt = visible_kernel_history(stored)
+    assert [entry.get(CONTEXT_NOTE_KEY) for entry in rebuilt] == [None, "repeat_guard"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_name", ["", None])
+async def test_a_mixed_reply_runs_the_named_call_and_pairs_its_events(bad_name) -> None:
+    """Tool events pair calls with results; a dropped call must not shift them."""
+    from core.agent_runtime.tools.base import Tool, tool_parameters
+    from core.events import ToolCompleted, ToolStarted
+
+    @tool_parameters({"type": "object", "properties": {"text": {"type": "string"}}})
+    class EchoTool(Tool):
+        @property
+        def name(self) -> str:
+            return "echo"
+
+        @property
+        def description(self) -> str:
+            return "Echo text."
+
+        async def execute(self, **kwargs: Any) -> Any:
+            return f"echo: {kwargs.get('text', '')}"
+
+    registry = ToolRegistry()
+    registry.register(EchoTool())
+    provider = _NamelessCallProvider(
+        [
+            LLMResponse(
+                content="",
+                tool_calls=[
+                    ToolCallRequest(id="bad", name=bad_name, arguments={}),
+                    ToolCallRequest(id="good", name="echo", arguments={"text": "hi"}),
+                ],
+                finish_reason="tool_calls",
+            ),
+            LLMResponse(content="done", finish_reason="stop"),
+        ]
+    )
+    session = AgentSession(provider, registry, model="fake-model")
+    await session.submit(UserInput(text="go"))
+    events = session.drain_events()
+    started = [e.msg.call_id for e in events if isinstance(e.msg, ToolStarted)]
+    completed = [
+        (e.msg.call_id, e.msg.result_preview)
+        for e in events
+        if isinstance(e.msg, ToolCompleted)
+    ]
+    assert started == ["good"]
+    assert completed == [("good", "echo: hi")]
+    assert [event.msg.type for event in events][-1] == "task_complete"
+
+
+def test_a_shared_id_keeps_the_result_of_the_kept_call() -> None:
+    """When the nameless half comes first, its error is not the one kept."""
+    from core.agent_runtime.runner import AgentRunner
+
+    def call(name: str) -> dict[str, Any]:
+        return {
+            "id": "X",
+            "type": "function",
+            "function": {"name": name, "arguments": "{}"},
+        }
+
+    view = AgentRunner._drop_nameless_tool_calls(
+        [
+            {"role": "user", "content": "list"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [call(""), call("bash")],
+            },
+            {"role": "tool", "tool_call_id": "X", "content": "Error: unknown tool"},
+            {"role": "tool", "tool_call_id": "X", "content": "a.txt"},
+        ]
+    )
+    assert [m.get("content") for m in view if m["role"] == "tool"] == ["a.txt"]
+
+
+@pytest.mark.asyncio
+async def test_a_cut_off_nameless_reply_is_told_and_retried_with_tools() -> None:
+    """Cut off by the output limit, with no text: still told, still has tools."""
+    from core.agent_runtime.runner import _NAMELESS_CALL_NOTE
+
+    provider = _NamelessCallProvider(
+        [
+            LLMResponse(
+                content="",
+                tool_calls=[ToolCallRequest(id="c1", name="", arguments={})],
+                finish_reason="length",
+            ),
+            LLMResponse(content="done", finish_reason="stop"),
+        ]
+    )
+    session = AgentSession(provider, ToolRegistry(), model="fake-model")
+    await session.submit(UserInput(text="go"))
+    events = session.drain_events()
+    assert [event.msg.type for event in events][-1] == "task_complete"
+    assert provider.requests[1][-1]["content"] == _NAMELESS_CALL_NOTE

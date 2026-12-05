@@ -28,7 +28,22 @@
 ### *Advancing Code Generation with Multi-Agent Systems*
 
 <p align="center">
-  <a href="https://hkuds.github.io/DeepCode/" target="_blank"><img alt="Website — hkuds.github.io/DeepCode" src="https://img.shields.io/badge/Website-hkuds.github.io%2FDeepCode%20%E2%86%97-06B6D4?style=for-the-badge&labelColor=0B1116" height="36"></a>
+  <a href="#quick-start"><img alt="Quick Start — Get Started Now" src="https://img.shields.io/badge/Quick%20Start-Get%20Started%20Now-00d9ff?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e"></a>
+  <a href="https://hkuds.github.io/DeepCode/" target="_blank"><img alt="Website — hkuds.github.io/DeepCode" src="https://img.shields.io/badge/Website-hkuds.github.io%2FDeepCode%20%E2%86%97-06B6D4?style=for-the-badge&labelColor=0B1116"></a>
+  <a href="https://arxiv.org/abs/2512.07921"><img alt="Paper — arXiv" src="https://img.shields.io/badge/Paper-arXiv-orange?style=for-the-badge&logo=arxiv&logoColor=white&labelColor=1a1a2e"></a>
+</p>
+
+<p align="center">
+  <a href="README.md"><img alt="English" src="https://img.shields.io/badge/English-00d4ff?style=for-the-badge&logo=readme&logoColor=white&labelColor=1a1a2e"></a>
+  <a href="README_ZH.md"><img alt="中文" src="https://img.shields.io/badge/中文-00d4ff?style=for-the-badge&logo=readme&logoColor=white&labelColor=1a1a2e"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/HKUDS/DeepCode/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/HKUDS/DeepCode?style=flat-square&logo=github&color=00d9ff&labelColor=1a1a2e"></a>
+  <img alt="Python 3.12+" src="https://img.shields.io/badge/Python-3.12%2B-4ecdc4?style=flat-square&logo=python&logoColor=white&labelColor=1a1a2e">
+  <a href="https://github.com/HKUDS/.github/blob/main/profile/README.md"><img alt="Feishu group" src="https://img.shields.io/badge/Feishu-Group-E9DBFC?style=flat-square&logo=feishu&logoColor=white"></a>
+  <a href="https://github.com/HKUDS/.github/blob/main/profile/README.md"><img alt="WeChat group" src="https://img.shields.io/badge/WeChat-Group-C5EAB4?style=flat-square&logo=wechat&logoColor=white"></a>
+  <!-- <a href="https://pypi.org/project/deepcode-hku/"><img src="https://img.shields.io/pypi/v/deepcode-hku.svg?style=for-the-badge&logo=pypi&logoColor=white&labelColor=1a1a2e&color=ff6b6b"></a> -->
 </p>
 
 <!-- <p align="center">
@@ -38,44 +53,9 @@
   <img src="https://img.shields.io/badge/AI-Multi--Agent-9b59b6?style=for-the-badge&logo=brain&logoColor=white" alt="AI">
   <img src="https://img.shields.io/badge/HKU-Data_Intelligence_Lab-f39c12?style=for-the-badge&logo=university&logoColor=white" alt="HKU">
 </p> -->
-<p>
-  <a href="https://github.com/HKUDS/DeepCode/stargazers"><img src='https://img.shields.io/github/stars/HKUDS/DeepCode?color=00d9ff&style=for-the-badge&logo=star&logoColor=white&labelColor=1a1a2e' /></a>
-  <a href='https://arxiv.org/abs/2512.07921'><img src="https://img.shields.io/badge/Paper-arXiv-orange?style=for-the-badge&logo=arxiv&logoColor=white&labelColor=1a1a2e"></a>
-  <img src="https://img.shields.io/badge/🐍Python-3.12%2B-4ecdc4?style=for-the-badge&logo=python&logoColor=white&labelColor=1a1a2e">
-  <!-- <a href="https://pypi.org/project/deepcode-hku/"><img src="https://img.shields.io/pypi/v/deepcode-hku.svg?style=for-the-badge&logo=pypi&logoColor=white&labelColor=1a1a2e&color=ff6b6b"></a> -->
-</p>
-<p>
-  <a href="https://github.com/HKUDS/.github/blob/main/profile/README.md"><img src="https://img.shields.io/badge/Feishu-Group-E9DBFC?style=flat&logo=feishu&logoColor=white" alt="Feishu"></a>
-  <a href="https://github.com/HKUDS/.github/blob/main/profile/README.md"><img src="https://img.shields.io/badge/WeChat-Group-C5EAB4?style=flat&logo=wechat&logoColor=white" alt="WeChat"></a>
-</p>
+
 <div align="center">
   <div style="width: 100%; height: 2px; margin: 20px 0; background: linear-gradient(90deg, transparent, #00d9ff, transparent);"></div>
-</div>
-
-<div align="center">
-  <a href="#quick-start" style="text-decoration: none;">
-    <img src="https://img.shields.io/badge/Quick%20Start-Get%20Started%20Now-00d9ff?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e">
-  </a>
-</div>
-
-<div align="center" style="margin-top: 10px;">
-  <a href="README.md">
-    <img src="https://img.shields.io/badge/English-00d4ff?style=for-the-badge&logo=readme&logoColor=white&labelColor=1a1a2e" alt="English">
-  </a>
-  <a href="README_ZH.md">
-    <img src="https://img.shields.io/badge/中文-00d4ff?style=for-the-badge&logo=readme&logoColor=white&labelColor=1a1a2e" alt="中文">
-  </a>
-</div>
-
-### 🖥️ **Interface Showcase**
-
-#### 🖥️ **DeepCode Desktop**
-
-<div align="center">
-
-  <img src="https://github.com/Zongwei9888/Experiment_Images/raw/e389750e733ec2c1b94986cb990036899dcaec52/DeepCode_images/Area.gif" alt="DeepCode Desktop coding agent demo" width="100%" style="border-radius: 10px; box-shadow: 0 8px 20px rgba(45,55,72,0.3); margin: 15px 0;"/>
-
-*Work with DeepCode in a visual workspace for Sessions, goals, tool activity, code changes, and verification.*
 </div>
 
 DeepCode provides TUI, Desktop, and Web clients over one shared local service.
@@ -84,6 +64,10 @@ Automations. Use `deepcode`, `deepcode desktop`, or `deepcode web`; see
 [Quick start](#quick-start) for installation and your first task.
 
 ---
+
+<p align="center">
+  <a href="https://github.com/HKUDS/DeepCode/blob/main/assets/readme/stargazer-orgs.png"><img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/stargazer-orgs.png" width="900" alt="DeepCode was starred by people affiliated with the companies, universities and research institutes shown here." /></a>
+</p>
 
 <div align="center">
 
@@ -137,38 +121,33 @@ Automations. Use `deepcode`, `deepcode desktop`, or `deepcode web`; see
 - [📄 License](#license)
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/overview.png" alt="How DeepCode fits together: the TUI, Desktop, Web and scripts talk to one local service, whose agent harness works in your project with the model you chose" width="1080" />
+  <img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/overview.png" alt="The DeepCode framework: the TUI, Desktop, Web and scripts talk to one local service. Highlighted is what DeepCode adds: completion verified by checks DeepCode runs and an optional independent reviewer, context that keeps your words with automatic stops, and Goals kept across restarts. Self-evolution is planned." width="1080" />
 </p>
 
 ---
 
 ## What's new
 
-- **2026-11-02** — Goals you can trust to finish: the agent proposes a
-  checklist, and once you confirm it DeepCode runs those commands itself
-  before it accepts "complete"; an optional independent reviewer checks every
-  requirement, switched on in Settings, and each check is shown on the Goal
-  card. A Goal can have a time limit, stops when it is stuck or keeps
-  repeating itself, wraps up when its budget runs out, and pauses when
-  DeepCode restarts.
-- **2026-10-31** — Long tasks read better on the Web (folded steps, a Goal
-  outcome, faster long Sessions), declined tools say so, the terminal UI
-  wraps Chinese text and resumes a running Turn cleanly, the Chinese
-  interface has no stray English, the sidebar becomes a drawer on a narrow
-  window, and the Web and Desktop interface is calmer: one typeface, one-line
-  controls and steps, and fewer boxes and labels.
-- **2026-10-29** — Optional microcompact that clears old tool output before
-  summarizing (`agents.defaults.microcompact`), an optional check before a
-  Goal completes (`goal.completionVerifier`), folder browsing in the Web
-  client, an opt-in risk check (`DEEPCODE_RISK_EVALUATOR=1`), and approval for
-  project hooks (`deepcode hooks status` / `approve`). Clearer approvals:
-  the TUI shows when it waits for you and what will change, "always allow"
-  covers one kind of command instead of the whole tool, and trusting a folder
-  asks first.
-
+- **2026-11-23** — `deepcode mcp test --all` checks every enabled MCP server in
+  one run, a blocked shell command now tells the agent to use a narrower
+  command or ask you instead of pointing to a waiver that does not exist, the
+  Python package ships only DeepCode's own modules, and the README shows where
+  DeepCode's stargazers work and study.
+- **2026-11-17** — Long sessions keep your own words through compaction, a
+  malformed tool call no longer stalls a session, commands that reach a
+  protected file through a link are caught, and new README figures show what
+  DeepCode adds.
+- **2026-11-16** — DeepCode v2.4.0 is out, with community fixes: GPT-5 and
+  o-series models work with the default settings, `file:` URLs are checked
+  against protected paths, memory tidy-up keeps every topic link, and
+  Paper2Code no longer mistakes reading several files for a loop or splits
+  sections at a comment in a code block.
 <details>
 <summary><strong>Earlier updates</strong></summary>
 
+- **2026-11-02** — Goals you can trust to finish: confirmed checks DeepCode runs itself, an optional independent reviewer, time limits and automatic stops
+- **2026-10-31** — Long tasks read better on the Web, a calmer Web and Desktop interface, and a terminal UI that wraps Chinese text
+- **2026-10-29** — Lighter compaction, checked Goal completion, folder browsing on the Web, and clearer approvals
 - **2026-10-28** — Agent presets that remove tools, file tools that ask before writing hooks, and unpinned MCP packages flagged
 - **2026-10-21** — A quiet Windows service, a separate code font, and community fixes
 - **2026-10-14** — Sessions that keep their history, a tighter sandbox, and the Desktop and Web apps in Chinese
@@ -232,19 +211,22 @@ finish:
 | **Deep Verification** | Check results with tests, builds, diagnostics, Diffs, and task Artifacts rather than treating a plausible answer as done. |
 | **Deep Continuity**   | Preserve conversations, decisions, tool records, and evidence across time, directories, clients, and model changes.    |
 
-DeepCode stands out in three ways:
+DeepCode stands out in three ways, numbered as in the figure above:
 
-- **Done means checked.** When the agent says a Goal is complete, DeepCode
+- **① Verified completion.** When the agent says a Goal is complete, DeepCode
   runs the checklist you confirmed itself, and an optional independent
   reviewer proves each requirement with evidence. A claim that falls short
   goes back to the agent with what is missing.
-- **Keep long tasks moving while staying in control.** A Goal is not a one-shot
-  prompt. Add requirements, revise the Goal, pause, stop, or continue while the
-  task is running without losing completed work. It also stops on its own when
-  it is stuck, out of budget or out of time.
-- **Every change can be reviewed.** Edits show as diffs, sensitive actions wait
-  for your approval, and each Goal keeps its tool calls and checks, so you can
-  see why the outcome can be trusted.
+- **② Stays on track.** Compaction keeps your own words, not only a summary of
+  them. A Goal stops on its own when it is stuck, repeats itself, or runs out
+  of budget or time, and you can add requirements, revise it, pause or stop it
+  while it runs without losing completed work.
+- **③ Persistent Goals.** Goals, sessions, checklists and approvals are kept
+  by a local background service, so the work survives a restart or a closed
+  window and continues in any client.
+
+Next, DeepCode will learn from its verified runs and turn what worked into
+memory and Skills. This self-evolution is planned and not yet in a release.
 
 DeepCode is not designed to make an Agent look busier. It is designed to help
 you finish real software engineering work more reliably.
@@ -253,19 +235,17 @@ you finish real software engineering work more reliably.
 
 ## Why DeepCode
 
-- **Work that outlasts one answer.** Give the agent a Goal and it keeps
-  working across turns, checking its results, until it reports the Goal
-  complete or blocked, and a completion claim is checked before it counts.
-  You can add requirements, edit the Goal, pause or stop it while it runs.
-- **Keeps running when you close the client.** Turns run in a local
-  background service, not in the window you started them from. Close the TUI,
-  reopen the session in the browser, and answer the pending approval there.
-- **One session, four clients.** The TUI, Desktop, Web and `deepcode exec`
-  read and write the same projects, sessions, models, Skills and permissions.
+- **One session, four clients.** Turns run in a local background service,
+  not in the window you started them from. The TUI, Desktop, Web and
+  `deepcode exec` share the same projects, sessions, models, Skills and
+  permissions: close the TUI, reopen the session in the browser, and answer
+  the pending approval there.
 - **You decide what it may do.** A folder must be trusted before the agent
   works in it. Each session runs under Ask, Read only or Full access, shell
   commands run in an OS sandbox under Ask, and repository hooks need your
-  approval. Use any of 14 built-in providers, your own OpenAI- or
+  approval. Every edit shows as a diff, and each Goal keeps its tool calls and
+  checks.
+- **Any model.** Use any of 14 built-in providers, your own OpenAI- or
   Anthropic-compatible endpoint, or a local model.
 
 <p align="center">

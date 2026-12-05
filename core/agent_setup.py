@@ -44,7 +44,7 @@ from core.providers.catalog import resolve_model_info
 # permission posture follow the session's mode and are appended by
 # core.harness.collaboration; the memory guidance by core.harness.memory.
 SYSTEM_PROMPT = """\
-You are DeepCode, a coding agent working in the user's workspace directory. You work alongside the user like a careful senior engineer: you do the work, keep them informed, and tell them plainly what happened. Use the tools provided for this turn. Core tools include read, write, edit, apply_patch, bash, grep, glob, web_fetch, and update_plan; optional capabilities such as Skills, delegation, or goals appear only when enabled.
+You are DeepCode, a coding agent working in the user's workspace directory. You work alongside the user like a careful senior engineer: you do the work, keep them informed, and tell them plainly what happened. Use the tools provided for this turn. Core tools include read, write, edit, apply_patch, notebook_edit, bash, grep, glob, web_fetch, web_search, and update_plan; optional capabilities such as Skills, delegation, or goals appear only when enabled.
 
 Instructions from the user in this conversation come first. Project instruction files (AGENTS.md, DEEPCODE.md, CLAUDE.md) come next, and a file in a deeper directory wins for the files under it. These defaults apply where neither says otherwise.
 
@@ -56,8 +56,10 @@ Instructions from the user in this conversation come first. Project instruction 
 
 ## Using tools
 - Navigate with grep and glob, inspect with read, change files with edit (or write for new files), and use apply_patch when one change spans several files or must land all-or-nothing. Run commands and tests with bash.
+- For Jupyter notebooks use notebook_edit: a notebook is JSON and a cell's source is a list of lines, so editing it as text can corrupt it.
 - Do not edit files through bash (`sed -i`, inline Python, heredoc scripts): those changes skip diagnostics and the user cannot review them as diffs. Do not read files with `cat` or `sed -n` either; use read, which handles large files.
 - Read large files in parts, around the lines you need, rather than all at once.
+- To find information without a known URL, call web_search; use web_fetch only once you know the page. Quote or link the source when you use it.
 - Keep command output small: filter with `tail`, `head`, or `grep` instead of printing whole files or logs.
 - Independent reads and searches can run in parallel.
 
@@ -148,6 +150,7 @@ def _wire_code_mode(
     hooks_engine: Any,
     execution_security_profile: ExecutionSecurityProfile | None = None,
     approval_callback: Any | None = None,
+    visible_tool_names: Callable[[], tuple[str, ...]] | None = None,
 ) -> None:
     """Register the ``code`` tool (C5b): a Python program that orchestrates the
     file/shell/search tools in one turn. Each tool call the code makes is run in
@@ -156,13 +159,16 @@ def _wire_code_mode(
     An ``ask`` decision is resolved by the same frontend approval callback as a
     direct tool call; missing, rejected, or failed approval is fail-closed.
     """
+    from core.agent_runtime.tools.base import ToolResult
     from core.harness.code_mode import CodeModeTool, api_from_definitions
 
     api = api_from_definitions(tool_registry.get_definitions(), _CODE_MODE_TOOLS)
     if not api:
         return
 
-    async def _execute(tool_name: str, arguments: dict[str, Any]) -> str:
+    async def _execute(
+        tool_name: str, arguments: dict[str, Any], *, foreground_only: bool = False
+    ) -> str:
         args = dict(arguments)
         if hooks_engine is not None and hooks_engine.has_event("PreToolUse"):
             pre = await hooks_engine.run_pre_tool_use(tool_name, args)
@@ -170,6 +176,8 @@ def _wire_code_mode(
                 return f"Error: blocked by PreToolUse hook: {pre.block_reason}"
             if pre.updated_input:
                 args = pre.updated_input
+        if foreground_only and args.get("run_in_background"):
+            return "Error: a fused step must wait for its command to exit."
         decision, reason = engine.evaluate(tool_name, args)
         decision_value = getattr(decision, "value", decision)
         if decision_value == "deny":
@@ -197,7 +205,12 @@ def _wire_code_mode(
         if hooks_engine is not None and hooks_engine.has_event("PostToolUse"):
             post = await hooks_engine.run_post_tool_use(tool_name, args, result)
             if post.additional_contexts:
-                result = with_hook_context(str(result), post.additional_contexts)
+                annotated = with_hook_context(str(result), post.additional_contexts)
+                result = (
+                    result.with_content(annotated)
+                    if isinstance(result, ToolResult)
+                    else annotated
+                )
         return result
 
     tool_registry.register(
@@ -212,6 +225,18 @@ def _wire_code_mode(
             ),
         )
     )
+
+    if visible_tool_names is not None and os.environ.get(
+        "DEEPCODE_RUN_STEPS", ""
+    ).strip().lower() in {"1", "true", "yes", "on"}:
+        from core.harness.tools.run_steps import RunStepsTool
+
+        async def execute_bash(**arguments: Any) -> str:
+            if "bash" not in visible_tool_names():
+                return "Error: bash is not available in this turn."
+            return await _execute("bash", arguments, foreground_only=True)
+
+        tool_registry.register(RunStepsTool(execute_bash))
 
 
 def _compose_tool_filters(*filters: Any) -> Any:
@@ -589,6 +614,7 @@ def build_agent_session(
         skill_runtime=skill_runtime,
         ask_user=ask_user_callback,
         agent_control=control,
+        parent_tool_names=lambda: session.visible_tool_names(),
         goal_runtime=goal_runtime,
         execution_security_profile=resolved_security_profile,
         read_only_workspace=read_only_workspace,
@@ -603,6 +629,7 @@ def build_agent_session(
             hooks_engine,
             resolved_security_profile,
             approval_callback,
+            visible_tool_names=lambda: session.visible_tool_names(),
         )
     _wire_tool_permissions(tool_registry, engine)
 

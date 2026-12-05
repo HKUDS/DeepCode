@@ -28,7 +28,21 @@
 ### *基于多智能体系统推进代码生成技术*
 
 <p align="center">
-  <a href="https://hkuds.github.io/DeepCode/" target="_blank"><img alt="官网 — hkuds.github.io/DeepCode" src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-hkuds.github.io%2FDeepCode%20%E2%86%97-06B6D4?style=for-the-badge&labelColor=0B1116" height="36"></a>
+  <a href="#快速开始"><img alt="快速开始 — 立即开始" src="https://img.shields.io/badge/快速开始-立即开始-00d9ff?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e"></a>
+  <a href="https://hkuds.github.io/DeepCode/" target="_blank"><img alt="官网 — hkuds.github.io/DeepCode" src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-hkuds.github.io%2FDeepCode%20%E2%86%97-06B6D4?style=for-the-badge&labelColor=0B1116"></a>
+</p>
+
+<p align="center">
+  <a href="README.md"><img alt="English" src="https://img.shields.io/badge/English-00d4ff?style=for-the-badge&logo=readme&logoColor=white&labelColor=1a1a2e"></a>
+  <a href="README_ZH.md"><img alt="中文" src="https://img.shields.io/badge/中文-00d4ff?style=for-the-badge&logo=readme&logoColor=white&labelColor=1a1a2e"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/HKUDS/DeepCode/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/HKUDS/DeepCode?style=flat-square&logo=github&color=00d9ff&labelColor=1a1a2e"></a>
+  <img alt="Python 3.12+" src="https://img.shields.io/badge/Python-3.12%2B-4ecdc4?style=flat-square&logo=python&logoColor=white&labelColor=1a1a2e">
+  <a href="https://pypi.org/project/deepcode-hku/"><img alt="PyPI" src="https://img.shields.io/pypi/v/deepcode-hku.svg?style=flat-square&logo=pypi&logoColor=white&labelColor=1a1a2e&color=ff6b6b"></a>
+  <a href="https://discord.gg/yF2MmDJyGJ"><img alt="Discord 社区" src="https://img.shields.io/badge/Discord-社区-7289da?style=flat-square&logo=discord&logoColor=white&labelColor=1a1a2e"></a>
+  <a href="https://github.com/HKUDS/DeepCode/issues/11"><img alt="微信群组" src="https://img.shields.io/badge/微信-群组-07c160?style=flat-square&logo=wechat&logoColor=white&labelColor=1a1a2e"></a>
 </p>
 
 <!-- <p align="center">
@@ -38,43 +52,9 @@
   <img src="https://img.shields.io/badge/AI-Multi--Agent-9b59b6?style=for-the-badge&logo=brain&logoColor=white" alt="AI">
   <img src="https://img.shields.io/badge/HKU-Data_Intelligence_Lab-f39c12?style=for-the-badge&logo=university&logoColor=white" alt="HKU">
 </p> -->
-<p>
-  <a href="https://github.com/HKUDS/DeepCode/stargazers"><img src='https://img.shields.io/github/stars/HKUDS/DeepCode?color=00d9ff&style=for-the-badge&logo=star&logoColor=white&labelColor=1a1a2e' /></a>
-  <img src="https://img.shields.io/badge/🐍Python-3.12%2B-4ecdc4?style=for-the-badge&logo=python&logoColor=white&labelColor=1a1a2e">
-  <a href="https://pypi.org/project/deepcode-hku/"><img src="https://img.shields.io/pypi/v/deepcode-hku.svg?style=for-the-badge&logo=pypi&logoColor=white&labelColor=1a1a2e&color=ff6b6b"></a>
-</p>
-<p>
-  <a href="https://discord.gg/yF2MmDJyGJ"><img src="https://img.shields.io/badge/💬Discord-社区-7289da?style=for-the-badge&logo=discord&logoColor=white&labelColor=1a1a2e"></a>
-  <a href="https://github.com/HKUDS/DeepCode/issues/11"><img src="https://img.shields.io/badge/💬微信-群组-07c160?style=for-the-badge&logo=wechat&logoColor=white&labelColor=1a1a2e"></a>
-</p>
+
 <div align="center">
   <div style="width: 100%; height: 2px; margin: 20px 0; background: linear-gradient(90deg, transparent, #00d9ff, transparent);"></div>
-</div>
-
-<div align="center">
-  <a href="#快速开始" style="text-decoration: none;">
-    <img src="https://img.shields.io/badge/快速开始-立即开始-00d9ff?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e">
-  </a>
-</div>
-
-<div align="center" style="margin-top: 10px;">
-  <a href="README.md">
-    <img src="https://img.shields.io/badge/English-00d4ff?style=for-the-badge&logo=readme&logoColor=white&labelColor=1a1a2e" alt="English">
-  </a>
-  <a href="README_ZH.md">
-    <img src="https://img.shields.io/badge/中文-00d4ff?style=for-the-badge&logo=readme&logoColor=white&labelColor=1a1a2e" alt="中文">
-  </a>
-</div>
-
-### 🖥️ **界面展示**
-
-#### 🖥️ **DeepCode Desktop**
-
-<div align="center">
-
-  <img src="https://github.com/Zongwei9888/Experiment_Images/raw/e389750e733ec2c1b94986cb990036899dcaec52/DeepCode_images/Area.gif" alt="DeepCode Desktop 编程智能体演示" width="100%" style="border-radius: 10px; box-shadow: 0 8px 20px rgba(45,55,72,0.3); margin: 15px 0;"/>
-
-*在可视化工作台中使用 DeepCode，管理 Session 和目标，并查看工具活动、代码修改与验证过程。*
 </div>
 
 DeepCode 提供 TUI、Desktop 和 Web 三种客户端，连接同一个本地共享后台，
@@ -83,6 +63,10 @@ DeepCode 提供 TUI、Desktop 和 Web 三种客户端，连接同一个本地共
 见[快速开始](#快速开始)。
 
 ---
+
+<p align="center">
+  <a href="https://github.com/HKUDS/DeepCode/blob/main/assets/readme/stargazer-orgs.png"><img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/stargazer-orgs.png" width="900" alt="为 DeepCode 点过 Star 的用户来自这些公司、高校和研究机构" /></a>
+</p>
 
 <div align="center">
 
@@ -136,31 +120,28 @@ DeepCode 提供 TUI、Desktop 和 Web 三种客户端，连接同一个本地共
 - [📄 许可证](#license)
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/overview.zh.png" alt="DeepCode 的整体结构：TUI、桌面、网页和脚本连到同一个本地服务，服务里的智能体运行环境用你选择的模型在你的项目里工作" width="1080" />
+  <img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/overview.png" alt="DeepCode 框架：TUI、桌面、网页和脚本连到同一个本地服务。高亮的是 DeepCode 新增的部分：由 DeepCode 亲自运行检查、可选独立审查来验证完成；保留你原话的上下文和自动停止；跨重启保留的 Goal。自进化在规划中。" width="1080" />
 </p>
 
 ---
 
 ## 最近更新
 
-- **2026-11-02** — Goal 的"完成"更可信：智能体会提出检查清单，你确认后，
-  DeepCode 在接受"完成"之前会自己运行这些命令；可在设置里打开独立审查，逐条核对
-  每项需求，每次验收结果都显示在 Goal 卡片上。Goal 可以设时间上限；卡住或原地
-  打转会自动停下；预算用完先收尾；DeepCode 重启后 Goal 会暂停。
-- **2026-10-31** — Web 端长任务更好读（步骤折叠、Goal 结果卡片、长会话打开更快）；
-  被拒绝的工具会说明是拒绝；终端界面中文按字换行、恢复运行中的会话不再重复；
-  中文界面不再出现英文；窄窗口下侧栏变成抽屉；Web 与 Desktop 界面更精致：统一字体，
-  控件和步骤各占一行，框和标签更少。
-- **2026-10-29** — 可选的 microcompact：总结之前先清掉旧的工具输出
-  （`agents.defaults.microcompact`）；Goal 完成前的可选检查
-  （`goal.completionVerifier`）；Web 客户端可以浏览文件夹；可选的风险检查
-  （`DEEPCODE_RISK_EVALUATOR=1`）；项目 hook 需要批准
-  （`deepcode hooks status` / `approve`）。审批更清楚：TUI 会说明正在等你批准、
-  将改动什么；"始终允许"只覆盖同一类命令，不再是整个工具；信任文件夹前会先确认。
-
+- **2026-11-23** — `deepcode mcp test --all` 一次检查所有已启用的 MCP 服务器；
+  命令被安全规则拦下时，智能体会改用更稳妥的命令或询问你，而不再去找并不存在的
+  豁免变量；Python 包只打包 DeepCode 自己的模块；README 加上了 Star 用户所在
+  机构的图。
+- **2026-11-17** — 长会话压缩后仍保留你的原话；格式有误的工具调用不再卡住会话；
+  通过链接指向受保护文件的命令会被识别；README 换上了展示 DeepCode 特点的新框架图。
+- **2026-11-16** — DeepCode v2.4.0 发布，含社区修复：GPT-5 与 o 系列模型在默认
+  设置下可用；`file:` 链接也按受保护路径检查；整理记忆不再丢主题链接；Paper2Code
+  不再把连续读多个文件当成死循环，也不会在代码块里的注释处切分章节。
 <details>
 <summary><strong>更早的更新</strong></summary>
 
+- **2026-11-02** — Goal 的"完成"更可信：DeepCode 自己运行确认过的检查、可选独立审查、时间上限与自动停止
+- **2026-10-31** — Web 端长任务更好读、Web 与 Desktop 界面更精致、终端界面中文按字换行
+- **2026-10-29** — 更轻的上下文压缩、Goal 完成前先检查、Web 端可浏览文件夹、审批更清楚
 - **2026-10-28** — Agent 预设可以去掉工具、文件工具写 hook 前先询问、标出没有固定版本的 MCP 包
 - **2026-10-21** — Windows 后台服务不再弹窗、代码可单独设字体，以及社区修复
 - **2026-10-14** — 会话保住历史、沙箱更严，Desktop 与 Web 有了中文界面
@@ -217,11 +198,13 @@ DeepCode 是一个面向真实软件工程的开源 Coding Agent。你可以把�
 | **Deep Verification** | 不把一段听起来合理的回答当作完成，而是使用测试、构建、诊断、Diff 和任务产物检查结果。                    |
 | **Deep Continuity**   | 保存对话、决策、工具记录和验证证据，让任务可以跨时间、目录、客户端和模型继续。                           |
 
-DeepCode 最特别的地方可以归纳为三点：
+DeepCode 最特别的地方可以归纳为三点，编号与上方框架图一致：
 
-- **"完成"要经过验收。** 智能体说 Goal 完成时，DeepCode 会自己运行你确认的检查清单；还可以开启独立审查，逐条用证据证明需求。没达标的完成声明会带着缺什么退回给智能体。
-- **让长任务持续运行，同时始终可控。** Goal 不是一次性的提示词。你可以在运行中补充要求、修订目标、暂停、停止或继续，而不必丢掉已经完成的工作；卡住、预算或时间用完时，它也会自己停下。
-- **每处改动都可以审查。** 修改以 diff 呈现，敏感操作等你批准，每个 Goal 都保留工具调用和验收记录，让你看清结果为什么可信。
+- **① 完成要经过验证。** 智能体说 Goal 完成时，DeepCode 会自己运行你确认的检查清单；还可以开启独立审查，逐条用证据证明需求。没达标的完成声明会带着缺什么退回给智能体。
+- **② 长时间运行不跑偏。** 压缩上下文时保留你的原话，而不只是摘要。卡住、原地打转、预算或时间用完时，Goal 会自己停下；运行中你也可以补充要求、修订目标、暂停或停止，而不必丢掉已经完成的工作。
+- **③ 持久的 Goal。** Goal、会话、检查清单和审批由本地后台服务保存，重启或关掉窗口都不会丢，换任何客户端都能接着做。
+
+下一步，DeepCode 会从经过验证的运行中学习，把有效的做法沉淀为记忆和 Skills。这项自进化能力还在规划中，尚未发布。
 
 DeepCode 的目标不是让 Agent 显得更忙，而是帮助你更可靠地完成真正的软件工程工作。
 
@@ -229,17 +212,15 @@ DeepCode 的目标不是让 Agent 显得更忙，而是帮助你更可靠地完�
 
 ## 为什么选 DeepCode
 
-- **不止回答一次。** 给 Agent 一个 Goal，它会跨多个回合持续工作并检查结果，
-  直到报告完成或受阻；它说完成了，要先通过验收才算数。运行过程中可以补充要求、
-  修改 Goal、暂停或停止。
-- **关掉客户端也不停。** 回合在本地后台服务里运行，而不是在启动它的窗口里。
-  关掉 TUI，在浏览器里打开同一个会话，在那里处理待批准的操作。
-- **一个会话，四种客户端。** TUI、Desktop、Web 和 `deepcode exec` 读写同一批
-  项目、会话、模型、Skills 和权限设置。
+- **一个会话，四种客户端。** 回合在本地后台服务里运行，而不是在启动它的窗口里。
+  TUI、Desktop、Web 和 `deepcode exec` 共用同一批项目、会话、模型、Skills 和
+  权限设置：关掉 TUI，在浏览器里打开同一个会话，在那里处理待批准的操作。
 - **能做什么由你决定。** 文件夹要先信任，Agent 才会在里面工作。每个会话使用
   Ask、Read only 或 Full access 之一；Ask 下 shell 命令在系统沙箱里运行；仓库
-  里的 hook 要经过你批准。可以用 14 个内置服务商、你自己的 OpenAI 或
-  Anthropic 兼容端点，或本地模型。
+  里的 hook 要经过你批准。每处修改都以 diff 呈现，每个 Goal 都保留工具调用和
+  验收记录。
+- **模型随你选。** 可以用 14 个内置服务商、你自己的 OpenAI 或 Anthropic 兼容
+  端点，或本地模型。
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/web-ui.zh.png" alt="一个真实 Goal 完成后的 DeepCode 网页客户端：智能体修好了代码并补了测试，Goal 卡片上是通过的验收结果，逐条列出需求和证据" width="100%" />
@@ -357,7 +338,7 @@ Windows 工具链和排错见 [Desktop 指南](desktop/README.md)。
 ## 核心功能
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/goal-loop.zh.png" alt="一个 Goal 如何走到完成：多个回合的工作、完成声明，然后是规则检查、你确认的检查和独立审查；只要还缺东西，声明就被打回" width="1080" />
+  <img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/goal-loop.png" alt="一个 Goal 如何走到完成：多个回合的工作、完成声明，然后是规则检查、你确认的检查和独立审查；只要还缺东西，声明就被打回" width="1080" />
 </p>
 
 - **在仓库里干活。** 读取、搜索、编辑文件，应用补丁，运行命令和测试，每处改动
