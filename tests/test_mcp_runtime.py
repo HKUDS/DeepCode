@@ -4,6 +4,8 @@ import dataclasses
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
@@ -51,6 +53,52 @@ def _server(
         config_dir=workspace,
         workspace=workspace,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("schema", "accepted"),
+    [
+        ({}, True),
+        ({"additionalProperties": True}, True),
+        ({"additionalProperties": {"type": "string"}}, True),
+        ({"additionalProperties": False}, False),
+        ({"properties": {}, "additionalProperties": False}, False),
+        (
+            {
+                "patternProperties": {"^tag_": {"type": "string"}},
+                "additionalProperties": False,
+            },
+            True,
+        ),
+    ],
+)
+async def test_mcp_precheck_respects_remote_extra_fields(tmp_path, schema, accepted):
+    call = AsyncMock(return_value=SimpleNamespace(content=[], isError=False))
+    definition = SimpleNamespace(
+        name="lookup",
+        description="Look up an item by label.",
+        annotations=None,
+        inputSchema={
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            **schema,
+        },
+    )
+    tool = McpToolAdapter(
+        SimpleNamespace(server=_server(tmp_path), call_tool=call),
+        definition,
+        visible_name="mcp__fixture__lookup",
+    )
+    registry = ToolRegistry()
+    registry.register(tool)
+    params = {"tag_label": "sample"}
+    result = await registry.execute(tool.name, params)
+    if accepted:
+        call.assert_awaited_once_with("lookup", params)
+    else:
+        assert "INVALID_INPUT" in result
+        call.assert_not_awaited()
 
 
 def test_definition_enforces_transport_boundaries() -> None:

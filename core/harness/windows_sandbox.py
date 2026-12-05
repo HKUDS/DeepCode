@@ -123,13 +123,13 @@ def _win32() -> bool:
     return os.name == "nt"
 
 
-def _run_in_job(argv: list[str]) -> int:
+def _run_in_job(argv: list[str], *, required: bool = False) -> int:
     """Run ``argv`` inside a KILL_ON_JOB_CLOSE job; return its exit code."""
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
     job = kernel32.CreateJobObjectW(None, None)
     if not job:
-        return _passthrough(argv)
+        return 125 if required else _passthrough(argv)
 
     try:
         info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
@@ -141,9 +141,11 @@ def _run_in_job(argv: list[str]) -> int:
             ctypes.sizeof(info),
         )
         if not ok:
-            return _passthrough(argv)
+            kernel32.CloseHandle(job)
+            return 125 if required else _passthrough(argv)
     except Exception:
-        return _passthrough(argv)
+        kernel32.CloseHandle(job)
+        return 125 if required else _passthrough(argv)
 
     # Quote for the C runtime the way subprocess does, so an argument holding
     # quotes or trailing backslashes (a bash -c script) arrives unchanged.
@@ -177,12 +179,17 @@ def _run_in_job(argv: list[str]) -> int:
         ctypes.byref(process_info),
     )
     if not ok:
-        return _passthrough(argv)
+        kernel32.CloseHandle(job)
+        return 125 if required else _passthrough(argv)
 
     try:
         assigned = kernel32.AssignProcessToJobObject(job, process_info.hProcess)
         # Resume regardless; if assignment failed we degrade to running the
         # child unmanaged rather than leaving it frozen.
+        if required and not assigned:
+            kernel32.TerminateProcess(process_info.hProcess, 125)
+            kernel32.CloseHandle(process_info.hThread)
+            return 125
         kernel32.ResumeThread(process_info.hThread)
         kernel32.CloseHandle(process_info.hThread)
         if not assigned:
@@ -225,9 +232,12 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
-    if argv[0] == "--":
+    required = argv[:1] == ["--require-job"]
+    if required:
         argv = argv[1:]
-    return _run_in_job(argv)
+    if argv[:1] == ["--"]:
+        argv = argv[1:]
+    return _run_in_job(argv, required=required)
 
 
 if __name__ == "__main__":

@@ -39,6 +39,7 @@ from core.agent_runtime.tools.base import Tool, ToolResult, tool_parameters
 from core.harness.command_guard import screen_all
 from core.harness.env_sanitize import child_env
 from core.harness.sandbox import build_exec_command
+from core.harness.tools.background import BackgroundShells
 
 _MAX_OUTPUT_CHARS = 30_000
 _DEFAULT_TIMEOUT = 120
@@ -138,6 +139,15 @@ def _read_manifest(path: Path) -> str:
                 "type": "integer",
                 "description": f"Timeout in seconds (default {_DEFAULT_TIMEOUT}).",
             },
+            "run_in_background": {
+                "type": "boolean",
+                "description": (
+                    "Start the command as a background shell and return its "
+                    "shell_id immediately instead of waiting. Use bash_output to "
+                    "read its output and bash_kill to stop it. Use it for dev "
+                    "servers, watchers, and long builds."
+                ),
+            },
         },
         "required": ["command"],
     }
@@ -151,13 +161,16 @@ class BashTool(Tool):
         *,
         sandbox_enabled: bool | None = None,
         read_only_workspace: bool = False,
+        background_shells: BackgroundShells | None = None,
     ):
         """``read_only_workspace``: commands may read the workspace but never
         write it, and get no network. Only offer such a tool where
-        ``fences_writes()`` holds."""
+        ``fences_writes()`` holds. ``background_shells`` is the owning session's
+        registry for ``run_in_background`` shells."""
         self._workspace = str(workspace)
         self._sandbox_enabled = sandbox_enabled
         self._read_only_workspace = read_only_workspace
+        self._background_shells = background_shells
         self._declared_packages: frozenset[str] | None = None
 
     def _known_packages(self) -> frozenset[str]:
@@ -185,12 +198,49 @@ class BashTool(Tool):
             return (
                 "Run a bash command with the command sandbox disabled by the "
                 "current Full Access profile. Prefer non-interactive flags; "
-                "large output is truncated with the full output saved to a file."
+                "large output is truncated with the full output saved to a file. "
+                "Set run_in_background to start servers or watchers without "
+                "waiting; read them with bash_output and stop them with "
+                "bash_kill."
             )
         return (
             "Run a bash command in the workspace (sandboxed: writes are fenced "
             "to the workspace). Prefer non-interactive flags; large output is "
-            "truncated with the full output saved to a file."
+            "truncated with the full output saved to a file. Set "
+            "run_in_background to start servers or watchers without waiting; "
+            "read them with bash_output and stop them with bash_kill."
+        )
+
+    async def _start_background(self, wrapped: Any) -> Any:
+        """Hand ``wrapped`` to the owning session and return its shell id.
+
+        The registry owns ``wrapped`` from here: it runs ``cleanup`` when the
+        process exits, so the foreground ``finally`` must not see it.
+        """
+        if self._read_only_workspace:
+            wrapped.cleanup()
+            return "Error: a read-only workspace cannot run background shells."
+        shells = self._background_shells
+        if shells is None:
+            wrapped.cleanup()
+            return "Error: background shells require a session owner."
+        try:
+            shell = await shells.start(
+                cwd=self._workspace,
+                env=child_env(None),
+                wrapped=wrapped,
+            )
+        except asyncio.CancelledError:
+            wrapped.cleanup()
+            raise
+        except (OSError, RuntimeError) as exc:
+            wrapped.cleanup()
+            return f"Error: could not start background shell: {exc}"
+        return ToolResult(
+            f"Started background shell {shell.id} in this session.\n"
+            f'Read new output with bash_output(shell_id="{shell.id}"); '
+            f'stop it with bash_kill(shell_id="{shell.id}").',
+            metadata={"shell_id": shell.id},
         )
 
     async def execute(self, **kwargs: Any) -> Any:
@@ -226,6 +276,8 @@ class BashTool(Tool):
             )
         except OSError as exc:  # no bash to run it in (Windows without Git)
             return f"Error: could not run command: {exc}"
+        if kwargs.get("run_in_background"):
+            return await self._start_background(wrapped)
         try:
             proc = await start_process_group(
                 *wrapped.argv,

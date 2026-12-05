@@ -196,7 +196,7 @@ class _RedirectSession:
 async def test_response_limit_applies_to_streamed_decoded_bytes() -> None:
     response = _FakeResponse([b"1234", b"5678"])
     with pytest.raises(ResponseTooLargeError):
-        await safe_http._read_limited_body(response, 7)  # noqa: SLF001
+        await safe_http.read_limited_body(response, 7)
 
 
 @pytest.mark.asyncio

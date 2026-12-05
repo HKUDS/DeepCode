@@ -34,14 +34,35 @@ _DEFAULT_TOOL_PARAMETERS = {
         "replace_all": ("boolean", False),
     },
     "apply_patch": {"patch": ("string", True)},
+    "notebook_edit": {
+        "notebook_path": ("string", True),
+        "edit_mode": ("string", False),
+        "cell_id": ("string", False),
+        "cell_number": ("integer", False),
+        "new_source": ("string", False),
+        "cell_type": ("string", False),
+    },
     "bash": {
         "command": ("string", True),
         "timeout": ("integer", False),
+        "run_in_background": ("boolean", False),
     },
+    "bash_output": {
+        "shell_id": ("string", True),
+        "filter": ("string", False),
+        "wait_seconds": ("number", False),
+    },
+    "bash_kill": {"shell_id": ("string", True)},
     "grep": {
         "pattern": ("string", True),
         "path": ("string", False),
         "include": ("string", False),
+        "output_mode": ("string", False),
+        "context": ("integer", False),
+        "context_before": ("integer", False),
+        "context_after": ("integer", False),
+        "case_insensitive": ("boolean", False),
+        "head_limit": ("integer", False),
     },
     "glob": {
         "pattern": ("string", True),
@@ -57,6 +78,10 @@ _DEFAULT_TOOL_PARAMETERS = {
         "plan": ("array", True),
     },
     "web_fetch": {"url": ("string", True)},
+    "web_search": {
+        "query": ("string", True),
+        "max_results": ("integer", False),
+    },
 }
 
 

@@ -13,12 +13,20 @@ These are pure mechanism: file I/O + the permission/sandbox seams from P1.
 :class:`~core.events.session.AgentSession` can consume.
 """
 
+from collections.abc import Callable, Collection
+
 from core.domain.execution_security import (
     ExecutionAccessPreset,
     ExecutionSecurityProfile,
     FilesystemScope,
 )
+from core.harness.tools.background import (
+    BashKillTool,
+    BashOutputTool,
+    BackgroundShells,
+)
 from core.harness.tools.files import EditTool, ReadTool, WriteTool
+from core.harness.tools.notebook import NotebookEditTool
 from core.harness.tools.patch import ApplyPatchTool, PatchError, parse_patch
 from core.harness.tools.replace import (
     DisproportionateMatchError,
@@ -26,23 +34,31 @@ from core.harness.tools.replace import (
     NotFoundError,
     replace,
 )
+from core.harness.tools.run_steps import RunStepsTool
 from core.harness.tools.search import GlobTool, GrepTool
 from core.harness.tools.shell import BashTool
 from core.harness.tools.web import WebFetchTool
+from core.harness.tools.web_search import WebSearchTool
+
 
 __all__ = [
     "ApplyPatchTool",
+    "BashKillTool",
+    "BashOutputTool",
     "BashTool",
     "DisproportionateMatchError",
     "EditTool",
     "GlobTool",
     "GrepTool",
     "MultipleMatchesError",
+    "NotebookEditTool",
     "NotFoundError",
     "PatchError",
     "ReadTool",
+    "RunStepsTool",
     "WriteTool",
     "WebFetchTool",
+    "WebSearchTool",
     "default_coding_tools",
     "parse_patch",
     "replace",
@@ -56,14 +72,17 @@ def default_coding_tools(
     skill_runtime=None,
     ask_user=None,
     agent_control=None,
+    parent_tool_names: Callable[[], Collection[str]] | None = None,
     goal_runtime=None,
     execution_security_profile: ExecutionSecurityProfile | None = None,
     read_only_workspace: bool = False,
 ):
     """Build a :class:`ToolRegistry` with the native coding tool set.
 
-    read / write / edit / apply_patch / bash / grep / glob / memory / update_plan
-    over ``workspace``. ``workspace`` is the root the tools resolve relative
+    read / write / edit / apply_patch / notebook_edit / bash / grep / glob /
+    web_fetch / web_search / memory / update_plan over ``workspace``;
+    ``bash_output`` and ``bash_kill`` manage shells started with
+    ``bash run_in_background``. ``workspace`` is the root the tools resolve relative
     paths against and, unless an explicit Full Access profile is supplied, the
     boundary write / edit / apply_patch / bash are fenced to. ``memory``
     persists notes under ``.deepcode/memory/``;
@@ -84,7 +103,7 @@ def default_coding_tools(
     ``read_only_workspace``: only read / grep / glob, plus a bash whose
     commands cannot write the workspace or reach the network where the
     sandbox can fence writes (none otherwise). Every other argument is
-    ignored.
+    ignored. The session registers optional composed tools after applying its policy.
     """
     from core.agent_runtime.tools.registry import ToolRegistry
     from core.harness.memory import MemoryTool
@@ -133,6 +152,8 @@ def default_coding_tools(
         or execution_security_profile.access_preset
         is not ExecutionAccessPreset.FULL_ACCESS
     )
+    background_shells = BackgroundShells()
+    registry.on_close(background_shells.aclose)
     tools = [
         ReadTool(workspace),
         WriteTool(
@@ -147,12 +168,23 @@ def default_coding_tools(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
         ),
-        BashTool(workspace, sandbox_enabled=command_sandbox),
+        NotebookEditTool(
+            workspace,
+            allow_outside_workspace=allow_outside_workspace,
+        ),
+        BashTool(
+            workspace,
+            sandbox_enabled=command_sandbox,
+            background_shells=background_shells,
+        ),
         GrepTool(workspace, protect_sensitive_paths=protect_sensitive_paths),
         GlobTool(workspace, protect_sensitive_paths=protect_sensitive_paths),
         MemoryTool(workspace),
         UpdatePlanTool(),  # the agent's self-driven TODO plan
         WebFetchTool(),
+        WebSearchTool(),
+        BashOutputTool(background_shells),
+        BashKillTool(background_shells),
     ]
     # Standalone fallback is workspace-hermetic (no ambient ~/.claude scan);
     # build_agent_session passes the full project+user set via `skills`.
@@ -166,23 +198,32 @@ def default_coding_tools(
         )
         if skill_registry:
             tools.append(SkillTool(skill_registry))
+    # These tools are installed only on the owning session. Native children
+    # build their own registry and have no user-input, delegation or goal host.
+    session_tools = []
     if ask_user is not None:
-        tools.append(RequestUserInputTool(ask_user))
+        session_tools.append(RequestUserInputTool(ask_user))
     if agent_control is not None:
-        # The parent's tool names are the vocabulary for spawn_agent's
-        # `tools` allowlist: a child is built with (almost) the same set, so
-        # validating against them at spawn catches a misspelled name before
-        # it silently strips the child of the very tool it needed.
-        known_tool_names = tuple(tool.name for tool in tools)
-        tools.append(SpawnAgentTool(agent_control, known_tools=known_tool_names))
-        tools.append(WaitAgentTool(agent_control))
-        tools.append(ListAgentsTool(agent_control))
-        tools.append(InterruptAgentTool(agent_control))
-        tools.append(SendMessageTool(agent_control))
+
+        def delegatable_tool_names() -> set[str]:
+            names = set(registry.tool_names)
+            if parent_tool_names is not None:
+                names.intersection_update(parent_tool_names())
+            return names.difference(tool.name for tool in session_tools)
+
+        session_tools.extend(
+            (
+                SpawnAgentTool(agent_control, known_tools=delegatable_tool_names),
+                WaitAgentTool(agent_control),
+                ListAgentsTool(agent_control),
+                InterruptAgentTool(agent_control),
+                SendMessageTool(agent_control),
+            )
+        )
     if goal_runtime is not None:
-        tools.append(GetGoalTool(goal_runtime))
-        tools.append(UpdateGoalTool(goal_runtime))
-        tools.append(ProposeGoalChecksTool(goal_runtime))
-    for tool in tools:
+        session_tools.append(GetGoalTool(goal_runtime))
+        session_tools.append(UpdateGoalTool(goal_runtime))
+        session_tools.append(ProposeGoalChecksTool(goal_runtime))
+    for tool in (*tools, *session_tools):
         registry.register(tool)
     return registry
