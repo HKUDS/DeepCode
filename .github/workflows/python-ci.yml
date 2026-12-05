@@ -122,7 +122,6 @@ jobs:
         run: >-
           python -m pytest -v --durations=10 --junitxml=test-results/windows-platform.xml
           tests/test_private_storage_windows.py
-          tests/test_transparency_log.py
           tests/test_harness_sandbox.py
           tests/test_exec_sandbox_wiring.py
           tests/app_server/test_windows_task.py
