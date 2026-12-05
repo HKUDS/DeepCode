@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
+from contextlib import closing
 
 from core.application import DeepCodeApplication
 from core.application.errors import ApplicationError
@@ -39,12 +41,8 @@ def _print_error(args: argparse.Namespace, exc: ApplicationError) -> int:
     return 1
 
 
-def _list(args: argparse.Namespace) -> int:
-    application = _open_application()
-    try:
-        approvals = application.approvals.pending(limit=args.limit)
-    finally:
-        application.close()
+def _list(args: argparse.Namespace, application: DeepCodeApplication) -> int:
+    approvals = application.approvals.pending(limit=args.limit)
 
     if args.json:
         print(
@@ -74,17 +72,10 @@ def _list(args: argparse.Namespace) -> int:
     return 0
 
 
-def _resolve(args: argparse.Namespace, decision: ApprovalStatus) -> int:
-    application = _open_application()
-    try:
-        resolved = application.approvals.respond(
-            args.approval_id,
-            decision=decision,
-        )
-    except ApplicationError as exc:
-        return _print_error(args, exc)
-    finally:
-        application.close()
+def _resolve(
+    args: argparse.Namespace, application: DeepCodeApplication, decision: ApprovalStatus
+) -> int:
+    resolved = application.approvals.respond(args.approval_id, decision=decision)
 
     if args.json:
         print(
@@ -100,7 +91,7 @@ def _resolve(args: argparse.Namespace, decision: ApprovalStatus) -> int:
     return 0
 
 
-def run(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="deepcode approvals",
         description="List and resolve durable approval requests.",
@@ -138,20 +129,29 @@ def run(argv: list[str] | None = None) -> int:
             action="store_true",
             help="Print a machine-readable result.",
         )
-    args = parser.parse_args(argv)
-    if args.command == "list":
-        return _list(args)
-    if args.command == "approve":
-        decision = (
-            ApprovalStatus.APPROVED_SESSION
-            if args.session
-            else ApprovalStatus.APPROVED_ONCE
+    return parser
+
+
+def run(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        with closing(_open_application()) as application:
+            if args.command == "list":
+                return _list(args, application)
+            decision = ApprovalStatus.DENIED
+            if args.command == "approve":
+                decision = (
+                    ApprovalStatus.APPROVED_SESSION
+                    if args.session
+                    else ApprovalStatus.APPROVED_ONCE
+                )
+            return _resolve(args, application, decision)
+    except ApplicationError as exc:
+        return _print_error(args, exc)
+    except (OSError, sqlite3.Error) as exc:
+        return _print_error(
+            args, ApplicationError(f"Cannot access local approval storage: {exc}")
         )
-        return _resolve(args, decision)
-    if args.command == "deny":
-        return _resolve(args, ApprovalStatus.DENIED)
-    parser.error(f"unsupported command: {args.command}")
-    return 2
 
 
 __all__ = ["run"]

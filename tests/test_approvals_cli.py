@@ -125,3 +125,22 @@ def test_unknown_approval_returns_a_typed_error(tmp_path, monkeypatch, capsys):
         assert "apr_missing" in payload["error"]["message"]
     finally:
         owner.close()
+
+
+def test_schema_exposes_approval_commands():
+    from cli.agent_contract import build_schema
+
+    subcommands = build_schema("approvals")["parser"]["subcommands"]
+    assert set(subcommands) == {"list", "approve", "deny"}
+    assert any(
+        "--session" in option["flags"] for option in subcommands["approve"]["options"]
+    )
+
+
+def test_startup_failure_keeps_json_contract(monkeypatch, capsys):
+    def unavailable():
+        raise OSError("storage unavailable")
+
+    monkeypatch.setattr(approvals_cli, "_open_application", unavailable)
+    assert approvals_cli.run(["list", "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["type"] == "INTERNAL_ERROR"

@@ -43,6 +43,7 @@ EXIT_CODES: tuple[dict[str, Any], ...] = (
 )
 
 _COMMAND_SUMMARIES = {
+    "approvals": "List and resolve durable approval requests.",
     "exec": "Run one durable coding Turn headlessly.",
     "session": "Manage canonical DeepCode conversation Sessions.",
     "schema": "Print the machine-readable CLI contract.",
@@ -103,10 +104,14 @@ def build_schema(command: str | None = None) -> dict[str, Any]:
 
 
 def _command_schemas() -> dict[str, dict[str, Any]]:
-    from cli import exec_cli, session_cli
+    from cli import approvals_cli, exec_cli, session_cli
 
     commands: dict[str, dict[str, Any]] = {}
-    for name, module in (("exec", exec_cli), ("session", session_cli)):
+    for name, module in (
+        ("approvals", approvals_cli),
+        ("exec", exec_cli),
+        ("session", session_cli),
+    ):
         builder = getattr(module, "build_parser", None)
         if builder is None:
             continue
