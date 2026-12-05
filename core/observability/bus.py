@@ -627,8 +627,8 @@ def _chain_key(path: Path) -> str:
     On Windows ``Path.resolve`` can answer with a ``\\\\?\\`` extended-length
     name for a file another thread still sees spelled the ordinary way (seen
     while the file is being created). Two spellings would be two cached tails
-    for one file and fork the chain, so the extended-length prefix and the
-    letter case are folded here.
+    for one file and fork the chain, so remove the extended-length prefix. Preserve
+    the resolved spelling for directories configured to be case-sensitive.
     """
     try:
         key = str(path.resolve())
@@ -640,7 +640,7 @@ def _chain_key(path: Path) -> str:
         key = "\\\\" + key[len(unc_prefix) :]
     elif key.startswith(extended_prefix):
         key = key[len(extended_prefix) :]
-    return os.path.normcase(key)
+    return key
 
 
 def _append_llm_record(path: Path, record: LLMLogRecord) -> None:
@@ -655,8 +655,8 @@ def _append_llm_record(path: Path, record: LLMLogRecord) -> None:
     if not transparency_log_enabled():
         _write_jsonl(path, record.to_jsonl())
         return
-    key = _chain_key(path)
     with _CHAIN_LOCK:
+        key = _chain_key(path)
         if key not in _CHAIN_TAIL:
             _CHAIN_TAIL[key] = _recover_tail_entry_hash(path)
         record.apply_chain(_CHAIN_TAIL[key])

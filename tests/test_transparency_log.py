@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -421,7 +420,16 @@ def test_chain_key_folds_extended_length_spelling(
     chain onto the same predecessor and fork the log.
     """
     monkeypatch.setattr(Path, "resolve", lambda _self: Path(resolved))
-    assert bus._chain_key(tmp_path / "llm.jsonl") == os.path.normcase(expected)
+    assert bus._chain_key(tmp_path / "llm.jsonl") == expected
+
+
+def test_different_case_sensitive_files_keep_independent_chain_tails(tmp_path):
+    upper, lower = tmp_path / "Log", tmp_path / "log"
+    upper.touch()
+    if lower.exists():
+        pytest.skip("case-insensitive filesystem")
+    lower.touch()
+    assert bus._chain_key(upper) != bus._chain_key(lower)
 
 
 def test_corrupt_tail_is_skipped_without_breaking_logging(tmp_path):
