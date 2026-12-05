@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
 from core.agent_runtime.tools.base import Tool, tool_parameters
-from core.harness.tools.files import _resolve, _within
+from core.harness.tools.files import _fenced_parent, _open_fenced, _resolve, _within
 
 _MODES = ("replace", "insert", "delete")
 _CELL_TYPES = ("code", "markdown")
@@ -152,7 +154,14 @@ class NotebookEditTool(Tool):
             return f"Error: notebook not found: {notebook_path}."
 
         try:
-            data = json.loads(target.read_text(encoding="utf-8"))
+            opened = (
+                target.open("r", encoding="utf-8")
+                if self._allow_outside_workspace
+                else _open_fenced(self._workspace, target, "r")
+            )
+            with opened:
+                original = os.fstat(opened.fileno())
+                data = json.load(opened)
         except (OSError, UnicodeDecodeError) as exc:
             return f"Error: could not read {notebook_path}: {exc}"
         except json.JSONDecodeError as exc:
@@ -170,6 +179,11 @@ class NotebookEditTool(Tool):
                 "(0-based); use read to list the notebook's cells."
             )
         if mode == "insert" and index is None:
+            number = kwargs.get("cell_number")
+            if kwargs.get("cell_id") is not None or (
+                number is not None and number != len(cells)
+            ):
+                return "Error: target cell does not exist."
             index = len(cells)  # no target given: append
 
         if mode == "delete":
@@ -203,7 +217,8 @@ class NotebookEditTool(Tool):
         if self._checkpoint_capture is not None:
             self._checkpoint_capture(str(target))
         try:
-            _write_notebook(target, data)
+            workspace = None if self._allow_outside_workspace else self._workspace
+            _write_notebook(target, data, original, workspace)
         except OSError as exc:
             return f"Error: could not write {notebook_path}: {exc}"
         return f"{summary} in {notebook_path}; {len(cells)} cell(s) total."
@@ -225,15 +240,43 @@ class NotebookEditTool(Tool):
         return index if 0 <= index < len(cells) else None
 
 
-def _write_notebook(target: Path, data: Any) -> None:
-    """Write valid nbformat-ish JSON atomically (no half-written notebook)."""
+def _write_notebook(
+    target: Path, data: Any, original: os.stat_result, workspace: str | None
+) -> None:
+    """Publish one complete notebook beside its source, preserving its permissions."""
     payload = json.dumps(data, ensure_ascii=False, indent=1) + "\n"
-    temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
-    try:
-        temp.write_text(payload, encoding="utf-8")
-        os.replace(temp, target)
-    finally:
+    parent = (
+        _fenced_parent(workspace, target)
+        if workspace is not None
+        else nullcontext(None)
+    )
+    with parent as directory:
+        destination = target if directory is None else Path(target.name)
+        temp = destination.with_name(f".notebook-{uuid.uuid4().hex}.tmp")
+        fd = os.open(
+            temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory
+        )
         try:
-            temp.unlink()
-        except OSError:
-            pass
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(payload)
+                if hasattr(os, "fchmod"):
+                    os.fchmod(stream.fileno(), stat.S_IMODE(original.st_mode) & 0o777)
+            if (
+                workspace is not None
+                and directory is None
+                and not _within(workspace, target.resolve())
+            ):
+                raise PermissionError("notebook left the workspace")
+            current = os.stat(destination, dir_fd=directory, follow_symlinks=False)
+            if (
+                not os.path.samestat(current, original)
+                or current.st_mtime_ns != original.st_mtime_ns
+                or current.st_size != original.st_size
+            ):
+                raise OSError("notebook changed during editing; read it again")
+            os.replace(temp, destination, src_dir_fd=directory, dst_dir_fd=directory)
+        finally:
+            try:
+                os.unlink(temp, dir_fd=directory)
+            except FileNotFoundError:
+                pass

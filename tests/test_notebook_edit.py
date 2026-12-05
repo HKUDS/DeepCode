@@ -144,3 +144,27 @@ def test_notebook_path_is_scoped_as_a_file_edit(notebook_ws):
         "notebook_edit", {"notebook_path": outside}, str(notebook_ws)
     )
     assert scoped.keys and scoped.keys[0].startswith("edit:")
+
+
+@pytest.mark.asyncio
+async def test_edit_preserves_private_permissions_and_checks_insert_target(notebook_ws):
+    import os
+    import stat
+
+    target = notebook_ws / "nb.ipynb"
+    target.chmod(0o600)
+    tool = NotebookEditTool(str(notebook_ws))
+    original = target.read_bytes()
+    bad = await tool.execute(
+        notebook_path="nb.ipynb",
+        edit_mode="insert",
+        cell_id="missing",
+        new_source="sample",
+    )
+    assert bad.startswith("Error:") and target.read_bytes() == original
+    result = await tool.execute(
+        notebook_path="nb.ipynb", cell_number=0, new_source="sample"
+    )
+    assert "Replaced" in result
+    if os.name == "posix":
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
