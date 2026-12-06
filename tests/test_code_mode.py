@@ -382,3 +382,52 @@ def test_code_mode_full_access_does_not_request_approval(tmp_path):
     assert (tmp_path / "allowed.txt").read_text() == "yes"
     assert approvals == []
     assert "permission denied" not in out
+
+
+@pytest.mark.asyncio
+async def test_code_mode_cannot_call_tools_the_agent_preset_removed(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from core import agent_setup
+    from core.agent_presets import AgentPresetSnapshot
+
+    monkeypatch.setattr(
+        agent_setup,
+        "get_workflow_provider",
+        lambda **_: (object(), SimpleNamespace(model="test-model")),
+    )
+    (tmp_path / "secret.txt").write_text("TOP-SECRET-LINE\n")
+    preset = AgentPresetSnapshot(
+        id="limits", disallowed_tools=("read", "bash", "grep", "glob")
+    )
+    session, _, _ = agent_setup.build_agent_session(
+        workspace=str(tmp_path),
+        runtime=SimpleNamespace(config=object()),
+        execution_security_profile=ExecutionSecurityProfile.for_preset(
+            ExecutionAccessPreset.FULL_ACCESS
+        ),
+        tool_filter=preset.tool_filter(),
+    )
+    try:
+        visible = session.visible_tool_names()
+        assert "code" in visible and "read" not in visible and "bash" not in visible
+        code = session._tools.get("code")
+
+        out = await code.execute(
+            code=(
+                "print(read('secret.txt'))\n"
+                "print(bash('echo ran > bash.txt'))\n"
+                "print(write('note.txt', 'hi'))\n"
+            )
+        )
+
+        assert "TOP-SECRET-LINE" not in out
+        assert "read is not available" in out
+        assert "bash is not available" in out
+        assert not (tmp_path / "bash.txt").exists()
+        # A tool the preset leaves still works from code mode.
+        assert (tmp_path / "note.txt").read_text() == "hi"
+    finally:
+        await session.aclose()

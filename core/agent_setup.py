@@ -180,6 +180,11 @@ def _wire_code_mode(
     async def _execute(
         tool_name: str, arguments: dict[str, Any], *, foreground_only: bool = False
     ) -> str:
+        # The program may call only tools the session offers this turn. An
+        # agent preset's disallowed-tools (or a Skill's tool list) removes a
+        # tool from the model's tools, and code mode must not hand it back.
+        if visible_tool_names is not None and tool_name not in visible_tool_names():
+            return f"Error: {tool_name} is not available in this turn."
         args = dict(arguments)
         if hooks_engine is not None and hooks_engine.has_event("PreToolUse"):
             pre = await hooks_engine.run_pre_tool_use(tool_name, args)
