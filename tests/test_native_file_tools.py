@@ -343,12 +343,12 @@ def test_default_coding_tools_registry(tmp_path):
         "bash_kill",
         "grep",
         "glob",
+        "lsp",
         "memory",
         "skill",
         "update_plan",
         "web_fetch",
         "web_search",
-        "lsp",
     }
     assert set(reg.tool_names) == expected
     # schemas self-generate from the tool classes (single source of truth)
