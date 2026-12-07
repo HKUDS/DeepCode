@@ -73,6 +73,15 @@ _DEFAULT_TOOL_PARAMETERS = {
         "name": ("string", False),
         "content": ("string", False),
     },
+    "task_output": {
+        "task_id": ("string", True),
+        "block": ("boolean", False),
+        "timeout": ("integer", False),
+    },
+    "task_stop": {
+        "task_id": ("string", False),
+        "shell_id": ("string", False),
+    },
     "update_plan": {
         "explanation": ("string", False),
         "plan": ("array", True),

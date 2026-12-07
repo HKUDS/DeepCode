@@ -37,6 +37,7 @@ from core.harness.tools.replace import (
 from core.harness.tools.run_steps import RunStepsTool
 from core.harness.tools.search import GlobTool, GrepTool
 from core.harness.tools.shell import BashTool
+from core.harness.tools.task_control import TaskOutputTool, TaskStopTool
 from core.harness.tools.web import WebFetchTool
 from core.harness.tools.web_search import WebSearchTool
 
@@ -56,6 +57,8 @@ __all__ = [
     "PatchError",
     "ReadTool",
     "RunStepsTool",
+    "TaskOutputTool",
+    "TaskStopTool",
     "WriteTool",
     "WebFetchTool",
     "WebSearchTool",
@@ -80,7 +83,8 @@ def default_coding_tools(
     """Build a :class:`ToolRegistry` with the native coding tool set.
 
     read / write / edit / apply_patch / notebook_edit / bash / grep / glob /
-    web_fetch / web_search / memory / update_plan over ``workspace``;
+    web_fetch / web_search / memory / task_output / task_stop / update_plan
+    over ``workspace``;
     ``bash_output`` and ``bash_kill`` manage shells started with
     ``bash run_in_background``. ``workspace`` is the root the tools resolve relative
     paths against and, unless an explicit Full Access profile is supplied, the
@@ -180,6 +184,8 @@ def default_coding_tools(
         GrepTool(workspace, protect_sensitive_paths=protect_sensitive_paths),
         GlobTool(workspace, protect_sensitive_paths=protect_sensitive_paths),
         MemoryTool(workspace),
+        TaskOutputTool(background_shells),
+        TaskStopTool(background_shells),
         UpdatePlanTool(),  # the agent's self-driven TODO plan
         WebFetchTool(),
         WebSearchTool(),
