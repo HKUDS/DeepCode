@@ -346,7 +346,10 @@ class AgentRunSpec:
         """Name-only announcement for schemas the request is not carrying."""
         if not self.defer_tool_schemas:
             return None
-        names = self.tools.undiscovered_deferred_names()
+        undiscovered = getattr(self.tools, "undiscovered_deferred_names", None)
+        if not callable(undiscovered):
+            return None
+        names = undiscovered()
         if not names:
             return None
         allowed = self.allowed_tool_names()
@@ -364,9 +367,10 @@ class AgentRunSpec:
         )
 
     def tool_definitions(self) -> list[dict[str, Any]]:
+        visible = getattr(self.tools, "visible_definitions", None)
         definitions = (
-            self.tools.visible_definitions()
-            if self.defer_tool_schemas
+            visible()
+            if self.defer_tool_schemas and callable(visible)
             else self.tools.get_definitions()
         )
         allowed = self.allowed_tool_names()
@@ -1603,10 +1607,14 @@ class AgentRunner:
         # registry level, but the model has never seen its parameter
         # contract, so the call is almost certainly shape-guessed. Ask for
         # a schema load first, exactly as the deferred notice instructs.
+        getter = getattr(spec.tools, "get", None)
+        deferred_tool = getter(tool_call.name) if callable(getter) else None
+        discovered = getattr(spec.tools, "discovered_deferred_names", None)
+        discovered_names = discovered() if callable(discovered) else frozenset()
         if (
             spec.defer_tool_schemas
-            and getattr(spec.tools.get(tool_call.name), "deferred", False)
-            and tool_call.name not in spec.tools.discovered_deferred_names()
+            and getattr(deferred_tool, "deferred", False)
+            and tool_call.name not in discovered_names
         ):
             message = (
                 f"Error: tool {tool_call.name!r} is deferred and its schema "
