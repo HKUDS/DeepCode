@@ -487,27 +487,33 @@ class DocumentSegmenter:
         # Use improved semantic boundary detection
         semantic_boundaries = self._detect_semantic_boundaries(content)
 
+        min_chunk_chars = 200  # Minimum content threshold
         current_start = 0
-        for i, boundary in enumerate(semantic_boundaries):
+        last_boundary = None
+        for boundary in semantic_boundaries:
             chunk_content = content[current_start : boundary["position"]]
 
-            if len(chunk_content.strip()) > 200:  # Minimum content threshold
-                segment = self._create_enhanced_segment(
-                    chunk_content,
-                    boundary["suggested_title"],
-                    current_start,
-                    boundary["position"],
-                    boundary["importance_score"],
-                    boundary["content_type"],
-                )
-                segments.append(segment)
+            if len(chunk_content.strip()) <= min_chunk_chars:
+                # Too short to stand alone: keep current_start where it is so
+                # this text is carried into the next chunk instead of dropped.
+                continue
 
+            segment = self._create_enhanced_segment(
+                chunk_content,
+                boundary["suggested_title"],
+                current_start,
+                boundary["position"],
+                boundary["importance_score"],
+                boundary["content_type"],
+            )
+            segments.append(segment)
+            last_boundary = boundary
             current_start = boundary["position"]
 
         # Handle the final segment
         if current_start < len(content):
             final_content = content[current_start:]
-            if len(final_content.strip()) > 200:
+            if len(final_content.strip()) > min_chunk_chars:
                 segment = self._create_enhanced_segment(
                     final_content,
                     "Final Section",
@@ -517,6 +523,19 @@ class DocumentSegmenter:
                     "general",
                 )
                 segments.append(segment)
+            elif final_content.strip() and segments:
+                # A short tail belongs to the last segment rather than nowhere.
+                last = segments.pop()
+                segments.append(
+                    self._create_enhanced_segment(
+                        content[last.char_start :],
+                        last.title,
+                        last.char_start,
+                        len(content),
+                        last_boundary["importance_score"],
+                        last_boundary["content_type"],
+                    )
+                )
 
         return segments
 
