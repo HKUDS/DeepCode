@@ -630,6 +630,9 @@ def build_agent_session(
         execution_security_profile=resolved_security_profile,
         read_only_workspace=read_only_workspace,
     )
+    from core.harness.tools.config_tool import ConfigReadTool
+
+    tool_registry.register(ConfigReadTool(workspace))
     for extra_tool in extra_tools:
         tool_registry.register(extra_tool)
     if not read_only_workspace:
