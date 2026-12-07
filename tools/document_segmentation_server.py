@@ -905,13 +905,15 @@ class DocumentSegmenter:
                 if next_block["start_pos"] - current_block[
                     "end_pos"
                 ] < 300 or self._are_blocks_related(current_block, next_block):
-                    # Merge blocks
-                    merged_content = content[
-                        current_block["start_pos"] : next_block["end_pos"]
-                    ]
+                    # Blocks are sorted by start only, so the next block can sit
+                    # entirely inside the current one. The merged block must
+                    # span both ranges; taking next_block's end would cut off
+                    # the rest of the current block.
+                    merged_end = max(current_block["end_pos"], next_block["end_pos"])
+                    merged_content = content[current_block["start_pos"] : merged_end]
                     current_block = {
                         "start_pos": current_block["start_pos"],
-                        "end_pos": next_block["end_pos"],
+                        "end_pos": merged_end,
                         "content": merged_content.strip(),
                         "title": f"{current_block['title']} & {next_block['title']}",
                         "importance_score": max(
