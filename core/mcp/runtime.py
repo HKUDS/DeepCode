@@ -358,7 +358,6 @@ class McpSessionRuntime:
                 registered.extend(
                     self._register_server_tools(connection, definitions, used=used)
                 )
-            registered.extend(self._ensure_auth_tool(used=used))
             if deferred_ids:
                 activation_name = visible_tool_name(
                     "deepcode_runtime",
@@ -374,6 +373,7 @@ class McpSessionRuntime:
                     )
                 )
                 registered.append(activation_name)
+            registered.extend(self._ensure_auth_tool(used=used))
             self._registered_tools = tuple(registered)
             self._started = True
             self._publish_statuses()
@@ -564,11 +564,11 @@ class McpSessionRuntime:
             if self._closed:
                 return
             self._closed = True
+            self._auth_tool_registered = False
             for name in self._registered_tools:
                 self.registry.unregister(name)
             self._registered_tools = ()
             self._capabilities.clear()
-            self._auth_tool_registered = False
             await self._close_connections()
             for server_id, status in tuple(self._statuses.items()):
                 self._statuses[server_id] = McpServerRuntimeStatus(
