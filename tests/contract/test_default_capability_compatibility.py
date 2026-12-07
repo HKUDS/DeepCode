@@ -82,6 +82,25 @@ _DEFAULT_TOOL_PARAMETERS = {
         "query": ("string", True),
         "max_results": ("integer", False),
     },
+    "task_create": {
+        "subject": ("string", True),
+        "description": ("string", True),
+        "active_form": ("string", False),
+        "metadata": ("object", False),
+    },
+    "task_get": {"task_id": ("string", True)},
+    "task_list": {},
+    "task_update": {
+        "task_id": ("string", True),
+        "subject": ("string", False),
+        "description": ("string", False),
+        "active_form": ("string", False),
+        "status": ("string", False),
+        "owner": ("string", False),
+        "add_blocks": ("array", False),
+        "add_blocked_by": ("array", False),
+        "metadata": ("object", False),
+    },
 }
 
 
