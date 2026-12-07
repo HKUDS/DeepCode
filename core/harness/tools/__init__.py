@@ -37,15 +37,15 @@ from core.harness.tools.replace import (
 from core.harness.tools.run_steps import RunStepsTool
 from core.harness.tools.search import GlobTool, GrepTool
 from core.harness.tools.shell import BashTool
+from core.harness.tools.web import WebFetchTool
+from core.harness.tools.web_search import WebSearchTool
+from core.harness.tasks import TaskStore
 from core.harness.tools.tasks import (
     TaskCreateTool,
     TaskGetTool,
     TaskListTool,
     TaskUpdateTool,
 )
-from core.harness.tools.web import WebFetchTool
-from core.harness.tools.web_search import WebSearchTool
-from core.harness.tasks import TaskStore
 
 
 __all__ = [
@@ -63,13 +63,13 @@ __all__ = [
     "PatchError",
     "ReadTool",
     "RunStepsTool",
+    "WriteTool",
+    "WebFetchTool",
+    "WebSearchTool",
     "TaskCreateTool",
     "TaskGetTool",
     "TaskListTool",
     "TaskUpdateTool",
-    "WriteTool",
-    "WebFetchTool",
-    "WebSearchTool",
     "default_coding_tools",
     "parse_patch",
     "replace",
@@ -91,7 +91,7 @@ def default_coding_tools(
     """Build a :class:`ToolRegistry` with the native coding tool set.
 
     read / write / edit / apply_patch / notebook_edit / bash / grep / glob /
-    web_fetch / web_search / memory / update_plan / task_* over ``workspace``;
+    web_fetch / web_search / memory / update_plan over ``workspace``;
     ``bash_output`` and ``bash_kill`` manage shells started with
     ``bash run_in_background``. ``workspace`` is the root the tools resolve relative
     paths against and, unless an explicit Full Access profile is supplied, the
@@ -163,9 +163,9 @@ def default_coding_tools(
         or execution_security_profile.access_preset
         is not ExecutionAccessPreset.FULL_ACCESS
     )
+    task_store = TaskStore(workspace)
     background_shells = BackgroundShells()
     registry.on_close(background_shells.aclose)
-    task_store = TaskStore(workspace)
     tools = [
         ReadTool(workspace),
         WriteTool(

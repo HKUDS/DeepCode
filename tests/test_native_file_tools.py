@@ -333,6 +333,10 @@ async def test_full_access_profile_allows_write_and_edit_outside_workspace(tmp_p
 def test_default_coding_tools_registry(tmp_path):
     reg = default_coding_tools(str(tmp_path))
     expected = {
+        "task_create",
+        "task_get",
+        "task_list",
+        "task_update",
         "read",
         "write",
         "edit",
@@ -348,10 +352,6 @@ def test_default_coding_tools_registry(tmp_path):
         "update_plan",
         "web_fetch",
         "web_search",
-        "task_create",
-        "task_get",
-        "task_list",
-        "task_update",
     }
     assert set(reg.tool_names) == expected
     # schemas self-generate from the tool classes (single source of truth)
