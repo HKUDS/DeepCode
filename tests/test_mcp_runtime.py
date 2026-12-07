@@ -548,7 +548,12 @@ async def test_two_servers_exposing_the_same_tools_report_a_binding_overlap(
         # Fail-safe: both servers stay ready and every tool stays callable.
         assert [status.state for status in runtime.statuses] == ["ready", "ready"]
         assert [status.tool_count for status in runtime.statuses] == [3, 3]
-        assert len(registry.tool_names) == 6
+        # Six fixture tools plus the generic resource list/read pair.
+        assert len(registry.tool_names) == 8
+        assert {
+            "mcp__deepcode_mcp__list_resources",
+            "mcp__deepcode_mcp__read_resource",
+        } <= set(registry.tool_names)
     finally:
         await runtime.aclose()
         await registry.aclose()

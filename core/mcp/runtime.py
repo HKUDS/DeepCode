@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import mimetypes
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -18,7 +21,11 @@ from core.mcp.naming import (
     find_identity_collisions,
     visible_tool_name,
 )
-from core.mcp.tools import McpToolAdapter
+from core.mcp.tools import (
+    McpListResourcesTool,
+    McpReadResourceTool,
+    McpToolAdapter,
+)
 
 # Servers whose startup timed out in this process. Every new session would
 # otherwise hold its first Turn for the same timeout again, so later sessions
@@ -164,6 +171,7 @@ class McpSessionRuntime:
         self._identity_entries: list[tuple[str, str, str]] = []
         self._identity_collisions: tuple[IdentityCollision, ...] = ()
         self._logged_collision_keys: set[tuple[str, str, tuple[str, ...]]] = set()
+        self._resource_tools_registered = False
 
     @property
     def started(self) -> bool:
@@ -206,6 +214,109 @@ class McpSessionRuntime:
         if connection is None or not connection.instructions:
             return None
         return str(connection.instructions)[:4_000]
+
+    @staticmethod
+    def _resource_field(value: Any, name: str) -> Any:
+        if isinstance(value, dict):
+            return value.get(name)
+        return getattr(value, name, None)
+
+    async def list_resources(
+        self, server_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """List resources from one server, or from every connected server."""
+        if server_id is not None:
+            connection = self._connections.get(server_id)
+            targets = [(server_id, connection)] if connection is not None else []
+        else:
+            targets = sorted(self._connections.items())
+        results: list[dict[str, Any]] = []
+        for current_id, connection in targets:
+            if connection is None or not connection.ready:
+                continue
+            try:
+                resources = await connection.list_resources()
+            except Exception as exc:  # noqa: BLE001 - one server must not sink the list
+                results.append(
+                    {
+                        "server": current_id,
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                )
+                continue
+            for resource in resources:
+                results.append(
+                    {
+                        "server": current_id,
+                        "uri": str(self._resource_field(resource, "uri") or ""),
+                        "name": str(self._resource_field(resource, "name") or ""),
+                        "mimeType": self._resource_field(resource, "mimeType"),
+                        "description": self._resource_field(resource, "description"),
+                    }
+                )
+        return results
+
+    async def read_resource(self, server_id: str, uri: str) -> dict[str, Any]:
+        """Read one resource; text stays inline and blobs go to disk."""
+        connection = self._connections.get(server_id)
+        if connection is None or not connection.ready:
+            return {"error": f"MCP server {server_id!r} is not connected."}
+        try:
+            result = await connection.read_resource(uri)
+        except Exception as exc:  # noqa: BLE001 - report the server's failure
+            return {"error": f"{type(exc).__name__}: {exc}"}
+        contents = []
+        for index, item in enumerate(getattr(result, "contents", ()) or ()):
+            entry: dict[str, Any] = {
+                "uri": str(self._resource_field(item, "uri") or uri)
+            }
+            mime_type = self._resource_field(item, "mimeType")
+            if mime_type:
+                entry["mimeType"] = str(mime_type)
+            text = self._resource_field(item, "text")
+            blob = self._resource_field(item, "blob")
+            if isinstance(text, str):
+                entry["text"] = text
+            elif isinstance(blob, str):
+                try:
+                    saved = self._save_blob(server_id, uri, blob, mime_type, index)
+                    entry["blobSavedTo"] = saved
+                    entry["text"] = f"Binary content saved to {saved}"
+                except Exception as exc:  # noqa: BLE001 - keep the read result
+                    entry["text"] = f"Binary content could not be saved: {exc}"
+            else:
+                entry["text"] = str(item)
+            contents.append(entry)
+        return {"server": server_id, "uri": uri, "contents": contents}
+
+    def _save_blob(
+        self,
+        server_id: str,
+        uri: str,
+        blob: str,
+        mime_type: Any,
+        index: int,
+    ) -> str:
+        data = base64.b64decode(blob)
+        digest = hashlib.sha256(
+            f"{server_id}\0{uri}\0{index}".encode("utf-8")
+        ).hexdigest()[:12]
+        suffix = mimetypes.guess_extension(str(mime_type or "")) or ".bin"
+        directory = self.plan.workspace / ".deepcode" / "mcp-resources"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"{digest}{suffix}"
+        path.write_bytes(data)
+        return str(path)
+
+    def _ensure_resource_tools(self, used: set[str]) -> list[str]:
+        if self._resource_tools_registered:
+            return []
+        list_name = visible_tool_name("deepcode_mcp", "list_resources", used=used)
+        read_name = visible_tool_name("deepcode_mcp", "read_resource", used=used)
+        self.registry.register(McpListResourcesTool(self, visible_name=list_name))
+        self.registry.register(McpReadResourceTool(self, visible_name=read_name))
+        self._resource_tools_registered = True
+        return [list_name, read_name]
 
     async def ensure_started(self) -> None:
         async with self._lock:
@@ -303,6 +414,8 @@ class McpSessionRuntime:
                 registered.extend(
                     self._register_server_tools(connection, definitions, used=used)
                 )
+            if any(connection.resources_supported for connection, _ in ready):
+                registered.extend(self._ensure_resource_tools(used=used))
             if deferred_ids:
                 activation_name = visible_tool_name(
                     "deepcode_runtime",
@@ -403,6 +516,10 @@ class McpSessionRuntime:
                 definitions,
                 used=set(self.registry.tool_names),
             )
+            if connection.resources_supported:
+                registered.extend(
+                    self._ensure_resource_tools(used=set(self.registry.tool_names))
+                )
             self._registered_tools = (*self._registered_tools, *registered)
             self._publish_statuses()
             return True
@@ -506,6 +623,7 @@ class McpSessionRuntime:
                 self.registry.unregister(name)
             self._registered_tools = ()
             self._capabilities.clear()
+            self._resource_tools_registered = False
             await self._close_connections()
             for server_id, status in tuple(self._statuses.items()):
                 self._statuses[server_id] = McpServerRuntimeStatus(
