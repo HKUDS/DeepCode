@@ -69,6 +69,12 @@ class MCPToolWrapper(Tool):
         return self._name
 
     @property
+    def deferred(self) -> bool:
+        # MCP tools are workflow-specific and often numerous; announce the
+        # name and let the model fetch the full schema when it needs it.
+        return True
+
+    @property
     def description(self) -> str:
         return self._description
 

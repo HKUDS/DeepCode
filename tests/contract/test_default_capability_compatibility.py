@@ -82,6 +82,10 @@ _DEFAULT_TOOL_PARAMETERS = {
         "query": ("string", True),
         "max_results": ("integer", False),
     },
+    "tool_search": {
+        "query": ("string", True),
+        "max_results": ("integer", False),
+    },
 }
 
 

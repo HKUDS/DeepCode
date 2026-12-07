@@ -208,6 +208,11 @@ class AgentRunSpec:
     error_message: str | None = _DEFAULT_ERROR_MESSAGE
     max_iterations_message: str | None = None
     concurrent_tools: bool = False
+    # Defer MCP/deferred tool schemas until ``tool_search`` loads them. Names
+    # are announced in the request; a discovered tool's full schema joins the
+    # tool block on the next turn. Registry-scoped, so one disclosure covers
+    # the rest of the conversation.
+    defer_tool_schemas: bool = True
     fail_on_tool_error: bool = False
     # Advisory repeat-call reminders (see core.agent_runtime.repeat_guard):
     # run lengths of identical consecutive tool calls that earn an escalating
@@ -337,8 +342,33 @@ class AgentRunSpec:
             return None
         return frozenset(str(name) for name in value)
 
+    def deferred_tool_notice(self) -> str | None:
+        """Name-only announcement for schemas the request is not carrying."""
+        if not self.defer_tool_schemas:
+            return None
+        names = self.tools.undiscovered_deferred_names()
+        if not names:
+            return None
+        allowed = self.allowed_tool_names()
+        if allowed is not None:
+            names = [name for name in names if name in allowed]
+            if not names:
+                return None
+        shown = ", ".join(names[:60])
+        more = "" if len(names) <= 60 else f" (+{len(names) - 60} more)"
+        return (
+            "Deferred tools (name only — their parameter schemas are not in "
+            "this request): "
+            f"{shown}{more}. Call the `tool_search` tool with "
+            "`select:<name>` to load a schema before calling it."
+        )
+
     def tool_definitions(self) -> list[dict[str, Any]]:
-        definitions = self.tools.get_definitions()
+        definitions = (
+            self.tools.visible_definitions()
+            if self.defer_tool_schemas
+            else self.tools.get_definitions()
+        )
         allowed = self.allowed_tool_names()
         if allowed is None:
             return definitions
@@ -1255,6 +1285,11 @@ class AgentRunner:
             )
             view = self._snip_history(spec, view)
             view = self._drop_orphan_tool_results(view)
+            notice = spec.deferred_tool_notice()
+            if notice:
+                view = self._append_system_note(
+                    view, f"<deferred-tools>\n{notice}\n</deferred-tools>"
+                )
             return self._backfill_missing_tool_results(view)
         except Exception as exc:
             logger.warning(
@@ -1269,6 +1304,25 @@ class AgentRunner:
                 return self._backfill_missing_tool_results(view)
             except Exception:
                 return messages
+
+    @staticmethod
+    def _append_system_note(
+        view: list[dict[str, Any]], note: str
+    ) -> list[dict[str, Any]]:
+        """Attach an ephemeral note to the request's single system message.
+
+        Anthropic's converter keeps only the *last* system message, so a new
+        one would silently replace the real prompt. Appending keeps one
+        message and preserves provider prefix caching while the note itself
+        is unchanged.
+        """
+        if not note:
+            return view
+        if view and view[0].get("role") == "system":
+            first = dict(view[0])
+            first["content"] = f"{first.get('content') or ''}\n\n{note}"
+            return [first, *view[1:]]
+        return [{"role": "system", "content": note}, *view]
 
     async def _request_model(
         self,
@@ -1541,6 +1595,30 @@ class AgentRunner:
                     "name": tool_call.name,
                     "status": "denied",
                     "detail": "not available in this turn",
+                },
+                None,
+            )
+        # Registered but not disclosed: the model is naming a deferred tool
+        # whose schema it has not loaded. Running it would work at the
+        # registry level, but the model has never seen its parameter
+        # contract, so the call is almost certainly shape-guessed. Ask for
+        # a schema load first, exactly as the deferred notice instructs.
+        if (
+            spec.defer_tool_schemas
+            and getattr(spec.tools.get(tool_call.name), "deferred", False)
+            and tool_call.name not in spec.tools.discovered_deferred_names()
+        ):
+            message = (
+                f"Error: tool {tool_call.name!r} is deferred and its schema "
+                "has not been loaded. Call `tool_search` with "
+                f'"select:{tool_call.name}" first, then retry.'
+            )
+            return (
+                message + ERROR_HINT,
+                {
+                    "name": tool_call.name,
+                    "status": "denied",
+                    "detail": "deferred tool schema not loaded",
                 },
                 None,
             )
