@@ -13,6 +13,7 @@ python tools/code_implementation_server.py
 """
 
 import os
+import posixpath
 import subprocess
 import json
 import sys
@@ -1010,170 +1011,93 @@ async def read_code_mem(file_paths: List[str]) -> str:
         return json.dumps(result, ensure_ascii=False, indent=2)
 
 
-def _extract_file_section_from_summary(
-    summary_content: str, target_file_path: str
-) -> str:
+# Section header written by ConciseMemoryAgent._save_code_summary_to_file.
+_SUMMARY_SECTION_HEADER = re.compile(
+    r"^={80}[ \t]*\n## IMPLEMENTATION File (?P<path>.+?); ROUND (?P<round>\d+)[ \t]*\n={80}[ \t]*$",
+    re.MULTILINE,
+)
+
+
+def _summary_path_key(file_path: str) -> str:
+    """Workspace-relative POSIX key for comparing file paths.
+
+    Only spelling is normalized (separators, ``./``, a leading
+    ``generate_code/`` and an absolute path inside the workspace); two keys
+    are equal only when they name the same file. An absolute path outside
+    the workspace gets an empty key and matches nothing.
     """
-    Extract the specific section for a file from the summary content
+    raw = str(file_path).strip().strip("\"'`").replace("\\", "/")
+    if os.path.isabs(raw):
+        if WORKSPACE_DIR is None:
+            return ""
+        try:
+            raw = Path(raw).resolve().relative_to(WORKSPACE_DIR).as_posix()
+        except ValueError:
+            return ""
+    key = posixpath.normpath(raw.lstrip("/"))
+    if key == ".":
+        return ""
+    while key.startswith("generate_code/"):
+        key = key[len("generate_code/") :]
+    return key
 
-    Args:
-        summary_content: Full summary content
-        target_file_path: Path of the target file
 
-    Returns:
-        File-specific section or None if not found
+def _parse_summary_sections(summary_content: str) -> List[tuple]:
+    """Split the summary into ``(path, round, body)`` in file order."""
+    headers = list(_SUMMARY_SECTION_HEADER.finditer(summary_content))
+    sections = []
+    for index, header in enumerate(headers):
+        end = (
+            headers[index + 1].start()
+            if index + 1 < len(headers)
+            else len(summary_content)
+        )
+        body = summary_content[header.end() : end].strip()
+        sections.append((header.group("path").strip(), header.group("round"), body))
+    return sections
+
+
+def _extract_file_section_from_summary(summary_content: str, target_file_path: str):
     """
-    import re
+    Return the summary section written for ``target_file_path``, or None.
 
-    # Normalize the target path for comparison
-    normalized_target = _normalize_file_path(target_file_path)
+    The caller substitutes this section for the file itself, so a match must
+    name the same file: an exact workspace-relative path, or a partial path
+    that ends on a directory boundary and fits exactly one summarized file.
+    A file summarized in several rounds returns its latest section.
+    """
+    target_key = _summary_path_key(target_file_path)
+    if not target_key:
+        return None
 
-    # Pattern to match implementation sections with separator lines
-    section_pattern = r"={80}\s*\n## IMPLEMENTATION File ([^;]+); ROUND \d+\s*\n={80}(.*?)(?=\n={80}|\Z)"
+    sections = _parse_summary_sections(summary_content)
+    by_key: Dict[str, tuple] = {}
+    for path, round_no, body in sections:
+        key = _summary_path_key(path)
+        if key:
+            by_key[key] = (path, round_no, body)  # later rounds win
 
-    matches = re.findall(section_pattern, summary_content, re.DOTALL)
+    chosen = by_key.get(target_key)
+    if chosen is None:
+        candidates = [
+            key
+            for key in by_key
+            if key.endswith("/" + target_key) or target_key.endswith("/" + key)
+        ]
+        if len(candidates) == 1:
+            chosen = by_key[candidates[0]]
+    if chosen is None:
+        return None
 
-    for file_path_in_summary, section_content in matches:
-        file_path_in_summary = file_path_in_summary.strip()
-        section_content = section_content.strip()
-
-        # Normalize the path from summary for comparison
-        normalized_summary_path = _normalize_file_path(file_path_in_summary)
-
-        # Check if paths match using multiple strategies
-        if _paths_match(
-            normalized_target,
-            normalized_summary_path,
-            target_file_path,
-            file_path_in_summary,
-        ):
-            # Return the complete section with proper formatting
-            file_section = f"""================================================================================
-## IMPLEMENTATION File {file_path_in_summary}; ROUND [X]
+    path, round_no, body = chosen
+    return f"""================================================================================
+## IMPLEMENTATION File {path}; ROUND {round_no}
 ================================================================================
 
-{section_content}
+{body}
 
 ---
 *Extracted from implement_code_summary.md*"""
-            return file_section
-
-    # If no section-based match, try alternative parsing method
-    return _extract_file_section_alternative(summary_content, target_file_path)
-
-
-def _normalize_file_path(file_path: str) -> str:
-    """Normalize file path for comparison"""
-    # Remove leading/trailing slashes and convert to lowercase
-    normalized = file_path.strip("/").lower()
-    # Replace backslashes with forward slashes
-    normalized = normalized.replace("\\", "/")
-
-    # Remove common prefixes to make matching more flexible
-    common_prefixes = ["src/", "./src/", "./", "core/", "lib/", "main/"]
-    for prefix in common_prefixes:
-        if normalized.startswith(prefix):
-            normalized = normalized[len(prefix) :]
-            break
-
-    return normalized
-
-
-def _paths_match(
-    normalized_target: str,
-    normalized_summary: str,
-    original_target: str,
-    original_summary: str,
-) -> bool:
-    """Check if two file paths match using multiple strategies"""
-
-    # Strategy 1: Exact normalized match
-    if normalized_target == normalized_summary:
-        return True
-
-    # Strategy 2: Basename match (filename only)
-    target_basename = os.path.basename(original_target)
-    summary_basename = os.path.basename(original_summary)
-    if target_basename == summary_basename and len(target_basename) > 4:
-        return True
-
-    # Strategy 3: Suffix match (remove common prefixes and compare)
-    target_suffix = _remove_common_prefixes(normalized_target)
-    summary_suffix = _remove_common_prefixes(normalized_summary)
-    if target_suffix == summary_suffix:
-        return True
-
-    # Strategy 4: Ends with match
-    if normalized_target.endswith(normalized_summary) or normalized_summary.endswith(
-        normalized_target
-    ):
-        return True
-
-    # Strategy 5: Contains match for longer paths
-    if len(normalized_target) > 10 and normalized_target in normalized_summary:
-        return True
-    if len(normalized_summary) > 10 and normalized_summary in normalized_target:
-        return True
-
-    return False
-
-
-def _remove_common_prefixes(file_path: str) -> str:
-    """Remove common prefixes from file path"""
-    prefixes_to_remove = ["src/", "core/", "./", "lib/", "main/"]
-    path = file_path
-
-    for prefix in prefixes_to_remove:
-        if path.startswith(prefix):
-            path = path[len(prefix) :]
-
-    return path
-
-
-def _extract_file_section_alternative(
-    summary_content: str, target_file_path: str
-) -> str:
-    """Alternative method to extract file section using simpler pattern matching"""
-
-    # Get the basename for fallback matching
-    target_basename = os.path.basename(target_file_path)
-
-    # Split by separator lines to get individual sections
-    sections = summary_content.split("=" * 80)
-
-    for i, section in enumerate(sections):
-        if "## IMPLEMENTATION File" in section:
-            # Extract the file path from the header
-            lines = section.strip().split("\n")
-            for line in lines:
-                if "## IMPLEMENTATION File" in line:
-                    # Extract file path between "File " and "; ROUND"
-                    try:
-                        file_part = line.split("File ")[1].split("; ROUND")[0].strip()
-
-                        # Check if this matches our target
-                        if (
-                            _normalize_file_path(target_file_path)
-                            == _normalize_file_path(file_part)
-                            or target_basename == os.path.basename(file_part)
-                            or target_file_path in file_part
-                            or file_part.endswith(target_file_path)
-                        ):
-                            # Get the next section which contains the content
-                            if i + 1 < len(sections):
-                                content_section = sections[i + 1].strip()
-                                return f"""================================================================================
-## IMPLEMENTATION File {file_part}
-================================================================================
-
-{content_section}
-
----
-*Extracted from implement_code_summary.md using alternative method*"""
-                    except (IndexError, AttributeError):
-                        continue
-
-    return None
 
 
 # ==================== Code Search Tools ====================
