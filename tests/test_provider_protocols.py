@@ -737,3 +737,103 @@ def test_role_alternation_merges_block_content_instead_of_dropping(first, second
     content = merged[1]["content"]
     assert isinstance(content, list) and len(content) == 2
     assert content[0] == {"type": "text", "text": "look at this"}
+
+
+@pytest.mark.asyncio
+async def test_stream_announces_tool_calls_while_the_response_is_open(monkeypatch):
+    class ToolCallStream(httpx.AsyncByteStream):
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def __aiter__(self):
+            events = [
+                {
+                    "id": "c",
+                    "object": "chat.completion.chunk",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "id": "call_1",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "read",
+                                            "arguments": '{"file_path":"a.txt"}',
+                                        },
+                                    }
+                                ]
+                            },
+                        }
+                    ],
+                },
+                {
+                    "id": "c",
+                    "object": "chat.completion.chunk",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": 1,
+                                        "id": "call_2",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "glob",
+                                            "arguments": '{"pattern":"*"}',
+                                        },
+                                    }
+                                ]
+                            },
+                        }
+                    ],
+                },
+                {
+                    "id": "c",
+                    "object": "chat.completion.chunk",
+                    "choices": [
+                        {"index": 0, "delta": {}, "finish_reason": "tool_calls"}
+                    ],
+                },
+            ]
+            for event in events:
+                yield f"data: {json.dumps(event)}\n\n".encode()
+            yield b"data: [DONE]\n\n"
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    stream = ToolCallStream()
+    mock_sdk(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=stream
+        ),
+    )
+    provider = OpenAICompatProvider(
+        api_key="test",
+        api_base="https://gateway.example/v1",
+        default_model="plain",
+        protocol="openai_chat",
+    )
+    announced = []
+
+    async def on_ready(call) -> None:
+        announced.append((call.name, stream.closed))
+
+    try:
+        result = await provider.chat_stream_with_retry(
+            [{"role": "user", "content": "hello"}],
+            on_tool_call_ready=on_ready,
+        )
+        assert [name for name, _ in announced] == ["read", "glob"]
+        # The first call is announced when the second index starts, while
+        # the response is still streaming.
+        assert announced[0] == ("read", False)
+        assert [call.name for call in result.tool_calls] == ["read", "glob"]
+        assert result.tool_calls[0].arguments == {"file_path": "a.txt"}
+    finally:
+        await provider._client.close()
