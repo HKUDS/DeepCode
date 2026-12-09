@@ -744,29 +744,13 @@ export interface ApprovalRespondParams {
   decision: ApprovalDecision;
   message?: string;
 }
-export interface ProcessInfo {
-  pid: string;
-  command: string;
-  startTime: string;
-  timeoutMs: number;
-  deadlineAt: string;
-  timedOut: boolean;
-  threadId: string;
-  exitCode?: number | null;
-}
 export interface ProcessListParams {
   threadId: string;
-}
-export interface ProcessListResult {
-  processes: ProcessInfo[];
 }
 export interface ProcessAdjustTimeoutParams {
   threadId: string;
   processId: string;
   deltaMs?: number;
-}
-export interface ProcessAdjustTimeoutResult {
-  process: ProcessInfo;
 }
 export interface EventReplayParams {
   through?: number;
@@ -2479,6 +2463,22 @@ export interface Artifact {
   byteSize: number | null;
   metadata: JsonObject;
   createdAt: string;
+}
+export interface ProcessListResult {
+  processes: ProcessInfo[];
+}
+export interface ProcessInfo {
+  pid: string;
+  command: string;
+  startTime: string;
+  timeoutMs: number;
+  deadlineAt: string;
+  timedOut: boolean;
+  threadId: string;
+  exitCode?: number | null;
+}
+export interface ProcessAdjustTimeoutResult {
+  process: ProcessInfo;
 }
 export interface Event {
   eventId: string;
