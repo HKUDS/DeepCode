@@ -629,10 +629,10 @@ def build_agent_session(
         ask_user=ask_user_callback,
         agent_control=control,
         parent_tool_names=lambda: session.visible_tool_names(),
+        checkpoint_capture=checkpoint_capture,
         goal_runtime=goal_runtime,
         execution_security_profile=resolved_security_profile,
         read_only_workspace=read_only_workspace,
-        checkpoint_capture=checkpoint_capture,
     )
     for extra_tool in extra_tools:
         tool_registry.register(extra_tool)

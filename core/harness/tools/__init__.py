@@ -73,10 +73,10 @@ def default_coding_tools(
     ask_user=None,
     agent_control=None,
     parent_tool_names: Callable[[], Collection[str]] | None = None,
+    checkpoint_capture=None,
     goal_runtime=None,
     execution_security_profile: ExecutionSecurityProfile | None = None,
     read_only_workspace: bool = False,
-    checkpoint_capture=None,
 ):
     """Build a :class:`ToolRegistry` with the native coding tool set.
 

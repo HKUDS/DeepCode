@@ -83,14 +83,14 @@ class ConfiguredAgentSessionFactory:
         self.default_permission_mode = default_permission_mode
         self.streaming = streaming
         self.max_iterations = max_iterations
+        self._checkpoint_capture_provider: (
+            Callable[[str, str | None], Callable[[str], None]] | None
+        ) = None
         self._plugin_mcp_provider: (
             Callable[[Path], tuple[ResolvedMcpServer, ...]] | None
         ) = None
         self._plugin_revision_provider: Callable[[], str] | None = None
         self._mcp_status_observer: Callable[[str, tuple[Any, ...]], None] | None = None
-        self._checkpoint_capture_provider: (
-            Callable[[str, str | None], Callable[[str], None]] | None
-        ) = None
 
     def configure_plugin_mcp(
         self,
@@ -103,18 +103,18 @@ class ConfiguredAgentSessionFactory:
         self._plugin_mcp_provider = provider
         self._plugin_revision_provider = revision_provider
 
-    def configure_mcp_status_observer(
-        self,
-        observer: Callable[[str, tuple[Any, ...]], None],
-    ) -> None:
-        self._mcp_status_observer = observer
-
     def configure_checkpoint_capture(
         self,
         provider: Callable[[str, str | None], Callable[[str], None]],
     ) -> None:
         """Attach per-turn file capture: (session, turn) -> capture(path)."""
         self._checkpoint_capture_provider = provider
+
+    def configure_mcp_status_observer(
+        self,
+        observer: Callable[[str, tuple[Any, ...]], None],
+    ) -> None:
+        self._mcp_status_observer = observer
 
     def create(
         self,
@@ -152,15 +152,6 @@ class ConfiguredAgentSessionFactory:
                 options["tool_filter"] = preset_filter
             if agent_preset.allow_spawn is not None:
                 options["allow_spawn"] = agent_preset.allow_spawn
-        runtime = DeepCodeRuntime(
-            load_config_for_workspace(workspace),
-            config_loader=lambda: load_config_for_workspace(workspace),
-        )
-        plugin_mcp_servers = (
-            self._plugin_mcp_provider(Path(workspace))
-            if self._plugin_mcp_provider is not None
-            else ()
-        )
         checkpoint_capture = None
         if self._checkpoint_capture_provider is not None and session_id is not None:
             capture_provider = self._checkpoint_capture_provider
@@ -185,6 +176,15 @@ class ConfiguredAgentSessionFactory:
                 cached[1](path)
 
             checkpoint_capture = _capture_file
+        runtime = DeepCodeRuntime(
+            load_config_for_workspace(workspace),
+            config_loader=lambda: load_config_for_workspace(workspace),
+        )
+        plugin_mcp_servers = (
+            self._plugin_mcp_provider(Path(workspace))
+            if self._plugin_mcp_provider is not None
+            else ()
+        )
         session, _resolved_model, _engine = build_agent_session(
             workspace=workspace,
             model=model,
@@ -210,9 +210,9 @@ class ConfiguredAgentSessionFactory:
             provider_cleanup=runtime.aclose,
             project_trusted=True,
             project_hook_approval=project_hook_approval,
+            checkpoint_capture=checkpoint_capture,
             plugin_mcp_servers=plugin_mcp_servers,
             mcp_status_observer=self._mcp_status_observer,
-            checkpoint_capture=checkpoint_capture,
             **options,
         )
         return session
