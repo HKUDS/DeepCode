@@ -6178,6 +6178,110 @@
         "rows"
       ]
     },
+    "ProcessInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pid": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "startTime": {
+          "type": "string"
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deadlineAt": {
+          "type": "string"
+        },
+        "timedOut": {
+          "type": "boolean"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "exitCode": {
+          "type": ["integer", "null"]
+        }
+      },
+      "required": [
+        "pid",
+        "command",
+        "startTime",
+        "timeoutMs",
+        "deadlineAt",
+        "timedOut",
+        "threadId"
+      ]
+    },
+    "ProcessListParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "threadId"
+      ]
+    },
+    "ProcessListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "processes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProcessInfo"
+          }
+        }
+      },
+      "required": [
+        "processes"
+      ]
+    },
+    "ProcessAdjustTimeoutParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "processId": {
+          "type": "string"
+        },
+        "deltaMs": {
+          "type": "integer",
+          "minimum": -3600000,
+          "maximum": 3600000
+        }
+      },
+      "required": [
+        "threadId",
+        "processId"
+      ]
+    },
+    "ProcessAdjustTimeoutResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "process": {
+          "$ref": "#/$defs/ProcessInfo"
+        }
+      },
+      "required": [
+        "process"
+      ]
+    },
     "TerminalInfo": {
       "type": "object",
       "additionalProperties": false,
@@ -6661,6 +6765,12 @@
         "approval/respond": {
           "$ref": "#/$defs/ApprovalRespondParams"
         },
+        "process/list": {
+          "$ref": "#/$defs/ProcessListParams"
+        },
+        "process/adjust-timeout": {
+          "$ref": "#/$defs/ProcessAdjustTimeoutParams"
+        },
         "event/replay": {
           "$ref": "#/$defs/EventReplayParams"
         },
@@ -6835,6 +6945,8 @@
         "artifact/list",
         "artifact/read",
         "approval/respond",
+        "process/list",
+        "process/adjust-timeout",
         "event/replay",
         "file/list",
         "file/read",
@@ -7604,6 +7716,12 @@
             "approval"
           ]
         },
+        "process/list": {
+          "$ref": "#/$defs/ProcessListResult"
+        },
+        "process/adjust-timeout": {
+          "$ref": "#/$defs/ProcessAdjustTimeoutResult"
+        },
         "event/replay": {
           "type": "object",
           "additionalProperties": false,
@@ -7973,6 +8091,8 @@
         "artifact/list",
         "artifact/read",
         "approval/respond",
+        "process/list",
+        "process/adjust-timeout",
         "event/replay",
         "file/list",
         "file/read",
@@ -8037,6 +8157,73 @@
         },
         "approval.resolved": {
           "$ref": "#/$defs/Event"
+        },
+        "process.started": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "threadId": {
+              "type": "string"
+            },
+            "turnId": {
+              "type": ["string", "null"]
+            },
+            "process": {
+              "$ref": "#/$defs/ProcessInfo"
+            }
+          },
+          "required": ["threadId", "process"]
+        },
+        "process.output": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "threadId": {
+              "type": "string"
+            },
+            "turnId": {
+              "type": ["string", "null"]
+            },
+            "pid": {
+              "type": "string"
+            },
+            "chunk": {
+              "type": "string"
+            }
+          },
+          "required": ["threadId", "pid", "chunk"]
+        },
+        "process.updated": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "threadId": {
+              "type": "string"
+            },
+            "turnId": {
+              "type": ["string", "null"]
+            },
+            "process": {
+              "$ref": "#/$defs/ProcessInfo"
+            }
+          },
+          "required": ["threadId", "process"]
+        },
+        "process.exited": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "threadId": {
+              "type": "string"
+            },
+            "turnId": {
+              "type": ["string", "null"]
+            },
+            "process": {
+              "$ref": "#/$defs/ProcessInfo"
+            }
+          },
+          "required": ["threadId", "process"]
         },
         "workflow.started": {
           "$ref": "#/$defs/Event"
@@ -8192,6 +8379,10 @@
         "item.updated",
         "approval.requested",
         "approval.resolved",
+        "process.started",
+        "process.output",
+        "process.updated",
+        "process.exited",
         "workflow.started",
         "workflow.updated",
         "workflow.interaction_requested",

@@ -310,6 +310,8 @@ class Dispatcher:
             rpc_methods.ARTIFACT_LIST: self._artifact_list,
             rpc_methods.ARTIFACT_READ: self._artifact_read,
             rpc_methods.APPROVAL_RESPOND: self._approval_respond,
+            rpc_methods.PROCESS_LIST: self._process_list,
+            rpc_methods.PROCESS_ADJUST_TIMEOUT: self._process_adjust_timeout,
             rpc_methods.EVENT_REPLAY: self._event_replay,
             rpc_methods.FILE_LIST: self._file_list,
             rpc_methods.FILE_READ: self._file_read,
@@ -1647,6 +1649,29 @@ class Dispatcher:
             message=params.string("message", required=False),
         )
         return {"approval": approval_view(approval)}
+
+    def _process_list(self, params: Params) -> dict[str, Any]:
+        params.only("threadId")
+        return {
+            "processes": self.application.processes.list(str(params.string("threadId")))
+        }
+
+    def _process_adjust_timeout(self, params: Params) -> dict[str, Any]:
+        params.only("threadId", "processId", "deltaMs")
+        info = self.application.processes.adjust(
+            str(params.string("threadId")),
+            str(params.string("processId")),
+            # A delta may shrink the remaining budget, so a negative value is
+            # legal; the bound keeps it within an hour either way.
+            int(
+                params.integer(
+                    "deltaMs", default=0, minimum=-3_600_000, maximum=3_600_000
+                )
+            ),
+        )
+        if info is None:
+            raise InvalidParams("unknown or finished live process")
+        return {"process": info}
 
     def _event_replay(self, params: Params) -> dict[str, Any]:
         params.only("threadId", "after", "limit", "through")

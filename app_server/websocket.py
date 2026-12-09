@@ -119,6 +119,8 @@ class WebSocketTransport:
             "turn/read",
             "turn/input/read",
             "approval/respond",
+            "process/list",
+            "process/adjust-timeout",
             "turn/interrupt",
             "workflow/respond",
             "workflow/interrupt",

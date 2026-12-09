@@ -71,6 +71,12 @@ class ServiceHost:
                     lambda: self._publish(notifications.MCP_CHANGED, {})
                 )
                 self._resources.callback(app.mcp.unsubscribe_changes, token)
+                # Live bash process output and deadline updates.
+                self._resources.callback(
+                    app.processes.subscribe(
+                        lambda method, payload: self._publish(method, payload)
+                    )
+                )
                 watcher = ConfigFileWatcher(
                     app.settings.store,
                     lambda revision: self._publish(
