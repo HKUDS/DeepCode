@@ -82,6 +82,9 @@ class ToolResult(str):
 
     is_error: bool
     metadata: dict[str, Any]
+    # Ephemeral model-visible payloads produced by the tool (image blocks).
+    # They ride the request view, never the persisted history.
+    attachments: tuple[dict[str, Any], ...]
 
     def __new__(
         cls,
@@ -89,10 +92,12 @@ class ToolResult(str):
         *,
         is_error: bool = False,
         metadata: dict[str, Any] | None = None,
+        attachments: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = None,
     ) -> "ToolResult":
         result = super().__new__(cls, content)
         result.is_error = is_error
         result.metadata = dict(metadata or {})
+        result.attachments = tuple(attachments or ())
         return result
 
     def with_content(self, content: str) -> "ToolResult":
@@ -100,6 +105,7 @@ class ToolResult(str):
             content,
             is_error=self.is_error,
             metadata=self.metadata,
+            attachments=self.attachments,
         )
 
 
