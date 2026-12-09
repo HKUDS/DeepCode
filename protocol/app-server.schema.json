@@ -6727,6 +6727,9 @@
         "thread/context/compact": {
           "$ref": "#/$defs/ThreadReadParams"
         },
+        "thread/checkpoint/restore": {
+          "$ref": "#/$defs/ThreadCheckpointRestoreParams"
+        },
         "turn/list": {
           "$ref": "#/$defs/TurnListParams"
         },
@@ -6856,6 +6859,7 @@
         "thread/execution/read",
         "thread/context/clear",
         "thread/context/compact",
+        "thread/checkpoint/restore",
         "turn/list",
         "model/reasoning",
         "provider/login/start",
@@ -7865,6 +7869,18 @@
         "thread/context/compact": {
           "$ref": "#/$defs/JsonObject"
         },
+        "thread/checkpoint/restore": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "ok"
+          ]
+        },
         "turn/list": {
           "$ref": "#/$defs/TurnListResult"
         },
@@ -7994,6 +8010,7 @@
         "thread/execution/read",
         "thread/context/clear",
         "thread/context/compact",
+        "thread/checkpoint/restore",
         "turn/list",
         "model/reasoning",
         "provider/login/start",
@@ -8207,6 +8224,25 @@
         "settings.changed",
         "mcp.changed",
         "server.warning"
+      ]
+    },
+    "ThreadCheckpointRestoreParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "snapshotId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "threadId",
+        "snapshotId"
       ]
     },
     "ThreadResumeParams": {

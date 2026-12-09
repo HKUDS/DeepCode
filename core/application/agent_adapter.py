@@ -66,6 +66,7 @@ class AgentSessionFactory(Protocol):
         runtime_input_sink: TurnInputSink | None = None,
         goal_runtime: GoalRuntimeRouter | None = None,
         skill_runtime: SkillRuntime | None = None,
+        session_id: str | None = None,
     ) -> AgentSessionPort: ...
 
 
@@ -87,6 +88,9 @@ class ConfiguredAgentSessionFactory:
         ) = None
         self._plugin_revision_provider: Callable[[], str] | None = None
         self._mcp_status_observer: Callable[[str, tuple[Any, ...]], None] | None = None
+        self._checkpoint_capture_provider: (
+            Callable[[str, str | None], Callable[[str], None]] | None
+        ) = None
 
     def configure_plugin_mcp(
         self,
@@ -104,6 +108,13 @@ class ConfiguredAgentSessionFactory:
         observer: Callable[[str, tuple[Any, ...]], None],
     ) -> None:
         self._mcp_status_observer = observer
+
+    def configure_checkpoint_capture(
+        self,
+        provider: Callable[[str, str | None], Callable[[str], None]],
+    ) -> None:
+        """Attach per-turn file capture: (session, turn) -> capture(path)."""
+        self._checkpoint_capture_provider = provider
 
     def create(
         self,
@@ -124,6 +135,7 @@ class ConfiguredAgentSessionFactory:
         skill_runtime: SkillRuntime | None = None,
         agent_preset: AgentPresetSnapshot | None = None,
         project_hook_approval: ProjectHookApproval | None = None,
+        session_id: str | None = None,
     ) -> AgentSessionPort:
         options: dict[str, Any] = {}
         if self.max_iterations is not None:
@@ -149,6 +161,30 @@ class ConfiguredAgentSessionFactory:
             if self._plugin_mcp_provider is not None
             else ()
         )
+        checkpoint_capture = None
+        if self._checkpoint_capture_provider is not None and session_id is not None:
+            capture_provider = self._checkpoint_capture_provider
+            # ``capture_for`` keeps the FIRST snapshot per path, but only within
+            # one closure. Reuse one closure per Turn: a second write to the
+            # same file then cannot append an intermediate state that would be
+            # restored after the original.
+            cached: tuple[str | None, Callable[[str], None]] = (
+                None,
+                lambda _path: None,
+            )
+
+            def _capture_file(path: str) -> None:
+                nonlocal cached
+                turn_id = (
+                    active_turn_id_provider()
+                    if active_turn_id_provider is not None
+                    else None
+                )
+                if cached[0] != turn_id:
+                    cached = (turn_id, capture_provider(session_id, turn_id))
+                cached[1](path)
+
+            checkpoint_capture = _capture_file
         session, _resolved_model, _engine = build_agent_session(
             workspace=workspace,
             model=model,
@@ -176,6 +212,7 @@ class ConfiguredAgentSessionFactory:
             project_hook_approval=project_hook_approval,
             plugin_mcp_servers=plugin_mcp_servers,
             mcp_status_observer=self._mcp_status_observer,
+            checkpoint_capture=checkpoint_capture,
             **options,
         )
         return session

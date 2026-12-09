@@ -76,6 +76,7 @@ def default_coding_tools(
     goal_runtime=None,
     execution_security_profile: ExecutionSecurityProfile | None = None,
     read_only_workspace: bool = False,
+    checkpoint_capture=None,
 ):
     """Build a :class:`ToolRegistry` with the native coding tool set.
 
@@ -159,18 +160,22 @@ def default_coding_tools(
         WriteTool(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
+            checkpoint_capture=checkpoint_capture,
         ),
         EditTool(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
+            checkpoint_capture=checkpoint_capture,
         ),
         ApplyPatchTool(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
+            checkpoint_capture=checkpoint_capture,
         ),
         NotebookEditTool(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
+            checkpoint_capture=checkpoint_capture,
         ),
         BashTool(
             workspace,

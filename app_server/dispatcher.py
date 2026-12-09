@@ -277,6 +277,7 @@ class Dispatcher:
             rpc_methods.THREAD_EXECUTION_READ: self._thread_execution_read,
             rpc_methods.THREAD_CONTEXT_CLEAR: self._thread_context_clear,
             rpc_methods.THREAD_CONTEXT_COMPACT: self._thread_context_compact,
+            rpc_methods.THREAD_CHECKPOINT_RESTORE: self._thread_checkpoint_restore,
             rpc_methods.TURN_LIST: self._turn_list,
             rpc_methods.MODEL_REASONING: self._model_reasoning,
             rpc_methods.THREAD_RENAME: self._thread_rename,
@@ -1054,6 +1055,14 @@ class Dispatcher:
         params.only("threadId")
         self.application.turns.clear_live_context(str(params.string("threadId")))
         return {}
+
+    def _thread_checkpoint_restore(self, params: Params) -> dict[str, Any]:
+        params.only("threadId", "snapshotId")
+        self.application.turns.restore_checkpoint(
+            str(params.string("threadId")),
+            str(params.string("snapshotId")),
+        )
+        return {"ok": True}
 
     def _thread_context_compact(self, params: Params) -> dict[str, Any]:
         params.only("threadId")
