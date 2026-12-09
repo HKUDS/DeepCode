@@ -14,6 +14,7 @@ These are pure mechanism: file I/O + the permission/sandbox seams from P1.
 """
 
 from collections.abc import Callable, Collection
+from typing import Any
 
 from core.domain.execution_security import (
     ExecutionAccessPreset,
@@ -76,6 +77,7 @@ def default_coding_tools(
     goal_runtime=None,
     execution_security_profile: ExecutionSecurityProfile | None = None,
     read_only_workspace: bool = False,
+    process_observer: Any | None = None,
 ):
     """Build a :class:`ToolRegistry` with the native coding tool set.
 
@@ -176,6 +178,7 @@ def default_coding_tools(
             workspace,
             sandbox_enabled=command_sandbox,
             background_shells=background_shells,
+            process_observer=process_observer,
         ),
         GrepTool(workspace, protect_sensitive_paths=protect_sensitive_paths),
         GlobTool(workspace, protect_sensitive_paths=protect_sensitive_paths),
