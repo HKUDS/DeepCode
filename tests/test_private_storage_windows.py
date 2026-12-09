@@ -28,6 +28,21 @@ pytestmark = pytest.mark.skipif(
 _DANGEROUS_ACES = ("Authenticated Users", "BUILTIN\\Users", "Everyone")
 
 
+@pytest.fixture(autouse=True)
+def _reset_sweep_backoff(monkeypatch):
+    """Keep the module-global ACL backoff out of these tests.
+
+    ``_sweep_retry_after`` is set to +120 s when a real icacls spawn is
+    abandoned under load. A previous test in the same job can trigger that,
+    and the next ``harden_private_tree`` then returns early — the sweep tests
+    would fail for a reason unrelated to what they assert. Resetting the value
+    per test keeps each one independent of job order and machine load.
+    """
+    import core.private_storage as private_storage
+
+    monkeypatch.setattr(private_storage, "_sweep_retry_after", 0.0)
+
+
 def _windows_identity() -> str:
     completed = subprocess.run(
         ["whoami"],
