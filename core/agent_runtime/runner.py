@@ -61,6 +61,7 @@ from core.agent_runtime.repeat_guard import (
     DEFAULT_THRESHOLDS as DEFAULT_REPEAT_THRESHOLDS,
     RepeatCallTracker,
 )
+from core.agent_runtime.plan_progress import PlanProgressNudge
 from core.agent_runtime.runtime import (
     EMPTY_FINAL_RESPONSE_MESSAGE,
     build_finalization_retry_message,
@@ -588,6 +589,14 @@ class AgentRunner:
             if spec.evidence_ledger_threshold is not None
             else None
         )
+        # The user sees the checklist live, so a plan that is only updated at
+        # the start and the end looks frozen. Nudge a stale in_progress step.
+        _has_tool = getattr(spec.tools, "has", None)
+        plan_tracker = (
+            PlanProgressNudge()
+            if callable(_has_tool) and (_has_tool("update_plan") or _has_tool("plan"))
+            else None
+        )
         empty_content_retries = 0
         length_recovery_count = 0
         nameless_retries = 0
@@ -874,6 +883,7 @@ class AgentRunner:
                 if (
                     repeat_tracker is not None
                     or evidence_ledger is not None
+                    or plan_tracker is not None
                     or nameless_dropped
                 ):
                     # Observed at the result boundary so denied and failed
@@ -917,6 +927,21 @@ class AgentRunner:
                         warning = evidence_ledger.take_warning()
                         if warning is not None:
                             reminders.append(warning)
+                    only_plan = False
+                    if plan_tracker is not None:
+                        _get_tool = getattr(spec.tools, "get", None)
+                        plan_tool = (
+                            _get_tool("update_plan") or _get_tool("plan")
+                            if callable(_get_tool)
+                            else None
+                        )
+                        plan_reminder = plan_tracker.observe(
+                            response.tool_calls,
+                            getattr(plan_tool, "plan", None),
+                        )
+                        if plan_reminder is not None:
+                            only_plan = not reminders
+                            reminders.append(plan_reminder)
                     if reminders:
                         self._enter_noted(
                             spec,
@@ -925,6 +950,8 @@ class AgentRunner:
                             (
                                 "nameless_tool_call"
                                 if reminders == [_NAMELESS_CALL_NOTE]
+                                else "plan_progress"
+                                if only_plan
                                 else "repeat_guard"
                             ),
                         )
