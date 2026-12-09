@@ -85,6 +85,10 @@ from core.providers.timeouts import (
     resolve_stream_max_runtime_s,
 )
 from core.reasoning import ReasoningChannel
+from core.secret_placeholders import (
+    SecretPlaceholderRegistry,
+    is_enabled as secret_placeholders_enabled,
+)
 
 _DEFAULT_ERROR_MESSAGE = "Sorry, I encountered an error calling the AI model."
 _PERSISTED_MODEL_ERROR_PLACEHOLDER = "[Assistant reply unavailable due to model error.]"
@@ -398,6 +402,9 @@ class AgentRunner:
 
     def __init__(self, provider: LLMProvider):
         self.provider = provider
+        # Session-scoped markers for credentials that appear in tool output.
+        # Empty (and unused) unless DEEPCODE_SECRET_PLACEHOLDERS=1.
+        self._ph = SecretPlaceholderRegistry()
         # The signature of a history whose automatic compaction was already
         # refused. Under sustained pressure the gate fires on every step, and
         # a history with nothing older to replace — one long turn — gets the
@@ -1626,6 +1633,10 @@ class AgentRunner:
                 event,
                 RuntimeError(prep_error) if spec.fail_on_tool_error else None,
             )
+        if secret_placeholders_enabled() and len(self._ph):
+            # The model only ever saw markers; the tool receives the real
+            # values, exactly as it would have without this layer.
+            params = self._ph.restore_arguments(params)
         # Per-tool deadline (declared on Tool.timeout_s, enforced here so
         # every tool gets one implementation). ``asyncio.timeout`` gives the
         # attribution this needs for free: only OUR expired deadline becomes
@@ -1944,6 +1955,11 @@ class AgentRunner:
         result = ensure_nonempty_tool_result(
             tool_name, encode_structured_tool_result(result)
         )
+        if secret_placeholders_enabled() and isinstance(result, str):
+            # Keep credentials out of the persisted copy, the spill file, and
+            # every later model message. Markers are restored only when a tool
+            # is about to execute.
+            result = self._ph.redact(result)
         try:
             content = maybe_persist_tool_result(
                 spec.workspace,
