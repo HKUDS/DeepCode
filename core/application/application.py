@@ -358,6 +358,7 @@ class DeepCodeApplication:
             if lease.recovery_owner:
                 application.goals.recover_incomplete()
                 application.automations.reconcile_runs()
+                application._prune_expired_sessions()
             lease.downgrade()
             application.execution_coordinator.start_background()
             if application.run_automation_scheduler:
@@ -369,6 +370,45 @@ class DeepCodeApplication:
             else:
                 lease.close()
             raise
+
+    def _prune_expired_sessions(self) -> None:
+        """Apply Claude Code ``cleanupPeriodDays`` once per application start.
+
+        Only the recovery owner runs the sweep, so concurrent surfaces cannot
+        race the same transcripts. The key is opt-in: with no explicit
+        positive value nothing is deleted. Deletions go through
+        :meth:`SessionDeletionService.delete`, which refuses Sessions still
+        open in another surface and writes the same tombstone as a manual
+        deletion.
+        """
+
+        from core.sessions.retention import (
+            prune_expired_sessions,
+            resolve_cleanup_period_days,
+        )
+
+        try:
+            days = resolve_cleanup_period_days(None, project_trusted=False)
+        except Exception:  # noqa: BLE001 - retention must never block startup
+            logger.warning("retention: cannot read Claude settings", exc_info=True)
+            return
+        if days is None or days <= 0:
+            return
+        try:
+            removed = prune_expired_sessions(
+                self.session_store,
+                days,
+                deleter=self.deletions.delete,
+            )
+        except Exception:  # noqa: BLE001 - a damaged store must not block startup
+            logger.warning("retention: cleanupPeriodDays sweep failed", exc_info=True)
+            return
+        if removed:
+            logger.info(
+                "retention: removed %s session(s) older than %s day(s)",
+                removed,
+                days,
+            )
 
     def _pause_restored_scheduling(self) -> None:
         """A data rollback cannot roll back tool effects in project directories."""
