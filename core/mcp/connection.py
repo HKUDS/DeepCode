@@ -487,7 +487,10 @@ def _resolve_placeholders(value: str, server: ResolvedMcpServer) -> str:
 def _bounded_instructions(value: Any) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
-    return value.strip()[:4_000]
+    from core.unicode_guard import strip_instruction_chars
+
+    cleaned, _removed = strip_instruction_chars(value.strip())
+    return cleaned.strip()[:4_000]
 
 
 def _open_stderr_log(server: ResolvedMcpServer):
