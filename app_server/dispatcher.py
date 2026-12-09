@@ -310,6 +310,7 @@ class Dispatcher:
             rpc_methods.ARTIFACT_LIST: self._artifact_list,
             rpc_methods.ARTIFACT_READ: self._artifact_read,
             rpc_methods.APPROVAL_RESPOND: self._approval_respond,
+            rpc_methods.USERINPUT_RESPOND: self._userinput_respond,
             rpc_methods.EVENT_REPLAY: self._event_replay,
             rpc_methods.FILE_LIST: self._file_list,
             rpc_methods.FILE_READ: self._file_read,
@@ -1647,6 +1648,17 @@ class Dispatcher:
             message=params.string("message", required=False),
         )
         return {"approval": approval_view(approval)}
+
+    def _userinput_respond(self, params: Params) -> dict[str, Any]:
+        """Answer one pending request_user_input question."""
+        params.only("requestId", "answer")
+        accepted = self.application.user_inputs.respond(
+            str(params.string("requestId")),
+            str(params.string("answer", allow_empty=True)),
+        )
+        if not accepted:
+            raise InvalidParams("user input request is unknown, answered, or expired")
+        return {"ok": True}
 
     def _event_replay(self, params: Params) -> dict[str, Any]:
         params.only("threadId", "after", "limit", "through")
