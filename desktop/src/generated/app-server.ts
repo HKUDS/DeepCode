@@ -187,6 +187,8 @@ export interface MethodParams {
   "artifact/read": ArtifactReadParams;
   "approval/list": EmptyParams;
   "approval/respond": ApprovalRespondParams;
+  "process/list": ProcessListParams;
+  "process/adjust-timeout": ProcessAdjustTimeoutParams;
   "event/replay": EventReplayParams;
   "file/list": FileListParams;
   "file/read": FileReadParams;
@@ -837,6 +839,30 @@ export interface ApprovalRespondParams {
   decision: ApprovalDecision;
   message?: string;
 }
+export interface ProcessInfo {
+  pid: string;
+  command: string;
+  startTime: string;
+  timeoutMs: number;
+  deadlineAt: string;
+  timedOut: boolean;
+  threadId: string;
+  exitCode?: number | null;
+}
+export interface ProcessListParams {
+  threadId: string;
+}
+export interface ProcessListResult {
+  processes: ProcessInfo[];
+}
+export interface ProcessAdjustTimeoutParams {
+  threadId: string;
+  processId: string;
+  deltaMs?: number;
+}
+export interface ProcessAdjustTimeoutResult {
+  process: ProcessInfo;
+}
 export interface EventReplayParams {
   through?: number;
   threadId: string;
@@ -1146,6 +1172,8 @@ export interface MethodResults {
   "approval/respond": {
     approval: Approval;
   };
+  "process/list": ProcessListResult;
+  "process/adjust-timeout": ProcessAdjustTimeoutResult;
   "event/replay": {
     headSequence?: number;
     events: Event[];
@@ -2923,6 +2951,27 @@ export interface Notifications {
   "item.updated": Event;
   "approval.requested": Event;
   "approval.resolved": Event;
+  "process.started": {
+    threadId: string;
+    turnId?: string | null;
+    process: ProcessInfo;
+  };
+  "process.output": {
+    threadId: string;
+    turnId?: string | null;
+    pid: string;
+    chunk: string;
+  };
+  "process.updated": {
+    threadId: string;
+    turnId?: string | null;
+    process: ProcessInfo;
+  };
+  "process.exited": {
+    threadId: string;
+    turnId?: string | null;
+    process: ProcessInfo;
+  };
   "workflow.started": Event;
   "workflow.updated": Event;
   "workflow.interaction_requested": Event;

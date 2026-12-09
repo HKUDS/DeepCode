@@ -71,6 +71,12 @@ class ServiceHost:
                     lambda: self._publish(notifications.MCP_CHANGED, {})
                 )
                 self._resources.callback(app.mcp.unsubscribe_changes, token)
+                # Live bash process output and deadline updates.
+                self._resources.callback(
+                    app.processes.subscribe(
+                        lambda method, payload: self._publish(method, payload)
+                    )
+                )
                 token = app.projects.subscribe_changes(
                     lambda: self._publish(notifications.PROJECTS_CHANGED, {})
                 )
