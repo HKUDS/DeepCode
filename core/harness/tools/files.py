@@ -19,6 +19,13 @@ from typing import Any
 
 from core.agent_runtime.tools.base import Tool, tool_parameters
 from core.harness.tools.diagnostics import format_diagnostics, run_diagnostics
+from core.harness.tools.media import (
+    is_image_path,
+    is_pdf_path,
+    read_image,
+    read_pdf,
+    sniff_media_kind,
+)
 from core.harness.tools.replace import ReplaceError, replace
 
 # Read limits (mirror the proven opencode defaults).
@@ -165,6 +172,13 @@ def _open_fenced(
                 "type": "integer",
                 "description": f"Max lines to read (default {_DEFAULT_READ_LIMIT}).",
             },
+            "pages": {
+                "type": "integer",
+                "description": (
+                    "PDF only: page to read when the document exceeds the "
+                    "page budget (default 1)."
+                ),
+            },
         },
         "required": ["file_path"],
     }
@@ -195,11 +209,15 @@ class ReadTool(Tool):
         file_path = kwargs.get("file_path", "")
         offset = max(1, int(kwargs.get("offset") or 1))
         limit = max(1, int(kwargs.get("limit") or _DEFAULT_READ_LIMIT))
+        # Kept untyped on purpose: the PDF helper also accepts a page
+        # selection string ("1-3,7") and reports an invalid one as an error
+        # result rather than raising.
+        pages = kwargs.get("pages")
         # Streaming to a far offset of a large file takes a while: not on the
         # event loop, which the service shares with every other session.
-        return await asyncio.to_thread(self._read, file_path, offset, limit)
+        return await asyncio.to_thread(self._read, file_path, offset, limit, pages)
 
-    def _read(self, file_path: str, offset: int, limit: int) -> str:
+    def _read(self, file_path: str, offset: int, limit: int, pages: Any = None) -> Any:
         target = _resolve(self._workspace, file_path)
         if not target.exists():
             return f"Error: file not found: {file_path}"
@@ -208,6 +226,15 @@ class ReadTool(Tool):
                 p.name + ("/" if p.is_dir() else "") for p in target.iterdir()
             )
             return f"Directory {file_path}:\n" + "\n".join(entries)
+        # A screenshot or a PDF is worth seeing, not decoding. The model reads
+        # the page/image; the tool result carries the text summary.
+        kind: str | None = None
+        if not (is_image_path(target) or is_pdf_path(target)):
+            kind = sniff_media_kind(target)
+        if is_pdf_path(target) or kind == "pdf":
+            return read_pdf(target, display_path=file_path, pages=pages)
+        if is_image_path(target) or kind == "image":
+            return read_image(target, display_path=file_path)
         try:
             out, lines_seen, more, capped = _read_window(target, offset, limit)
         except OSError as exc:
