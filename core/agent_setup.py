@@ -570,6 +570,21 @@ def build_agent_session(
         system_preamble(workspace),
     ]
     addendum = "\n\n".join(a for a in addenda if a)
+    # An output style is a Markdown prompt fragment selected by name. A bad
+    # selection or an unreadable file must not stop the session: log it and
+    # run with the base prompt.
+    from core.harness.output_styles import (
+        OutputStyleError,
+        compose_system_prompt,
+        resolve_output_style,
+    )
+
+    try:
+        output_style = resolve_output_style(workspace, project_trusted=project_trusted)
+    except OutputStyleError as exc:
+        logger.warning("output style: {}", exc)
+    else:
+        system_prompt = compose_system_prompt(system_prompt, output_style)
     full_system_prompt = f"{system_prompt}\n\n{addendum}" if addendum else system_prompt
 
     # Delegation: one AgentControl per top-level session drives spawn_agent /
