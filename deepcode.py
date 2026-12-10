@@ -171,6 +171,10 @@ def main():
             from cli.schedule_cli import main as schedule_main
 
             raise SystemExit(schedule_main(sys.argv[2:]))
+        elif sys.argv[1] in {"loop-spec", "loop_spec"}:
+            from cli.loop_spec_cli import run as loop_spec_run
+
+            raise SystemExit(loop_spec_run(sys.argv[2:]))
         elif sys.argv[1] in {"automation", "automations"}:
             from cli.automation_cli import run as automation_run
 
@@ -254,6 +258,10 @@ def main():
                         row(
                             "deepcode loop --resume <session-id>",
                             "Continue the same durable Goal and Session",
+                        ),
+                        row(
+                            "deepcode loop-spec validate|plan <file>",
+                            "Validate or plan a declarative LOOP workflow",
                         ),
                         row(
                             "deepcode schedule ...",
