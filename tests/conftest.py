@@ -3,10 +3,15 @@ watch on a test run that never ends."""
 
 from __future__ import annotations
 
+import atexit
 import faulthandler
 import os
+import re
+import signal
+import stat
 import sys
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -26,6 +31,8 @@ def pytest_configure(config):
     so a thread that keeps the interpreter from exiting after the last test is
     caught as well.
     """
+    if os.environ.get("CI") and not hasattr(config, "workerinput"):
+        atexit.register(_stop_what_still_holds_our_output)
     try:
         limit = float(
             os.environ.get(RUN_LIMIT_ENV) or (900 if os.environ.get("CI") else 0)
@@ -48,6 +55,7 @@ def pytest_configure(config):
         )
         os.write(2, note.encode())
         faulthandler.dump_traceback(file=2, all_threads=True)
+        _stop_what_still_holds_our_output()
         os._exit(3)
 
     watch = threading.Timer(limit, cut_off)
@@ -55,6 +63,85 @@ def pytest_configure(config):
     watch.start()
     if not _pytest_is_the_program():
         config.add_cleanup(watch.cancel)  # the process has other work to do
+
+
+def _stop_what_still_holds_our_output() -> None:
+    """Name and stop processes this run started that still hold its output.
+
+    A CI step is over when nothing holds its output pipe any more, not when
+    its command exits: one child left running keeps the job going until it is
+    cut off, with no log. Under CI such a process is named in the output, so
+    the test that left it can be found, and stopped. Only where the output is
+    a pipe and processes can be looked up (Linux).
+    """
+    for pid, command in _holding_our_output():
+        note = f"\nStill holding this test run's output, and stopped: {pid} {command}\n"
+        os.write(2, note.encode("utf-8", "replace"))
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def _holding_our_output() -> list[tuple[int, str]]:
+    """``(pid, command)`` of processes started after this one, other than
+    those it descends from, that hold the writing end of the pipe this
+    process writes its output to."""
+    proc = Path("/proc")
+    pipes = set()
+    for descriptor in (1, 2):
+        try:
+            found = os.fstat(descriptor)
+        except OSError:
+            continue
+        if stat.S_ISFIFO(found.st_mode):
+            pipes.add((found.st_dev, found.st_ino))
+    if not pipes or not (proc / "self" / "stat").is_file():
+        return []
+
+    def status(pid: int | str) -> list[str]:
+        # /proc/PID/stat from its third field on: the command, which may
+        # hold spaces, ends at the last ")".
+        return (proc / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()
+
+    def started(pid: int | str) -> int:
+        return int(status(pid)[19])  # field 22: start time
+
+    holders: list[tuple[int, str]] = []
+    try:
+        since = started("self")
+        above: set[int] = set()  # this process and the ones that wait for it
+        pid = os.getpid()
+        while pid >= 1 and pid not in above:
+            above.add(pid)
+            pid = int(status(pid)[1])  # field 4: the parent, 0 above the first
+        candidates = [int(name) for name in os.listdir(proc) if name.isdigit()]
+    except (OSError, ValueError, IndexError):
+        return []
+    for pid in candidates:
+        try:
+            if pid in above or started(pid) < since:
+                continue  # what this run did not start
+            for descriptor in os.listdir(proc / str(pid) / "fd"):
+                at = os.stat(proc / str(pid) / "fd" / descriptor)
+                if (at.st_dev, at.st_ino) not in pipes:
+                    continue
+                info = (proc / str(pid) / "fdinfo" / descriptor).read_text()
+                flags = re.search(r"^flags:\s*([0-7]+)", info, re.MULTILINE)
+                if flags and int(flags.group(1), 8) & os.O_ACCMODE != os.O_RDONLY:
+                    command = (proc / str(pid) / "cmdline").read_bytes()
+                    holders.append(
+                        (
+                            pid,
+                            command.replace(b"\0", b" ").decode("utf-8", "replace")[
+                                :400
+                            ],
+                        )
+                    )
+                    break
+        except (OSError, ValueError, IndexError):
+            continue  # gone, or not ours to look at
+    return holders
 
 
 def _pytest_is_the_program() -> bool:

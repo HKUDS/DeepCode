@@ -93,3 +93,49 @@ def test_a_run_that_ends_is_left_alone(tmp_path, monkeypatch):
 
     assert run.returncode == 0, run.stdout + run.stderr
     assert "still going" not in run.stderr
+
+
+LEAVES_A_PROCESS = """
+import subprocess
+
+def test_that_leaves_a_process_holding_the_output(capfd):
+    with capfd.disabled():  # the child gets the run's real output, as a daemon would
+        subprocess.Popen(["sleep", "300"])
+"""
+
+
+@pytest.mark.skipif(
+    not Path("/proc/self/stat").is_file(), reason="processes are looked up in /proc"
+)
+def test_a_process_left_holding_the_output_is_named_and_stopped(tmp_path, monkeypatch):
+    # A CI step ends when nothing holds its output pipe any more. Reading
+    # the run's output to its end, as here, waits for the same thing.
+    (tmp_path / "test_left.py").write_text(LEAVES_A_PROCESS, encoding="utf-8")
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.setenv("DEEPCODE_TEST_RUN_LIMIT", "0")
+    started = time.monotonic()
+
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "tests.conftest",
+            "--rootdir",
+            str(tmp_path),
+            str(tmp_path / "test_left.py"),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert time.monotonic() - started < 60
+    assert "Still holding this test run's output, and stopped:" in run.stderr
+    assert "sleep 300" in run.stderr
