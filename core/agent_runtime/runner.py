@@ -125,6 +125,26 @@ _NAMELESS_CALL_NOTE = (
 _MAX_LENGTH_RECOVERIES = 3
 _SNIP_SAFETY_BUFFER = 1024
 
+# Tool-produced images ride the request view for one turn, not the history.
+# The budgets are deliberately generous (a screenshot is worth the bytes) but
+# bounded: the next step reasons about the newest image, so oldest-first
+# eviction is the right loss.
+_MAX_TURN_MEDIA_BLOCKS = 8
+_MAX_TURN_MEDIA_CHARS = 8_000_000  # base64 characters across the run
+_TURN_MEDIA_NOTE = "Images attached by the tool results above (visible for this turn):"
+_TURN_MEDIA_OMITTED = (
+    "\n[{count} earlier image(s) were dropped to keep the context bounded; "
+    "read the file again if you still need them.]"
+)
+# A text-only model cannot receive tool-produced images at all. Dropping them
+# is right for the turn — the tool's text result still describes the file — but
+# the model must be told, or it will answer about an image it never saw.
+_TURN_MEDIA_UNSUPPORTED = (
+    "\n[{count} image(s) produced by the tool results above were not attached: "
+    "the current model accepts text input only. Answer from the textual result, "
+    "and say you could not see the image.]"
+)
+
 # Summarization-based compaction (C4a). When the prompt nears the context
 # budget, a model call condenses the conversation into a handoff summary that
 # replaces old turns — semantic compaction, unlike the drop-based _snip_history
@@ -393,6 +413,83 @@ class AgentRunResult:
     had_injections: bool = False
 
 
+def _block_chars(block: dict[str, Any]) -> int:
+    image = block.get("image_url")
+    url = image.get("url", "") if isinstance(image, dict) else ""
+    return len(str(url))
+
+
+def _provider_accepts_images(provider: Any) -> bool:
+    """True unless the provider explicitly declares text-only input.
+
+    ``input_modalities`` is ``None`` when no capability was declared; that
+    must keep the historic behaviour (attach and let the provider decide).
+    """
+    modalities = getattr(provider, "input_modalities", None)
+    return modalities is None or "image" in modalities
+
+
+class _TurnMedia:
+    """Collect tool-produced image blocks for one run's request view.
+
+    Oldest-first eviction once the run is at its image or byte budget: the
+    newest screenshot is what the next step is reasoning about, and the text
+    result it came with still names the file if the bytes had to go.
+
+    ``accepts_images=False`` (the provider declares text-only input) never
+    collects a block. Dropping them instead of raising keeps the turn alive:
+    a tool that happens to return a screenshot must not fail an otherwise
+    text-only session. The model gets a note saying the images were omitted.
+    """
+
+    def __init__(self, *, accepts_images: bool = True) -> None:
+        self._accepts_images = accepts_images
+        self._blocks: list[dict[str, Any]] = []
+        self._chars = 0
+        self._dropped = 0
+        self._unsupported = 0
+
+    def add(self, results: list[Any]) -> None:
+        for result in results:
+            for block in getattr(result, "attachments", ()) or ():
+                if not isinstance(block, dict):
+                    continue
+                if not self._accepts_images:
+                    self._unsupported += 1
+                    continue
+                size = _block_chars(block)
+                while self._blocks and (
+                    len(self._blocks) >= _MAX_TURN_MEDIA_BLOCKS
+                    or self._chars + size > _MAX_TURN_MEDIA_CHARS
+                ):
+                    self._blocks.pop(0)
+                    self._dropped += 1
+                    self._chars = sum(_block_chars(item) for item in self._blocks)
+                if self._chars + size > _MAX_TURN_MEDIA_CHARS:
+                    self._dropped += 1
+                    continue
+                self._blocks.append(block)
+                self._chars += size
+
+    def message(self) -> dict[str, Any] | None:
+        if not self._blocks and not self._unsupported:
+            return None
+        parts: list[str] = []
+        if self._blocks:
+            note = _TURN_MEDIA_NOTE
+            if self._dropped:
+                note += _TURN_MEDIA_OMITTED.format(count=self._dropped)
+            parts.append(note)
+        if self._unsupported:
+            parts.append(
+                _TURN_MEDIA_UNSUPPORTED.format(count=self._unsupported).lstrip("\n")
+            )
+        return {
+            "role": "user",
+            "content": [{"type": "text", "text": "\n".join(parts)}, *self._blocks],
+        }
+
+
 class AgentRunner:
     """Run a tool-capable LLM loop without product-layer concerns."""
 
@@ -573,6 +670,7 @@ class AgentRunner:
         renew_tool_result_references(spec.workspace, messages)
         final_content: str | None = None
         tools_used: list[str] = []
+        turn_media = _TurnMedia(accepts_images=_provider_accepts_images(self.provider))
         usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}
         error: str | None = None
         stop_reason = "completed"
@@ -749,6 +847,12 @@ class AgentRunner:
             messages_for_model = self._request_view(
                 spec, messages, iteration=current_iteration
             )
+            media_message = turn_media.message()
+            if media_message is not None:
+                # Appended outside the request view on purpose: this message is
+                # ephemeral (never in ``messages``), so no pruning rule may
+                # strip the images the last tool call produced.
+                messages_for_model = [*messages_for_model, media_message]
             context = AgentHookContext(
                 iteration=current_iteration,
                 messages=messages,
@@ -853,6 +957,7 @@ class AgentRunner:
                     external_lookup_counts,
                 )
                 tool_events.extend(new_events)
+                turn_media.add(list(results))
                 context.tool_results = list(results)
                 context.tool_events = list(new_events)
                 completed_tool_results: list[dict[str, Any]] = []
