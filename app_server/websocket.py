@@ -119,6 +119,7 @@ class WebSocketTransport:
             "turn/read",
             "turn/input/read",
             "approval/respond",
+            "userinput/respond",
             "turn/interrupt",
             "workflow/respond",
             "workflow/interrupt",

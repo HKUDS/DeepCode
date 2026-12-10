@@ -45,6 +45,7 @@ from core.application.terminal_service import TerminalService
 from core.application.test_service import TestService
 from core.application.thread_service import ThreadService
 from core.application.turn_service import TurnService
+from core.application.user_input_service import UserInputService
 from core.application.workflow_adapter import WorkflowRunner
 from core.application.workflow_service import WorkflowService
 from core.application.workspace_service import WorkspaceService
@@ -112,6 +113,8 @@ class DeepCodeApplication:
             )
         self.skills = SkillService(self.projects, self.skill_hosts)
         self.extensions = ExtensionService(self.projects, self.skills)
+        # One question/answer channel shared by every app-server client.
+        self.user_inputs = UserInputService(database, self.broker)
         self.mcp = McpService(
             self.projects,
             plugin_servers=self.plugins.host.mcp_servers,
@@ -120,6 +123,11 @@ class DeepCodeApplication:
         if isinstance(effective_session_factory, ConfiguredAgentSessionFactory):
             effective_session_factory.configure_mcp_status_observer(
                 self.mcp.publish_runtime_status
+            )
+            effective_session_factory.configure_user_input_ask(
+                lambda thread_id, turn_id, question, options: self.user_inputs.ask(
+                    thread_id, turn_id, question, options
+                )
             )
         self.diagnostics = DiagnosticsService(
             database,
