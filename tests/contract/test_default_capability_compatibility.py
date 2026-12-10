@@ -82,6 +82,10 @@ _DEFAULT_TOOL_PARAMETERS = {
         "query": ("string", True),
         "max_results": ("integer", False),
     },
+    "sleep": {
+        "duration_s": ("number", False),
+        "reason": ("string", False),
+    },
 }
 
 
