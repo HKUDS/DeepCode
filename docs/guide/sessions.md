@@ -13,8 +13,8 @@ Open DeepCode in your project folder and enter:
 /resume
 ```
 
-Choose a conversation from the list. To search conversations from other projects,
-use `/resume all`. In Desktop/Web, select a saved Session under its Project.
+Choose a conversation from the list. To browse Sessions across projects, use
+`/resume all`. In Desktop/Web, select a saved Session under its Project.
 
 If you know the Session ID, you can open it directly from your terminal:
 
@@ -30,6 +30,18 @@ another terminal, the TUI shows what that Turn is doing now (the answer so far,
 the thinking, a tool that is running or waiting for your approval) and follows
 it to the end. Steps it finished before you joined are not shown again; the
 latest messages printed above them give the context.
+
+## Search saved Sessions
+
+To find a Session by words you remember from its title or transcript, run:
+
+```console
+deepcode session search "Greeting exercise"
+```
+
+Each match shows the Session ID, last updated date, and title, plus a short
+excerpt when available. Use the ID with `deepcode --resume SESSION_ID` as shown
+above.
 
 ## Multiple clients, one Session
 
