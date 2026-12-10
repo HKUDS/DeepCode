@@ -255,16 +255,41 @@ def history_signature(
     serializing every message on a hot path. Shared by the token meter's
     anchor and the compaction memo so the two agree on what "unchanged"
     means.
+
+    Block-list content counts by its text, and ``cache_control`` is excluded:
+    that marker is placed and moved by the provider, so including it would
+    make an unchanged conversation look rewritten every time a breakpoint
+    shifted. The same rule the cache-key hash uses.
     """
     signature: list[tuple[str, int]] = []
     for message in messages:
         if message.get("role") == "system":
             continue
         content = message.get("content")
-        length = len(content) if isinstance(content, str) else 0
+        length = _signature_length(content)
         calls = message.get("tool_calls") or ()
         signature.append((str(message.get("role")), length + 16 * len(calls)))
     return tuple(signature)
+
+
+def _signature_content_text(block: Any) -> str:
+    """The measurable content of one block, minus provider-placed markers."""
+    if not isinstance(block, dict):
+        return str(block)
+    clean = {key: value for key, value in block.items() if key != "cache_control"}
+    if clean.get("type") == "text":
+        return str(clean.get("text") or "")
+    return json.dumps(clean, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _signature_length(content: Any) -> int:
+    if isinstance(content, str):
+        return len(content)
+    if isinstance(content, list):
+        return sum(len(_signature_content_text(block)) for block in content)
+    if content is None:
+        return 0
+    return len(json.dumps(content, sort_keys=True, ensure_ascii=False, default=str))
 
 
 def build_assistant_message(
