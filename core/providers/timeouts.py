@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 from collections.abc import AsyncIterator, Awaitable, Iterable
 from typing import TypeVar
 
@@ -11,7 +12,14 @@ from loguru import logger
 
 
 DEFAULT_LLM_REQUEST_TIMEOUT_S = 300.0
-DEFAULT_STREAM_IDLE_TIMEOUT_S = 90.0
+# Five minutes between stream events: the shipped coding-agent CLI floors its
+# equivalent env override at 300000 ms. A long reasoning pause or a slow first
+# token is not a failure, and aborting at 90 s throws away a large prompt for
+# a request that was about to answer.
+DEFAULT_STREAM_IDLE_TIMEOUT_S = 300.0
+# A slow *start* is worth reporting long before it is worth aborting: the
+# first event may legitimately take tens of seconds on a cold provider.
+DEFAULT_SLOW_FIRST_BYTE_S = 30.0
 
 _T = TypeVar("_T")
 
@@ -75,6 +83,23 @@ def resolve_stream_idle_timeout_s() -> float:
     return timeout if timeout is not None else DEFAULT_STREAM_IDLE_TIMEOUT_S
 
 
+def resolve_slow_first_byte_s() -> float:
+    """Return the threshold for logging a slow first stream event.
+
+    This is a warning, not a deadline: the idle timeout is what aborts. The
+    shipped CLI uses 30 s for the same message, so a cold start is visible in
+    the log without changing the outcome.
+    """
+
+    timeout = _timeout_from_env(
+        ("DEEPCODE_SLOW_FIRST_BYTE_S",),
+        default=DEFAULT_SLOW_FIRST_BYTE_S,
+        label="slow first byte threshold",
+        non_positive_disables=True,
+    )
+    return timeout if timeout is not None else DEFAULT_SLOW_FIRST_BYTE_S
+
+
 async def wait_for_stream_activity(awaitable: Awaitable[_T], *, timeout_s: float) -> _T:
     """Wait for one stream operation and expose an unambiguous idle error."""
 
@@ -85,11 +110,25 @@ async def wait_for_stream_activity(awaitable: Awaitable[_T], *, timeout_s: float
 
 
 async def iter_with_stream_idle_timeout(
-    stream: AsyncIterator[_T], *, timeout_s: float
+    stream: AsyncIterator[_T],
+    *,
+    timeout_s: float,
+    slow_first_byte_s: float | None = None,
 ) -> AsyncIterator[_T]:
-    """Yield every stream event, resetting the idle deadline after each one."""
+    """Yield every stream event, resetting the idle deadline after each one.
+
+    The first event gets a separate, non-fatal threshold: a provider that is
+    slow to start is logged once, then left to the idle deadline like any
+    other gap. Failing the request on a slow start would turn a warm-up into
+    an error.
+    """
 
     iterator = stream.__aiter__()
+    slow_threshold = (
+        resolve_slow_first_byte_s() if slow_first_byte_s is None else slow_first_byte_s
+    )
+    started = time.monotonic()
+    first = True
     while True:
         try:
             item = await wait_for_stream_activity(
@@ -97,6 +136,16 @@ async def iter_with_stream_idle_timeout(
             )
         except StopAsyncIteration:
             return
+        if first:
+            first = False
+            elapsed = time.monotonic() - started
+            if slow_threshold and elapsed > slow_threshold:
+                logger.warning(
+                    "Slow first stream event: {:.1f}s after the request was "
+                    "dispatched (warning only; idle deadline is {}s)",
+                    elapsed,
+                    f"{timeout_s:g}",
+                )
         yield item
 
 
@@ -156,10 +205,12 @@ def _format_default(value: float | None) -> str:
 
 __all__ = [
     "DEFAULT_LLM_REQUEST_TIMEOUT_S",
+    "DEFAULT_SLOW_FIRST_BYTE_S",
     "DEFAULT_STREAM_IDLE_TIMEOUT_S",
     "StreamIdleTimeoutError",
     "iter_with_stream_idle_timeout",
     "resolve_request_timeout_s",
+    "resolve_slow_first_byte_s",
     "resolve_stream_idle_timeout_s",
     "resolve_stream_max_runtime_s",
     "wait_for_stream_activity",
