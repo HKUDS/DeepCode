@@ -73,12 +73,32 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     # Last resort: a credential-shaped *assignment*, which is the shape an
     # `env` dump or a .env read produces. Deliberately last so a value with a
     # known prefix is reported under its own rule.
+    #
+    # Two shapes, kept separate on purpose: an IGNORECASE "contains a
+    # credential word" rule also matches `firstToken` (first + Token) and
+    # `maxTokens`, which are ordinary code. The ENV rule stays case-sensitive
+    # so only shouty names match; the camel rule requires the credential word
+    # to come first; the snake rule requires it to be its own segment.
+    (
+        "credential-assignment-env",
+        re.compile(
+            r"(?<![A-Za-z0-9_])([A-Z][A-Z0-9]*(?:[_.][A-Z0-9]+)*"
+            r"(?:APIKEY|API_KEY|ACCESS_KEY|SECRET|PASSWORD|PASSWD|TOKEN|"
+            r"CREDENTIAL)[A-Z0-9_.]*)"
+            r"([\"']?\s*[:=]\s*[\"']?)(?!\[\[REDACTED:)"
+            r"([^\s\"',;]{12,})([\"']?)"
+        ),
+    ),
     (
         "credential-assignment",
         re.compile(
-            r"(?<![A-Za-z0-9_])([A-Za-z0-9_]*(?:APIKEY|API_KEY|ACCESS_KEY|"
-            r"SECRET|PASSWORD|PASSWD|TOKEN|CREDENTIAL)[A-Za-z0-9_]*)"
-            r"([\"']?\s*[:=]\s*[\"']?)(?!\[\[REDACTED:)([^\s\"',;]{12,})([\"']?)",
+            r"(?<![A-Za-z0-9_])((?:"
+            r"(?:APIKEY|API_?KEY|ACCESS_?KEY|SECRET|PASSWORD|PASSWD|TOKEN|"
+            r"CREDENTIAL)(?![A-Za-z])[A-Za-z0-9_]*"
+            r"|[a-z][a-z0-9]*(?:[._][a-z0-9]+)*[._](?:api_?key|access_?key|"
+            r"secret|password|passwd|token|credential)[a-z0-9_]*)"
+            r")([\"']?\s*[:=]\s*[\"']?)(?!\[\[REDACTED:)"
+            r"([^\s\"',;]{12,})([\"']?)",
             re.IGNORECASE,
         ),
     ),
