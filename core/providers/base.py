@@ -13,6 +13,11 @@ from typing import Any
 from loguru import logger
 
 from core.reasoning import ReasoningChannel
+from core.providers.retry_policy import (
+    compute_backoff,
+    context_overflow_adjustment,
+    decide_delay,
+)
 
 ReasoningDeltaCallback = Callable[[str, ReasoningChannel], Awaitable[None]]
 
@@ -155,6 +160,10 @@ class LLMProvider(ABC):
     _CHAT_RETRY_DELAYS = (1, 2, 4)
     _PERSISTENT_MAX_DELAY = 60
     _PERSISTENT_IDENTICAL_ERROR_LIMIT = 10
+    # How many times one request may shrink its output budget to fit the
+    # window. Each attempt strictly reduces max_tokens, so this is a guard
+    # against a provider whose numbers disagree with its own limit.
+    _MAX_OVERFLOW_ADJUSTMENTS = 3
     _RETRY_HEARTBEAT_CHUNK = 30
     _TRANSIENT_ERROR_MARKERS = (
         "429",
@@ -867,6 +876,7 @@ class LLMProvider(ABC):
         last_response: LLMResponse | None = None
         last_error_key: str | None = None
         identical_error_count = 0
+        overflow_adjustments = 0
         while True:
             attempt += 1
             response = await call(**kw)
@@ -883,6 +893,24 @@ class LLMProvider(ABC):
             else:
                 last_error_key = error_key
                 identical_error_count = 1 if error_key else 0
+
+            # A context overflow is recoverable: the provider named the three
+            # numbers, so shrinking max_tokens to what fits turns a permanent
+            # failure into a successful short reply. Retried immediately —
+            # there is nothing to wait for.
+            if response.error_kind not in {"capability", "configuration"}:
+                adjusted = context_overflow_adjustment(response.content)
+                if adjusted is not None and overflow_adjustments < (
+                    self._MAX_OVERFLOW_ADJUSTMENTS
+                ):
+                    overflow_adjustments += 1
+                    logger.warning(
+                        "Context overflow: retrying with max_tokens={} (attempt {})",
+                        adjusted,
+                        attempt,
+                    )
+                    kw["max_tokens"] = adjusted
+                    continue
 
             if not self._is_transient_response(response):
                 stripped = self._strip_image_content(original_messages)
@@ -925,10 +953,21 @@ class LLMProvider(ABC):
                     )
                 break
 
-            base_delay = delays[min(attempt - 1, len(delays) - 1)]
-            delay = self._extract_retry_after_from_response(response) or base_delay
-            if persistent:
-                delay = min(delay, self._PERSISTENT_MAX_DELAY)
+            # Exponential backoff with jitter; a server-supplied delay wins
+            # when it is longer. Beyond the cap the client refuses to sleep
+            # silently and reports the failure instead.
+            delay = compute_backoff(
+                attempt,
+                retry_after=self._extract_retry_after_from_response(response),
+            )
+            decision = decide_delay(
+                delay, persistent=persistent, cap=self._PERSISTENT_MAX_DELAY
+            )
+            if decision.give_up:
+                if on_retry_wait:
+                    await on_retry_wait(decision.message)
+                return response
+            delay = decision.wait_s
 
             logger.warning(
                 "LLM transient error (attempt {}{}), retrying in {}s: {}",
