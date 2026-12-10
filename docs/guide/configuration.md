@@ -151,6 +151,7 @@ the model route.
 | `DEEPCODE_SESSIONS_DIR` | `$DEEPCODE_HOME/sessions` | Where Session files are stored. |
 | `DEEPCODE_RISK_EVALUATOR` | off | `1` screens a tool call that would run without asking; a risky call asks for approval instead. Not used under Full access. |
 | `DEEPCODE_COMMAND_SCREEN` | not set | `strict` adds screens for piping downloads into a shell, for package installs from unusual indexes or with look-alike names, and for Python calls that would import a shadow module from the working directory or the script's directory. The destructive-command screen is always on. |
+| `DEEPCODE_EXEC_POLICY` | not set | Path of a command policy file: rules that refuse a command or ask before it runs. See [A command policy file](security.md#a-command-policy-file). |
 | `DEEPCODE_ALLOW_REMOTE_SCRIPT` | off | `1` lets one deliberate run pass the download-into-shell screen. |
 | `DEEPCODE_ALLOW_CWD_SHADOW` | off | `1` lets a deliberate Python run pass the working-directory shadow screen (only used with `DEEPCODE_COMMAND_SCREEN=strict`). |
 | `DEEPCODE_BASH_SCRUB_ENV` | off | `1` removes credential-like variables (names containing KEY, TOKEN, SECRET, PASSWORD, CREDENTIAL or AUTH) from the environment of shell commands, hooks and code mode. |

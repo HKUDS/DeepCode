@@ -23,6 +23,7 @@ from core.domain.execution_security import (
     FilesystemScope,
     security_permission_rules,
 )
+from core.harness import exec_policy
 from core.harness.permissions import (
     PermissionEngine,
     PermissionMode,
@@ -221,6 +222,10 @@ def build_permission_engine(
         protect_hook_configs=(
             profile.access_preset is not ExecutionAccessPreset.FULL_ACCESS
         ),
+        # The operator's command policy file, when DEEPCODE_EXEC_POLICY names
+        # one. It applies under every preset: where nobody can be asked, a
+        # ``prompt`` rule refuses the command, as an ``ask`` rule does.
+        command_policy=exec_policy.active_command_policy(),
         # Default off; DEEPCODE_RISK_EVALUATOR=1 opts in the rules-only second
         # look on calls the mode default would allow (#245). Full Access skips
         # it, as it skips origin approval: its approval policy is ``never``, so

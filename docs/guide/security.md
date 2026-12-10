@@ -128,6 +128,64 @@ installs need it. Shell commands do not see the model keys DeepCode uses
 (`DEEPCODE_BASH_FULL_ENV=1` restores them; `DEEPCODE_BASH_SCRUB_ENV=1` removes
 all credential-like variables).
 
+### A command policy file
+
+`DEEPCODE_EXEC_POLICY` names a file of command rules that apply to every
+Session started with it, whatever each user's own rules allow. Give the
+file's full path. A rule matches the start of a command and either refuses it
+or asks first:
+
+```toml
+[[rule]]
+pattern = ["terraform", "apply"]
+decision = "prompt"
+justification = "changes live infrastructure"
+match = [["terraform", "apply", "-auto-approve"]]
+not_match = [["terraform", "plan"]]
+
+[[rule]]
+pattern = ["kubectl", "delete"]
+decision = "forbid"
+justification = "deletions go through the release pipeline"
+match = [["kubectl", "delete", "pod", "web-1"]]
+```
+
+- `forbid` refuses the command. `prompt` asks you before it runs; the prompt
+  names the rule and its justification, unless one of your own rules or
+  another check asks about the same line, whose reason is shown instead.
+  Where nobody can be asked (Full access, an unattended run), a `prompt` rule
+  refuses the command.
+- Answering **Always allow this Session** to such a prompt covers that exact
+  command line only, and an earlier answer for the same program does not
+  cover a command the policy asks about.
+- Each command of a line is checked, so `cd infra && terraform apply` and
+  `/usr/local/bin/terraform apply` are both seen as `terraform apply`.
+- A rule matches the words a command starts with. `["kubectl", "delete"]`
+  does not match `kubectl -n prod delete …`; write the rule for the forms you
+  mean, or for `["kubectl"]` alone. A word is read without what the shell
+  would put into it, so `delete$X` counts as `delete`, and a word that is
+  only a variable (`$SUDO kubectl delete …`) counts as nothing. Each element of `pattern` is one plain
+  word (no spaces, quotes, backslashes, or shell expansions such as `$VAR`
+  and `*`), or a list of alternatives (`["git", ["push", "pull"]]`). When
+  several rules match, the strictest decides. A rule can add a refusal or an
+  approval, never remove one.
+- A rule has `pattern`, `decision` (`allow`, `prompt` or `forbid`; `allow`
+  when left out), `justification`, and the examples `match` and `not_match`,
+  at least one of which is required: the rule is tested against them when
+  the file loads.
+- If the file is named but cannot be loaded (it is missing or unreadable, is
+  not valid TOML, has a key that is not one of these, or a rule fails its own
+  examples), the policy is not treated as absent: every command asks first,
+  with the problem as the reason, and is refused where nobody can be asked.
+  The problem is also logged. An empty file is a policy with no rules.
+
+Like your own rules, this is a guard on the commands the agent writes, not a
+boundary. A command can reach a program in ways a rule on its first words
+does not see (a script, `sudo`, `xargs`, a line the shell reads differently
+from DeepCode), and the sandbox is what confines a command. Keep the file
+outside the project, where the agent cannot write to it; under Full access
+the agent can change any file you can.
+
 ## Hooks
 
 Hooks are shell commands that run on agent events. Your own hooks in

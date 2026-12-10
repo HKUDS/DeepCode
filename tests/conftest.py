@@ -25,6 +25,8 @@ def _isolate_session_store(tmp_path, monkeypatch):
     }
     for name in credential_environment_names:
         monkeypatch.delenv(name, raising=False)
+    # A developer's own command policy would decide commands in tests.
+    monkeypatch.delenv("DEEPCODE_EXEC_POLICY", raising=False)
     import core.compat.runtime as runtime_module
     import core.sessions.store as store_module
 
