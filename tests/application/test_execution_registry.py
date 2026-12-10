@@ -62,11 +62,16 @@ def test_cleanup_timeout_is_surfaced_after_forced_runtime_finalization() -> None
         cleanup_started.set()
         await asyncio.Event().wait()
 
+    # The drain first cancels the job's task, then starts the cleanup, and
+    # only then does the deadline matter. 20 ms left no room for those two
+    # scheduler turns on a loaded runner -- the assertion below then failed
+    # with "cleanup never started", which is not what this test is about.
+    # The cleanup hangs forever, so any timeout still surfaces.
     with pytest.raises(
         TimeoutError,
         match="cleanup did not finish before the shutdown timeout",
     ):
-        registry.close(timeout=0.02, cleanup=hang_cleanup)
+        registry.close(timeout=0.5, cleanup=hang_cleanup)
 
     assert cleanup_started.is_set()
     assert not runtime_thread.is_alive()
