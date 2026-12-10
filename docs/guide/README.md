@@ -28,6 +28,7 @@ For installation options, see the [quick start](../../README.md#quick-start).
 | Work toward a larger goal or schedule recurring tasks | [Goals and automation](goals-and-headless.md) |
 | Change settings that live only in the config file or environment | [Configuration](configuration.md) |
 | Understand where data lives, the sandbox and approvals | [Security and data](security.md) |
+| Approve tool calls from Feishu | [Feishu approvals](../integrations/FEISHU_APPROVALS.md) |
 | Fix a startup or connection problem | [Troubleshooting](troubleshooting.md) |
 
 Looking to reproduce a paper? See the [Paper2Code guide](../paper2code.md).
