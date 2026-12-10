@@ -327,6 +327,8 @@ class Dispatcher:
             rpc_methods.TERMINAL_CLOSE: self._terminal_close,
             rpc_methods.TEST_DISCOVER: self._test_discover,
             rpc_methods.TEST_RUN: self._test_run,
+            rpc_methods.PROCESS_LIST: self._process_list,
+            rpc_methods.PROCESS_ADJUST_TIMEOUT: self._process_adjust_timeout,
             rpc_methods.DICTATION_STATUS: self._dictation_status,
             rpc_methods.DICTATION_TRANSCRIBE: self._dictation_transcribe,
         }
@@ -1821,6 +1823,29 @@ class Dispatcher:
             "stderr": result.stderr,
             "outputTruncated": result.output_truncated,
         }
+
+    def _process_list(self, params: Params) -> dict[str, Any]:
+        params.only("threadId")
+        return {
+            "processes": self.application.processes.list(str(params.string("threadId")))
+        }
+
+    def _process_adjust_timeout(self, params: Params) -> dict[str, Any]:
+        params.only("threadId", "processId", "deltaMs")
+        info = self.application.processes.adjust(
+            str(params.string("threadId")),
+            str(params.string("processId")),
+            # A delta may shrink the remaining budget, so a negative value is
+            # legal; the bound keeps it within an hour either way.
+            int(
+                params.integer(
+                    "deltaMs", default=0, minimum=-3_600_000, maximum=3_600_000
+                )
+            ),
+        )
+        if info is None:
+            raise InvalidParams("unknown or finished live process")
+        return {"process": info}
 
     @staticmethod
     def _turn_snapshot(snapshot) -> dict[str, Any]:

@@ -458,6 +458,7 @@ def build_agent_session(
     project_hook_approval: Any | None = None,
     plugin_mcp_servers: tuple[Any, ...] = (),
     mcp_status_observer: Any | None = None,
+    process_observer: Any | None = None,
     # Caller-supplied tools registered after the standard set — e.g. a
     # sub-agent's structured-result capture tool. Not a replacement channel:
     # a duplicate name would shadow in the registry, so callers own novelty.
@@ -629,6 +630,7 @@ def build_agent_session(
         goal_runtime=goal_runtime,
         execution_security_profile=resolved_security_profile,
         read_only_workspace=read_only_workspace,
+        process_observer=process_observer,
     )
     for extra_tool in extra_tools:
         tool_registry.register(extra_tool)

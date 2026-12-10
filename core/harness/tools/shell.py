@@ -25,6 +25,7 @@ None of this is the security boundary. The sandbox is.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import os
 import re
 import tempfile
@@ -42,6 +43,70 @@ from core.harness.sandbox import build_exec_command
 from core.harness.tools.background import BackgroundShells
 
 _MAX_OUTPUT_CHARS = 30_000
+
+
+async def _pump_stdout(
+    proc: asyncio.subprocess.Process,
+    chunks: list[str],
+    handle: Any,
+) -> None:
+    """Read merged stdout/stderr incrementally, notifying the live observer."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    stream = proc.stdout
+    if stream is None:
+        return
+    while True:
+        chunk = await stream.read(4096)
+        if not chunk:
+            break
+        text = decoder.decode(chunk)
+        if text:
+            chunks.append(text)
+            if handle is not None:
+                handle.output(text)
+    tail = decoder.decode(b"", final=True)
+    if tail:
+        chunks.append(tail)
+        if handle is not None:
+            handle.output(tail)
+
+
+async def _wait_for_exit(
+    reader: asyncio.Task[None], handle: Any, timeout: float
+) -> str:
+    """Wait for stdout EOF or the deadline; returns ``"exit"`` or ``"timeout"``.
+
+    With an observer the deadline is mutable: extending it sets
+    ``handle.wake`` and this loop recomputes the remaining time instead of
+    returning a timeout the user already prevented.
+    """
+    if handle is None:
+        done, _ = await asyncio.wait({reader}, timeout=timeout)
+        return "exit" if reader in done else "timeout"
+    while not reader.done():
+        remaining = handle.remaining_seconds()
+        if remaining <= 0:
+            return "timeout"
+        waiter = asyncio.ensure_future(handle.wake.wait())
+        try:
+            done, _ = await asyncio.wait(
+                {reader, waiter},
+                timeout=remaining,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            waiter.cancel()
+            try:
+                await waiter
+            except asyncio.CancelledError:
+                pass
+        if reader in done:
+            return "exit"
+        if waiter in done:
+            handle.wake.clear()
+    return "exit"
+
+
 _DEFAULT_TIMEOUT = 120
 
 # Declarative preflight: (needle in command, required non-interactive flag,
@@ -162,15 +227,22 @@ class BashTool(Tool):
         sandbox_enabled: bool | None = None,
         read_only_workspace: bool = False,
         background_shells: BackgroundShells | None = None,
+        process_observer: Any | None = None,
     ):
         """``read_only_workspace``: commands may read the workspace but never
         write it, and get no network. Only offer such a tool where
         ``fences_writes()`` holds. ``background_shells`` is the owning session's
-        registry for ``run_in_background`` shells."""
+        registry for ``run_in_background`` shells. ``process_observer`` is an
+        optional live view of a running foreground command
+        (``start(pid, command, timeout_seconds)`` returning a handle with
+        ``output`` / ``remaining_seconds`` / ``wake`` / ``finish``); the
+        handle may extend the deadline from another thread, and no handle
+        means the historic single-shot wait."""
         self._workspace = str(workspace)
         self._sandbox_enabled = sandbox_enabled
         self._read_only_workspace = read_only_workspace
         self._background_shells = background_shells
+        self._process_observer = process_observer
         self._declared_packages: frozenset[str] | None = None
 
     def _known_packages(self) -> frozenset[str]:
@@ -300,11 +372,39 @@ class BashTool(Tool):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
+            text = ""
             try:
-                out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-            except TimeoutError:
-                await terminate_process_tree(proc)
-                return f"Error: command timed out after {timeout}s: {command}"
+                handle: Any | None = None
+                if self._process_observer is not None:
+                    try:
+                        handle = self._process_observer(
+                            proc.pid, command, float(timeout)
+                        )
+                    except Exception:  # noqa: BLE001 - observation is best effort
+                        handle = None
+                chunks: list[str] = []
+                reader = asyncio.create_task(_pump_stdout(proc, chunks, handle))
+                try:
+                    outcome = await _wait_for_exit(reader, handle, float(timeout))
+                    if outcome == "timeout":
+                        await terminate_process_tree(proc)
+                        if handle is not None:
+                            handle.finish(None, timed_out=True)
+                        return f"Error: command timed out after {timeout}s: {command}"
+                    try:
+                        await asyncio.wait_for(proc.wait(), timeout=5)
+                    except asyncio.TimeoutError:
+                        pass
+                    if handle is not None:
+                        handle.finish(proc.returncode, timed_out=False)
+                finally:
+                    if not reader.done():
+                        reader.cancel()
+                        try:
+                            await reader
+                        except asyncio.CancelledError:
+                            pass
+                text = "".join(chunks)
             except asyncio.CancelledError:
                 await terminate_process_tree(proc)
                 raise
@@ -313,7 +413,6 @@ class BashTool(Tool):
         finally:
             wrapped.cleanup()
 
-        text = out.decode("utf-8", errors="replace")
         rc = proc.returncode
         assert rc is not None
         header = f"[exit {rc}]" if rc else ""

@@ -66,6 +66,7 @@ class AgentSessionFactory(Protocol):
         runtime_input_sink: TurnInputSink | None = None,
         goal_runtime: GoalRuntimeRouter | None = None,
         skill_runtime: SkillRuntime | None = None,
+        session_id: str | None = None,
     ) -> AgentSessionPort: ...
 
 
@@ -87,6 +88,9 @@ class ConfiguredAgentSessionFactory:
         ) = None
         self._plugin_revision_provider: Callable[[], str] | None = None
         self._mcp_status_observer: Callable[[str, tuple[Any, ...]], None] | None = None
+        self._process_observer_provider: (
+            Callable[[str, str | None], Callable[..., Any]] | None
+        ) = None
 
     def configure_plugin_mcp(
         self,
@@ -104,6 +108,13 @@ class ConfiguredAgentSessionFactory:
         observer: Callable[[str, tuple[Any, ...]], None],
     ) -> None:
         self._mcp_status_observer = observer
+
+    def configure_process_observer(
+        self,
+        provider: Callable[[str, str | None], Callable[..., Any]],
+    ) -> None:
+        """Attach the live bash registry: (session, turn) -> start()."""
+        self._process_observer_provider = provider
 
     def create(
         self,
@@ -124,6 +135,7 @@ class ConfiguredAgentSessionFactory:
         skill_runtime: SkillRuntime | None = None,
         agent_preset: AgentPresetSnapshot | None = None,
         project_hook_approval: ProjectHookApproval | None = None,
+        session_id: str | None = None,
     ) -> AgentSessionPort:
         options: dict[str, Any] = {}
         if self.max_iterations is not None:
@@ -149,6 +161,23 @@ class ConfiguredAgentSessionFactory:
             if self._plugin_mcp_provider is not None
             else ()
         )
+        process_observer = None
+        if self._process_observer_provider is not None and session_id is not None:
+            process_provider = self._process_observer_provider
+
+            def _process_observer(
+                pid: int, command: str, timeout_seconds: float
+            ) -> Any:
+                turn_id = (
+                    active_turn_id_provider()
+                    if active_turn_id_provider is not None
+                    else None
+                )
+                return process_provider(session_id, turn_id)(
+                    pid, command, timeout_seconds
+                )
+
+            process_observer = _process_observer
         session, _resolved_model, _engine = build_agent_session(
             workspace=workspace,
             model=model,
@@ -176,6 +205,7 @@ class ConfiguredAgentSessionFactory:
             project_hook_approval=project_hook_approval,
             plugin_mcp_servers=plugin_mcp_servers,
             mcp_status_observer=self._mcp_status_observer,
+            process_observer=process_observer,
             **options,
         )
         return session
