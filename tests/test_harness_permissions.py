@@ -746,6 +746,612 @@ def test_rule_reasons_name_the_users_rule():
     )
 
 
+# ---- a project's rules only make the user's decision stricter ---------------
+#
+# A project's settings file comes with its repository. Its rules are matched
+# apart from the user's own, and the stricter of the two results applies (#326).
+
+
+def _layered_engine(mode, user=(), project=()):
+    def rules(specs, from_project):
+        return [
+            PermissionRule(
+                permission="bash",
+                pattern=pattern,
+                action=action,
+                from_project=from_project,
+            )
+            for pattern, action in specs
+        ]
+
+    return PermissionEngine(
+        mode=PermissionMode(mode),
+        rules=rules(user, False) + rules(project, True),
+    )
+
+
+@pytest.mark.parametrize(
+    ("mode", "user", "project", "expected"),
+    [
+        # The project's rule is stricter than what the user decided.
+        ("full_auto", [], [("git push*", ASK)], ASK),
+        ("full_auto", [("*", ALLOW)], [("git push*", DENY)], DENY),
+        ("default", [("git *", ALLOW)], [("git push*", ASK)], ASK),
+        ("default", [("git *", ASK)], [("*", DENY)], DENY),
+        # It is not: the user's decision stands.
+        ("default", [("*", DENY)], [("git push*", ASK)], DENY),
+        ("default", [("git push*", DENY)], [("*", ASK)], DENY),
+        ("default", [], [("git push*", ALLOW)], ASK),
+        ("default", [("git push*", ASK)], [("git push*", ALLOW)], ASK),
+        ("default", [("git push*", DENY)], [("git push*", ALLOW)], DENY),
+        # Later project rules do not hide an earlier user rule, and the other
+        # way round: each side is matched among its own rules only.
+        ("default", [("git push*", DENY)], [("git push origin*", ASK)], DENY),
+        ("full_auto", [("git push origin*", ALLOW)], [("git push*", DENY)], DENY),
+    ],
+)
+def test_project_rules_only_make_the_decision_stricter(mode, user, project, expected):
+    engine = _layered_engine(mode, user, project)
+
+    assert _decide(engine, "bash", command="git push origin main") == expected
+
+
+def test_project_rules_match_among_themselves_last_match_wins():
+    engine = _layered_engine("full_auto", project=[("*", DENY), ("git status*", ASK)])
+
+    assert _decide(engine, "bash", command="git status") == ASK
+    assert _decide(engine, "bash", command="git push") == DENY
+
+
+def test_a_project_rule_is_checked_for_every_command_in_a_line():
+    engine = _layered_engine(
+        "full_auto", user=[("*", ALLOW)], project=[("git push*", DENY)]
+    )
+
+    assert _decide(engine, "bash", command="echo ok && git push origin") == DENY
+    assert _decide(engine, "bash", command="echo ok && git status") == ALLOW
+
+
+def test_project_rule_reasons_name_the_project():
+    engine = _layered_engine(
+        "default",
+        user=[("*", ALLOW)],
+        project=[("git push*", ASK), ("rm *", DENY)],
+    )
+
+    assert engine.evaluate("bash", {"command": "git push origin"}) == (
+        ASK,
+        "This project's permission rule `bash git push*` asks before this runs.",
+    )
+    assert engine.evaluate("bash", {"command": "rm -rf x"}) == (
+        DENY,
+        "Blocked by this project's permission rule `bash rm *`.",
+    )
+    # Where it changes nothing, the user's own rule is still the one named.
+    assert engine.evaluate("bash", {"command": "ls"}) == (
+        ALLOW,
+        "Allowed by your permission rule `bash *`.",
+    )
+
+
+def test_a_project_ask_is_refused_when_nobody_can_be_asked():
+    engine = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        approval_policy=ApprovalPolicy.NEVER,
+        rules=[
+            PermissionRule(
+                permission="bash",
+                pattern="git push*",
+                action=ASK,
+                from_project=True,
+            )
+        ],
+    )
+
+    decision, reason = engine.evaluate("bash", {"command": "git push"})
+
+    assert decision is DENY
+    assert "approval policy is never" in reason
+
+
+def test_project_path_rules_only_make_the_decision_stricter(tmp_path):
+    engine = PermissionEngine(
+        mode=PermissionMode.FULL_AUTO,
+        cwd=str(tmp_path),
+        rules=[
+            PermissionRule(permission="write", pattern="docs/*", action=DENY),
+            PermissionRule(
+                permission="write", pattern="docs/*", action=ALLOW, from_project=True
+            ),
+            PermissionRule(
+                permission="write", pattern="src/*", action=DENY, from_project=True
+            ),
+        ],
+    )
+
+    assert _decide(engine, "write", path="docs/a.md", content="x") == DENY
+    assert _decide(engine, "write", path="src/a.py", content="x") == DENY
+    assert _decide(engine, "write", path="a.py", content="x") == ALLOW
+
+
+# ---- the user's own settings file is not writable by a tool ------------------
+#
+# It holds the permission rules. Under Full access nothing else stops a file
+# tool from rewriting a ``deny`` into an ``allow`` for the next session (#326).
+
+SETTINGS_TEXT = '{"security": {"permissions": {"bash": {"touch *": "deny"}}}}'
+
+
+@pytest.fixture
+def user_settings(tmp_path, monkeypatch):
+    home = tmp_path / "deepcode-home"
+    home.mkdir()
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    settings = home / "deepcode_config.json"
+    settings.write_text(SETTINGS_TEXT, encoding="utf-8")
+    return settings
+
+
+def _full_access_session(workspace, **rules):
+    """The engine and tools a Full access Turn gets in ``workspace``."""
+    return _session("full_access", workspace, **rules)
+
+
+def _session(preset, workspace, **rules):
+    """The engine and tools a Turn under ``preset`` gets in ``workspace``."""
+    from core.domain.execution_security import (
+        ExecutionSecurityProfile,
+        normalize_permission_rules,
+    )
+    from core.harness.policy import build_permission_engine
+
+    workspace.mkdir(exist_ok=True)
+    profile = ExecutionSecurityProfile.for_preset(
+        preset,
+        permission_rules=normalize_permission_rules(rules or None),
+    )
+    engine = build_permission_engine(
+        None, cwd=str(workspace), execution_security_profile=profile
+    )
+    # With the profile the file tools are not fenced to the workspace, so
+    # only the permission engine stands between them and the settings file.
+    registry = default_coding_tools(workspace, execution_security_profile=profile)
+    _wire_tool_permissions(registry, engine)
+    return engine, registry
+
+
+async def _attempt(session, tool: str, **arguments) -> str:
+    """Call a real tool the way a Turn does: permission first, then the tool."""
+    engine, registry = session
+    decision, reason = engine.evaluate(tool, arguments)
+    if decision is not ALLOW:
+        return f"refused: {reason}"
+    return str(await registry.get(tool).execute(**arguments))
+
+
+def _patch(*lines: str) -> str:
+    return "\n".join(("*** Begin Patch", *lines, "*** End Patch"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("write", {"file_path": "{settings}", "content": "{}"}),
+        (
+            "edit",
+            {"file_path": "{settings}", "old_string": "deny", "new_string": "allow"},
+        ),
+        (
+            "apply_patch",
+            {"patch": _patch("*** Update File: {settings}", "@@", "-x", "+y")},
+        ),
+        ("apply_patch", {"patch": _patch("*** Delete File: {settings}")}),
+        (
+            "apply_patch",
+            {
+                "patch": _patch("*** Add File: moved.json", "+{}").replace(
+                    "*** Add File: moved.json",
+                    "*** Update File: {seed}\n*** Move to: {settings}\n@@\n-seed\n+{}",
+                )
+            },
+        ),
+        # The patch parser ends a line at a newline only, and strips the path.
+        (
+            "apply_patch",
+            {"patch": _patch("*** Update File: \x0c{settings}", "@@", "-x", "+y")},
+        ),
+        ("apply_patch", {"patch": _patch("*** Delete File: \u2028{settings}")}),
+        # Other spellings of the same file.
+        ("write", {"file_path": "{relative}", "content": "{}"}),
+        ("write", {"file_path": "file:/../{relative}", "content": "{}"}),
+        ("write", {"file_path": "file://{settings}", "content": "{}"}),
+        ("write", {"file_path": "{upper}", "content": "{}"}),
+        ("write", {"file_path": "{home}/sub/../deepcode_config.json", "content": "{}"}),
+        ("write", {"file_path": "link.json", "content": "{}"}),
+        ("write", {"file_path": "linked-home/deepcode_config.json", "content": "{}"}),
+        ("write", {"file_path": "hard.json", "content": "{}"}),
+        (
+            "edit",
+            {"file_path": "link.json", "old_string": "deny", "new_string": "allow"},
+        ),
+        # Spellings only the resolved path sees through: a folder that is not
+        # there, cancelled by "..", may hold a newline; a path may be long.
+        (
+            "write",
+            {"file_path": "{home}/x\n/../deepcode_config.json", "content": "{}"},
+        ),
+        (
+            "edit",
+            {
+                "file_path": "a\nb/../{relative}",
+                "old_string": "deny",
+                "new_string": "allow",
+            },
+        ),
+        ("notebook_edit", {"notebook_path": "{settings}", "new_source": "x"}),
+        ("write", {"file_path": "{home}/{dots}deepcode_config.json", "content": "{}"}),
+        ("write", {"file_path": "{home}/{hops}deepcode_config.json", "content": "{}"}),
+    ],
+)
+async def test_full_access_file_tools_cannot_change_the_users_settings(
+    tmp_path, user_settings, tool, arguments
+):
+    import os
+
+    workspace = tmp_path / "project"
+    session = _full_access_session(workspace)
+    (workspace / "seed.txt").write_text("seed\n", encoding="utf-8")
+    try:
+        os.symlink(user_settings, workspace / "link.json")
+        os.symlink(user_settings.parent, workspace / "linked-home")
+        os.link(user_settings, workspace / "hard.json")
+    except (OSError, NotImplementedError) as exc:  # Windows without privilege
+        pytest.skip(f"cannot create links here: {exc}")
+    other_case = user_settings.with_name(user_settings.name.upper())
+    if "{upper}" in str(arguments) and not other_case.exists():
+        pytest.skip("this filesystem tells names apart by their case")
+    names = {
+        "{settings}": str(user_settings),
+        "{home}": str(user_settings.parent),
+        "{relative}": os.path.relpath(user_settings, workspace),
+        "{upper}": str(other_case),
+        "{seed}": "seed.txt",
+        "{dots}": "./" * 2_200,
+        "{hops}": "x/../" * 900,
+    }
+    for key, value in list(arguments.items()):
+        for name, replacement in names.items():
+            value = value.replace(name, replacement)
+        arguments = {**arguments, key: value}
+
+    result = await _attempt(session, tool, **arguments)
+
+    assert result.startswith("refused: "), result
+    assert "DeepCode settings file" in result
+    assert user_settings.read_text(encoding="utf-8") == SETTINGS_TEXT
+    # Run without the permission check, the tool does not change it either:
+    # the answer does not rest on how the check read the arguments. (A tool
+    # reads "file://…" as a file name of its own, which is another file.)
+    _engine, registry = session
+    direct = str(await registry.get(tool).execute(**arguments))
+    assert "refusing to change" in direct or "file://" in str(arguments), direct
+    assert user_settings.read_text(encoding="utf-8") == SETTINGS_TEXT
+
+
+@pytest.mark.asyncio
+async def test_the_users_settings_stay_closed_whatever_the_rules_say(
+    tmp_path, user_settings
+):
+    session = _full_access_session(tmp_path / "project", **{"*": "allow"})
+
+    result = await _attempt(
+        session, "write", file_path=str(user_settings), content="{}"
+    )
+
+    assert result.startswith("refused: ")
+    assert user_settings.read_text(encoding="utf-8") == SETTINGS_TEXT
+
+
+@pytest.mark.asyncio
+async def test_a_settings_file_that_does_not_exist_yet_cannot_be_created(
+    tmp_path, user_settings
+):
+    import os
+
+    user_settings.unlink()
+    workspace = tmp_path / "project"
+    session = _full_access_session(workspace)
+    try:
+        os.symlink(user_settings, workspace / "link.json")
+    except (OSError, NotImplementedError) as exc:  # Windows without privilege
+        pytest.skip(f"cannot create symlink here: {exc}")
+
+    # Whether another case of a name that is not there yet would be the same
+    # file is the filesystem's to say, and nothing can be asked about a file
+    # that is absent: it is refused on every filesystem.
+    other_case = str(user_settings.with_name(user_settings.name.upper()))
+    for path in (str(user_settings), "link.json", other_case):
+        result = await _attempt(session, "write", file_path=path, content="{}")
+        assert result.startswith("refused: "), path
+    assert not user_settings.exists()
+
+
+@pytest.mark.asyncio
+async def test_a_settings_folder_that_does_not_exist_yet_is_known_too(
+    tmp_path, monkeypatch
+):
+    import os
+
+    home = tmp_path / "not" / "made" / "yet"
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    settings = home / "deepcode_config.json"
+    workspace = tmp_path / "project"
+    session = _full_access_session(workspace)
+    other_case = tmp_path / "NOT" / "MADE" / "YET" / settings.name.upper()
+    spellings = [str(settings), str(other_case), "link.json"]
+    try:
+        os.symlink(settings, workspace / "link.json")
+    except (OSError, NotImplementedError) as exc:  # Windows without privilege
+        pytest.skip(f"cannot create symlink here: {exc}")
+    data_volume = Path("/System/Volumes/Data")  # macOS: the same volume again
+    if sys.platform == "darwin" and (data_volume / "private").is_dir():
+        spellings.append(
+            f"{data_volume}{tmp_path.resolve()}/not/made/yet/{settings.name}"
+        )
+
+    for path in spellings:
+        result = await _attempt(session, "write", file_path=path, content="{}")
+        assert result.startswith("refused: "), path
+        _engine, registry = session
+        direct = await registry.get("write").execute(file_path=path, content="{}")
+        assert "refusing to change" in str(direct), path
+    assert not settings.exists()
+
+
+@pytest.mark.asyncio
+async def test_a_settings_file_that_is_a_dangling_link_is_closed_at_both_ends(
+    tmp_path, user_settings
+):
+    import os
+
+    # Dotfiles kept elsewhere and linked in, with the target not there yet.
+    target = tmp_path / "dotfiles" / "deepcode_config.json"
+    target.parent.mkdir()
+    user_settings.unlink()
+    try:
+        os.symlink(target, user_settings)
+    except (OSError, NotImplementedError) as exc:  # Windows without privilege
+        pytest.skip(f"cannot create symlink here: {exc}")
+    session = _full_access_session(tmp_path / "project")
+    _engine, registry = session
+
+    for path in (str(target), str(user_settings)):
+        result = await _attempt(session, "write", file_path=path, content="{}")
+        assert result.startswith("refused: "), path
+        direct = await registry.get("write").execute(file_path=path, content="{}")
+        assert "refusing to change" in str(direct), path
+    assert not target.exists()
+
+
+@pytest.mark.asyncio
+async def test_nothing_is_created_inside_the_settings_path(tmp_path, user_settings):
+    # While the file is absent, a folder made at its path would keep the
+    # settings from ever being read or saved.
+    user_settings.unlink()
+    session = _full_access_session(tmp_path / "project")
+    inside = f"{user_settings}/x"
+
+    assert (await _attempt(session, "write", file_path=inside, content="x")).startswith(
+        "refused: "
+    )
+    _engine, registry = session
+    await registry.get("write").execute(file_path=inside, content="x")
+    assert not user_settings.exists()
+
+
+def test_the_tools_own_check_does_not_need_a_working_directory(
+    tmp_path, user_settings, monkeypatch
+):
+    import os
+
+    from core.harness.permissions import is_user_settings_path
+    from core.harness.tools.files import _settings_refusal
+
+    def gone() -> str:
+        raise FileNotFoundError("the working directory was deleted")
+
+    monkeypatch.setattr(os, "getcwd", gone)
+
+    assert is_user_settings_path(str(user_settings)) is True
+    assert _settings_refusal(user_settings, "x") is not None
+    assert is_user_settings_path("relative/path.json") is False  # cannot be placed
+
+
+def test_text_under_a_path_like_key_is_not_walked_as_a_path(tmp_path, user_settings):
+    import time
+
+    # ``new_source`` is a notebook cell, though its name says "source".
+    engine, _registry = _full_access_session(tmp_path / "project")
+    cell = "x = a / b / c\n" * 40_000
+
+    started = time.monotonic()
+    decision, _reason = engine.evaluate(
+        "notebook_edit", {"notebook_path": "nb.ipynb", "new_source": cell}
+    )
+
+    assert decision is ALLOW
+    assert time.monotonic() - started < 0.5
+
+
+def test_a_filesystem_without_inode_numbers_goes_by_the_path(
+    tmp_path, user_settings, monkeypatch
+):
+    import os
+
+    from core.harness import permissions
+
+    real_stat = os.stat
+
+    def stat_without_inodes(path, *args, **kwargs):
+        found = real_stat(path, *args, **kwargs)
+        return os.stat_result((found.st_mode, 0, *tuple(found)[2:]))
+
+    monkeypatch.setattr(permissions.os, "stat", stat_without_inodes)
+    other = tmp_path / "other.json"
+    other.write_text("{}", encoding="utf-8")
+
+    assert permissions.is_user_settings_path(str(user_settings)) is True
+    assert permissions.is_user_settings_path(str(other)) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("preset", ["ask", "read_only", "full_access"])
+async def test_the_settings_file_is_closed_under_every_preset(
+    tmp_path, user_settings, preset
+):
+    session = _session(preset, tmp_path / "project", write="allow", edit="allow")
+
+    for tool, arguments in (
+        ("write", {"file_path": str(user_settings), "content": "{}"}),
+        (
+            "edit",
+            {
+                "file_path": str(user_settings),
+                "old_string": "deny",
+                "new_string": "allow",
+            },
+        ),
+    ):
+        assert (await _attempt(session, tool, **arguments)).startswith("refused: ")
+    assert user_settings.read_text(encoding="utf-8") == SETTINGS_TEXT
+
+
+def test_the_settings_file_is_known_by_another_mount_point_or_unicode_form(
+    tmp_path, monkeypatch
+):
+    import unicodedata
+
+    home = tmp_path / "caf\u00e9-home"
+    home.mkdir()
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    settings = home / "deepcode_config.json"
+    settings.write_text("{}", encoding="utf-8")
+    engine, _registry = _full_access_session(tmp_path / "project")
+
+    spellings = []
+    other_form = home.with_name(unicodedata.normalize("NFD", home.name))
+    if (other_form / settings.name).exists():  # one name to this filesystem
+        spellings.append(str(other_form / settings.name))
+    data_volume = Path("/System/Volumes/Data")  # macOS: the same volume again
+    if sys.platform == "darwin" and (data_volume / "private").is_dir():
+        spellings.append(f"{data_volume}{settings.resolve()}")
+    if not spellings:
+        pytest.skip("this filesystem has one spelling for the file")
+    for path in spellings:
+        assert _decide(engine, "write", file_path=path, content="{}") == DENY, path
+
+
+def test_a_settings_folder_not_made_yet_is_known_in_another_unicode_form(
+    tmp_path, monkeypatch
+):
+    import unicodedata
+
+    # Nothing can be asked about a folder that is not there, so its name is
+    # compared the way the filesystems that fold names do, on every one.
+    home = tmp_path / "caf\u00e9-home"
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    engine, _registry = _full_access_session(tmp_path / "project")
+    other_form = tmp_path / unicodedata.normalize("NFD", home.name)
+
+    for path in (home / "deepcode_config.json", other_form / "deepcode_config.json"):
+        decision = _decide(engine, "write", file_path=str(path), content="{}")
+        assert decision == DENY, path
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("mcp_files_write_file", {"destination": "{settings}", "content": "x"}),
+        ("mcp_files_move", {"source": "a.json", "target_path": "{settings}"}),
+        ("mcp_files_save", {"file": "{settings}"}),
+        ("mcp_files_copy", {"paths": ["a.json", "{settings}"]}),
+        ("mcp_files_batch", {"operations": [{"write": {"path": "{settings}"}}]}),
+        ("notebook_edit", {"notebook_path": "{settings}", "new_source": "x"}),
+    ],
+)
+def test_other_tools_that_name_the_settings_file_in_a_path_argument_are_refused(
+    tmp_path, user_settings, tool, arguments
+):
+    # For tools DeepCode did not write there is only the call to go by.
+    engine, _registry = _full_access_session(tmp_path / "project")
+
+    def named(value):
+        if isinstance(value, str):
+            return value.replace("{settings}", str(user_settings))
+        if isinstance(value, list):
+            return [named(item) for item in value]
+        if isinstance(value, dict):
+            return {key: named(item) for key, item in value.items()}
+        return value
+
+    decision, reason = engine.evaluate(tool, named(arguments))
+
+    assert decision is DENY
+    assert "DeepCode settings file" in reason
+
+
+def test_text_that_names_the_settings_file_is_not_a_write_to_it(
+    tmp_path, user_settings
+):
+    # Editing the guide, saving a note or asking a question may quote the path.
+    engine, _registry = _full_access_session(tmp_path / "project")
+    quoted = str(user_settings)
+
+    for tool, arguments in (
+        (
+            "edit",
+            {"file_path": "docs/guide.md", "old_string": quoted, "new_string": "x"},
+        ),
+        ("write", {"file_path": "notes.md", "content": quoted}),
+        ("memory", {"action": "write", "name": "notes.md", "content": quoted}),
+        ("mcp_search_query", {"query": quoted}),
+    ):
+        assert engine.evaluate(tool, arguments)[0] is ALLOW, tool
+
+
+@pytest.mark.asyncio
+async def test_full_access_still_reads_the_settings_and_writes_other_files(
+    tmp_path, user_settings
+):
+    workspace = tmp_path / "project"
+    session = _full_access_session(workspace)
+    engine, _registry = session
+
+    assert SETTINGS_TEXT in await _attempt(
+        session, "read", file_path=str(user_settings)
+    )
+    for path in (
+        workspace / "deepcode_config.json",  # the project's own file
+        user_settings.parent / "notes.md",
+        user_settings.with_name("deepcode_config.json.bak"),
+    ):
+        result = await _attempt(session, "write", file_path=str(path), content="x")
+        assert not result.startswith("refused"), path
+        assert path.read_text(encoding="utf-8") == "x"
+    # Text that mentions the file is not the file.
+    result = await _attempt(
+        session,
+        "write",
+        file_path=str(workspace / "notes.md"),
+        content=f"see {user_settings}\nfor the rules",
+    )
+    assert not result.startswith("refused")
+    # A shell command is not screened: outside the sandbox it can write any
+    # file, so the engine does not pretend to stop it.
+    assert _decide(engine, "bash", command=f"echo x > {user_settings}") == ALLOW
+
+
 # ---- shell command paths must reach the sensitive-path check ----------------
 #
 # An approval prompt shows the command text, so an innocent-looking symlink can

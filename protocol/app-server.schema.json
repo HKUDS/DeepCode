@@ -131,6 +131,14 @@
             "ask",
             "deny"
           ]
+        },
+        "source": {
+          "description": "Present for a rule from the project's config file. Such a rule can only make a call stricter than the user's own rules decide; one that allows only makes an exception to the project's other rules.",
+          "type": "string",
+          "enum": [
+            "user",
+            "project"
+          ]
         }
       },
       "required": [
@@ -1417,12 +1425,13 @@
           ]
         },
         "ignoredProjectSecurity": {
-          "description": "Security settings the project's config file asks for but cannot set: Full access, or the sandbox off.",
+          "description": "Security settings the project's config file asks for but cannot set: Full access (accessPreset), the sandbox off, or a default access less strict than the user's own (looserAccess).",
           "type": "array",
           "items": {
             "enum": [
               "accessPreset",
-              "sandbox"
+              "sandbox",
+              "looserAccess"
             ]
           }
         },
