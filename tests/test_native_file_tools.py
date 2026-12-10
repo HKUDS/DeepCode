@@ -344,6 +344,8 @@ def test_default_coding_tools_registry(tmp_path):
         "grep",
         "glob",
         "memory",
+        "task_output",
+        "task_stop",
         "skill",
         "update_plan",
         "web_fetch",
