@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib.util
 import json
@@ -277,13 +278,14 @@ class OpenAICompatProvider(LLMProvider):
                 if key.lower() != "authorization"
             }
 
-        self._client = AsyncOpenAI(
-            api_key="no-key" if auth_mode == "none" else api_key or "no-key",
-            base_url=effective_base,
-            default_headers=default_headers,
-            max_retries=0,
-            timeout=_get_default_request_timeout_s(),
-        )
+        self._client_kwargs: dict[str, Any] = {
+            "api_key": "no-key" if auth_mode == "none" else api_key or "no-key",
+            "base_url": effective_base,
+            "default_headers": default_headers,
+            "max_retries": 0,
+            "timeout": _get_default_request_timeout_s(),
+        }
+        self._client = AsyncOpenAI(**self._client_kwargs)
 
         # Responses API circuit breaker: skip after repeated failures,
         # probe again after _RESPONSES_PROBE_INTERVAL_S seconds.
@@ -292,6 +294,25 @@ class OpenAICompatProvider(LLMProvider):
 
     async def aclose(self) -> None:
         await self._client.close()
+
+    def reset_transport(self) -> None:
+        """Rebuild the client so the retry uses a fresh socket pool.
+
+        A pooled connection can die between requests (proxy restart, idle
+        timeout) and the next attempt then fails on the same closed socket.
+        The runtime credential is carried over: rebuilding must not silently
+        revert a rotation.
+        """
+        old = self._client
+        kwargs = dict(self._client_kwargs)
+        kwargs["api_key"] = (
+            "no-key" if self.auth_mode == "none" else self.api_key or "no-key"
+        )
+        self._client = AsyncOpenAI(**kwargs)
+        try:
+            asyncio.get_running_loop().create_task(old.close())
+        except RuntimeError:  # pragma: no cover - only outside a loop
+            pass
 
     def _set_runtime_credential(self, key: str | None) -> None:
         self.api_key = key
