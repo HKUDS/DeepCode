@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "source": {
+    "session_id": "example-failure",
+    "title": "Example: a failed command",
+    "created_at": "2026-12-05T00:00:00+00:00",
+    "captured_at": "2026-12-05T12:37:29.052381+00:00",
+    "messages": 3
+  },
+  "context": {
+    "model": "deepseek-flash",
+    "mode": "code",
+    "connection_id": "deepseek",
+    "reasoning_effort": "max",
+    "context_window": 1048576,
+    "tool_names": [
+      "bash"
+    ],
+    "workspace": "<workspace>",
+    "fingerprint": "6a7f98800d7a74a8"
+  },
+  "failure": {
+    "tool": "bash",
+    "call_id": "call-1",
+    "signature": "exit 1",
+    "step": 3
+  },
+  "steps": [
+    {
+      "role": "user",
+      "content": "run the check for <redacted>"
+    },
+    {
+      "role": "assistant",
+      "content": "running the check",
+      "tool_calls": [
+        {
+          "id": "call-1",
+          "name": "bash",
+          "arguments": {
+            "command": "<redacted> cd <home> && ./run.sh"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "name": "bash",
+      "call_id": "call-1",
+      "content": "[exit 1]\nValueError: bad input\n<redacted>\\report.txt",
+      "error": true,
+      "signature": "exit 1"
+    }
+  ],
+  "redactions": 5
+}
