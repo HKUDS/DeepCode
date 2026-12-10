@@ -11,6 +11,7 @@ from loguru import logger
 
 from core.agent_runtime.tools.base import Tool, ToolResult
 from core.agent_runtime.tools.registry import ToolRegistry
+from core.mcp.auth_tools import McpAuthTool
 from core.mcp.connection import CredentialResolver, McpConnection, OAuthProviderFactory
 from core.mcp.models import McpRuntimePlan, McpStartupError, ResolvedMcpServer
 from core.mcp.naming import (
@@ -156,6 +157,11 @@ class McpSessionRuntime:
         self._lock = asyncio.Lock()
         self._started = False
         self._closed = False
+        from core.mcp.oauth import McpOAuthManager
+
+        self._oauth_manager = McpOAuthManager()
+        self._auth_tasks: set[asyncio.Task[Any]] = set()
+        self._auth_tool_registered = False
         # Provider-binding bookkeeping (arXiv:2611.21577). Two servers may
         # advertise tools a model cannot tell apart; recording that here turns
         # an invisible selection hazard into a warning. It never blocks a tool:
@@ -168,6 +174,55 @@ class McpSessionRuntime:
     @property
     def started(self) -> bool:
         return self._started
+
+    @property
+    def oauth_manager(self) -> Any:
+        return self._oauth_manager
+
+    def track_auth_flow(self, server_id: str, flow_id: str) -> None:
+        """Finish an OAuth flow in the background and activate the server."""
+        task = asyncio.create_task(
+            self._finish_auth(server_id, flow_id),
+            name=f"deepcode-mcp-auth-{server_id}",
+        )
+        self._auth_tasks.add(task)
+        task.add_done_callback(self._auth_tasks.discard)
+
+    async def _finish_auth(self, server_id: str, flow_id: str) -> None:
+        try:
+            info = await asyncio.to_thread(
+                self._oauth_manager.wait,
+                flow_id,
+                timeout=310,
+            )
+        except Exception:  # noqa: BLE001 - auth runs off the request path
+            logger.exception("MCP OAuth flow {} failed", flow_id)
+            return
+        if info.status == "authenticated":
+            await self.activate_server(server_id)
+        else:
+            logger.warning(
+                "MCP OAuth flow for {} ended as {}: {}",
+                server_id,
+                info.status,
+                info.error or "",
+            )
+
+    def _ensure_auth_tool(self, used: set[str]) -> list[str]:
+        if self._auth_tool_registered:
+            return []
+        oauth_servers = [
+            server
+            for server in self.plan.servers
+            if getattr(server.definition, "auth", None) == "oauth"
+            and getattr(server.definition, "type", None) != "stdio"
+        ]
+        if not oauth_servers:
+            return []
+        name = visible_tool_name("deepcode_mcp", "authenticate", used=used)
+        self.registry.register(McpAuthTool(self, visible_name=name))
+        self._auth_tool_registered = True
+        return [name]
 
     @property
     def available_server_ids(self) -> tuple[str, ...]:
@@ -318,6 +373,7 @@ class McpSessionRuntime:
                     )
                 )
                 registered.append(activation_name)
+            registered.extend(self._ensure_auth_tool(used=used))
             self._registered_tools = tuple(registered)
             self._started = True
             self._publish_statuses()
@@ -498,10 +554,17 @@ class McpSessionRuntime:
         return self._identity_collisions
 
     async def aclose(self) -> None:
+        for task in tuple(self._auth_tasks):
+            task.cancel()
+        if self._auth_tasks:
+            await asyncio.gather(*self._auth_tasks, return_exceptions=True)
+            self._auth_tasks.clear()
+        self._oauth_manager.close()
         async with self._lock:
             if self._closed:
                 return
             self._closed = True
+            self._auth_tool_registered = False
             for name in self._registered_tools:
                 self.registry.unregister(name)
             self._registered_tools = ()
