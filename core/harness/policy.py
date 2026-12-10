@@ -21,7 +21,7 @@ from core.domain.execution_security import (
     ExecutionAccessPreset,
     ExecutionSecurityProfile,
     FilesystemScope,
-    normalize_permission_rules,
+    security_permission_rules,
 )
 from core.harness.permissions import (
     PermissionEngine,
@@ -135,9 +135,7 @@ def resolve_execution_security_profile(
         command_sandbox=sandbox_enabled(_explicit_config_sandbox(security_config)),
         filesystem_scope=FilesystemScope.WORKSPACE,
         approval_policy=ApprovalPolicy.ON_REQUEST,
-        permission_rules=normalize_permission_rules(
-            getattr(security_config, "permissions", None)
-        ),
+        permission_rules=security_permission_rules(security_config),
     )
 
 

@@ -633,6 +633,19 @@ class AgentSession:
             out.append(self._events.get_nowait())
         return out
 
+    def visible_tool_names(self) -> tuple[str, ...]:
+        """Resolve the live registry through the active Skill and session filters."""
+        names = tuple(self._tools.tool_names)
+        if self._skill_runtime is not None:
+            skill_names = self._skill_runtime.visible_tool_names(names)
+            if skill_names is not None:
+                names = tuple(skill_names)
+        if self._tool_filter is not None:
+            value = self._tool_filter(names)
+            if value is not None:
+                names = tuple(str(name) for name in value)
+        return names
+
     @property
     def history(self) -> list[dict[str, Any]]:
         return list(self._history)
@@ -732,7 +745,7 @@ class AgentSession:
             # SessionEnd fires exactly once, here — at the real session
             # termination boundary — never per turn. Per-turn notifications
             # are the Stop event's job (see _EVENTS_WITHOUT_MATCHER).
-            await self._run_end_hook(reason="other")
+            await self.aclose()
             self._emit(ShutdownComplete())
         else:  # pragma: no cover - exhaustive guard
             self._emit(ErrorEvent(message=f"unknown op: {op!r}"))
@@ -818,16 +831,21 @@ class AgentSession:
             if self._session_end_fired:
                 return
             self._session_end_fired = True
-            # Spawned agents use their dedicated SubagentStop lifecycle.
-            if self._agent_context is not None:
-                return
             engine = self._hooks_engine
-            if engine is None or not engine.has_event("SessionEnd"):
+            if engine is None:
                 return
             try:
-                await engine.run_session_end(reason=reason)
+                if self._agent_context is None and engine.has_event("SessionEnd"):
+                    await engine.run_session_end(reason=reason)
             except Exception:  # noqa: BLE001 - hooks never crash a shutdown
                 logger.exception("session end hook failed")
+            finally:
+                drain = getattr(engine, "wait_for_background", None)
+                if drain is not None:
+                    try:
+                        await drain(timeout=2.0)
+                    except Exception:
+                        logger.exception("draining background hooks failed")
 
     async def _run_prompt_hooks(
         self, text: str, hook_contexts: list[str]
@@ -1073,18 +1091,6 @@ class AgentSession:
             tools=self._tools,
         )
 
-        def visible_tool_names() -> tuple[str, ...] | None:
-            names = tuple(self._tools.tool_names)
-            if self._skill_runtime is not None:
-                skill_names = self._skill_runtime.visible_tool_names(names)
-                if skill_names is not None:
-                    names = tuple(skill_names)
-            if self._tool_filter is not None:
-                value = self._tool_filter(names)
-                if value is not None:
-                    names = tuple(str(name) for name in value)
-            return names
-
         spec = AgentRunSpec(
             initial_messages=initial,
             tools=self._tools,
@@ -1109,7 +1115,7 @@ class AgentSession:
             pre_compact_hook=pre_compact_hook,
             post_compact_hook=post_compact_hook,
             tool_filter=(
-                visible_tool_names
+                self.visible_tool_names
                 if self._skill_runtime is not None or self._tool_filter is not None
                 else None
             ),

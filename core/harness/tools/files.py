@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from core.agent_runtime.tools.base import Tool, tool_parameters
+from core.harness.permissions import is_user_settings_path
 from core.harness.tools.diagnostics import format_diagnostics, run_diagnostics
 from core.harness.tools.replace import ReplaceError, replace
 
@@ -30,6 +32,23 @@ def _resolve(workspace: str, file_path: str) -> Path:
     base = Path(workspace)
     p = Path(os.path.expanduser(file_path))
     return (p if p.is_absolute() else base / p).resolve()
+
+
+def _settings_refusal(target: Path, shown: str) -> str | None:
+    """Why ``target`` may not be changed, when it is the user's settings file.
+
+    That file holds the user's permission rules, so no file tool writes it
+    under any access preset (see ``permissions.is_user_settings_path``). The
+    question is asked here, of the resolved path a tool is about to open, so
+    no spelling of the path gets around it.
+    """
+    if not is_user_settings_path(str(target)):
+        return None
+    return (
+        f"Error: refusing to change {shown}: it is the user's DeepCode settings "
+        "file, which holds their permission rules. Only the user changes it, in "
+        "Settings or with the deepcode commands."
+    )
 
 
 def _read_window(
@@ -72,6 +91,80 @@ def _within(workspace: str, target: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+@contextmanager
+def _fenced_parent(workspace: str, target: Path, *, create_parents: bool = False):
+    """Open beneath the workspace without following a swapped directory link."""
+    root = Path(workspace).resolve()
+    try:
+        relative = target.relative_to(root)
+    except ValueError as exc:
+        raise PermissionError(f"path left workspace: {target}") from exc
+    if not relative.parts:
+        raise IsADirectoryError(target)
+
+    if (
+        all(hasattr(os, flag) for flag in ("O_NOFOLLOW", "O_DIRECTORY"))
+        and os.open in os.supports_dir_fd
+    ):
+        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        if create_parents:
+            root.mkdir(parents=True, exist_ok=True)
+        root_fd = os.open(root, directory_flags)
+        parent_fd = root_fd
+        try:
+            for part in relative.parts[:-1]:
+                try:
+                    next_fd = os.open(part, directory_flags, dir_fd=parent_fd)
+                except FileNotFoundError:
+                    if not create_parents:
+                        raise
+                    try:
+                        os.mkdir(part, dir_fd=parent_fd)
+                    except FileExistsError:
+                        # A concurrent creator may have won. The open below
+                        # still rejects a symlink in its place.
+                        pass
+                    next_fd = os.open(part, directory_flags, dir_fd=parent_fd)
+                if parent_fd != root_fd:
+                    os.close(parent_fd)
+                parent_fd = next_fd
+            yield parent_fd
+            return
+        finally:
+            if parent_fd != root_fd:
+                os.close(parent_fd)
+            os.close(root_fd)
+
+    # Platforms without directory-relative opens still recheck at the actual
+    # open site, narrowing the interval after the earlier workspace check.
+    if not _within(workspace, Path(os.path.realpath(target))):
+        raise PermissionError(f"path left workspace: {target}")
+    if create_parents:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not _within(workspace, Path(os.path.realpath(target))):
+            raise PermissionError(f"path left workspace: {target}")
+    yield None
+
+
+def _open_fenced(
+    workspace: str, target: Path, mode: str, *, create_parents: bool = False
+):
+    with _fenced_parent(workspace, target, create_parents=create_parents) as parent_fd:
+        if parent_fd is None:
+            return target.open(mode, encoding="utf-8")
+        flags = {
+            "r": os.O_RDONLY,
+            "r+": os.O_RDWR,
+            "w": os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+        }[mode]
+        fd = os.open(target.name, flags | os.O_NOFOLLOW, 0o666, dir_fd=parent_fd)
+        try:
+            return os.fdopen(fd, mode, encoding="utf-8")
+        except BaseException:
+            os.close(fd)
+            raise
 
 
 @tool_parameters(
@@ -212,9 +305,17 @@ class WriteTool(Tool):
                 f"Error: refusing to write outside the workspace: {file_path}. "
                 "Writes are fenced to the workspace directory."
             )
+        if refusal := _settings_refusal(target, file_path):
+            return refusal
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
+            if self._allow_outside_workspace:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+            else:
+                with _open_fenced(
+                    self._workspace, target, "w", create_parents=True
+                ) as output:
+                    output.write(content)
         except OSError as exc:
             return f"Error: could not write {file_path}: {exc}"
         result = f"Wrote {len(content)} bytes to {file_path}"
@@ -289,24 +390,28 @@ class EditTool(Tool):
                 f"Error: refusing to edit outside the workspace: {file_path}. "
                 "Edits are fenced to the workspace directory."
             )
-        if not target.exists():
+        if refusal := _settings_refusal(target, file_path):
+            return refusal
+        try:
+            opened = (
+                target.open("r+", encoding="utf-8")
+                if self._allow_outside_workspace
+                else _open_fenced(self._workspace, target, "r+")
+            )
+            with opened:
+                content = opened.read()
+                updated = replace(content, old_string, new_string, replace_all)
+                opened.seek(0)
+                opened.write(updated)
+                opened.truncate()
+        except FileNotFoundError:
             return (
                 f"Error: file not found: {file_path}. Use write to create a new file."
             )
-        try:
-            content = target.read_text(encoding="utf-8")
-        except OSError as exc:
-            return f"Error: could not read {file_path}: {exc}"
-
-        try:
-            updated = replace(content, old_string, new_string, replace_all)
         except ReplaceError as exc:
             return f"Error: {exc}"
         except ValueError as exc:
             return f"Error: {exc}"
-
-        try:
-            target.write_text(updated, encoding="utf-8")
         except OSError as exc:
             return f"Error: could not write {file_path}: {exc}"
 

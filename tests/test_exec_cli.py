@@ -269,3 +269,94 @@ def test_exec_marks_a_refused_call_apart_from_a_failed_one(capsys):
         )
 
     assert capsys.readouterr().out.split() == ["⊘", "bash", "✗", "bash", "✓", "bash"]
+
+
+def test_exec_json_result_appends_one_envelope(tmp_path, monkeypatch, capsys):
+    provider = _ScriptedProvider(
+        [LLMResponse(content="all done", finish_reason="stop")]
+    )
+    _patch(monkeypatch, provider)
+
+    rc = exec_cli.main(
+        [
+            "--workspace",
+            str(tmp_path),
+            "--trust",
+            "--json",
+            "--json-result",
+            "say hello",
+        ]
+    )
+
+    assert rc == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    events = [json.loads(line) for line in lines]
+    assert all(set(event) == {"id", "msg"} for event in events[:-1])
+    result = events[-1]
+    assert result["type"] == "result"
+    assert result["status"] == "completed"
+    assert result["stopReason"]
+    assert result["finalText"] == "all done"
+    assert result["sessionId"] and result["turnId"]
+    assert result["exitCode"] == 0
+
+
+def test_exec_json_result_alone_is_the_only_stdout_line(tmp_path, monkeypatch, capsys):
+    provider = _ScriptedProvider(
+        [LLMResponse(content="all done", finish_reason="stop")]
+    )
+    _patch(monkeypatch, provider)
+
+    rc = exec_cli.main(
+        ["--workspace", str(tmp_path), "--trust", "--json-result", "say hello"]
+    )
+
+    assert rc == 0
+    output = capsys.readouterr().out
+    result = json.loads(output)
+    assert result["type"] == "result"
+    assert result["finalText"] == "all done"
+    assert "· Turn started" not in output
+
+
+def test_exec_json_result_reports_failure(tmp_path, monkeypatch, capsys):
+    provider = _ScriptedProvider(
+        [LLMResponse(content="boom", finish_reason="error", error_kind="test")]
+    )
+    _patch(monkeypatch, provider)
+
+    rc = exec_cli.main(
+        [
+            "--workspace",
+            str(tmp_path),
+            "--trust",
+            "--json",
+            "--json-result",
+            "do a thing",
+        ]
+    )
+
+    assert rc == 1
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    result = json.loads(lines[-1])
+    assert result["type"] == "result"
+    assert result["status"] != "completed"
+    assert result["exitCode"] == 1
+
+
+def test_exec_json_result_reports_config_error(tmp_path, monkeypatch, capsys):
+    provider = _ScriptedProvider(
+        [LLMResponse(content="must not run", finish_reason="stop")]
+    )
+    _patch(monkeypatch, provider)
+
+    rc = exec_cli.main(
+        ["--workspace", str(tmp_path), "--json-result", "inspect this project"]
+    )
+
+    assert rc == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["type"] == "result"
+    assert result["status"] == "error"
+    assert result["exitCode"] == 1
+    assert result["error"]

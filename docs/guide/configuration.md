@@ -19,6 +19,13 @@ endpoints, headers or named connections, the `dictation` endpoint, Full
 access, or turn the command sandbox off. Those keys are ignored when they
 appear in a project file.
 
+For `security`, a project file can make your settings stricter, never looser.
+Its `accessPreset` is used only when it is at least as strict as your own
+(Read only, then Ask, then Full access). Its `permissions` are added to yours
+instead of overriding them: its `ask` and `deny` rules apply, its `allow`
+rules only exempt a call from the project's own rules, and for each call the
+stricter of your rules and the project's decides.
+
 `deepcode init` writes a user file that sets the default access to **Ask**:
 
 ```json
@@ -70,6 +77,14 @@ tool.
 ```
 
 A `deny` rule applies under every access preset, including Full access.
+Path patterns cover paths passed to file tools, including files named in an
+`apply_patch` payload. They do not inspect paths used inside shell commands;
+use a command rule for `bash` (or another shell tool) to control those calls.
+
+Rules are read when a Turn starts. DeepCode's file tools cannot write your
+user settings file under any preset. Under Full access a shell command or code
+mode can still change it, as they can any file of yours; see
+[Access presets](security.md#access-presets).
 
 ### Model egress
 
@@ -135,8 +150,9 @@ the model route.
 | `DEEPCODE_HOME` | `~/.deepcode` | Where configuration, credentials, Sessions, state and logs live. |
 | `DEEPCODE_SESSIONS_DIR` | `$DEEPCODE_HOME/sessions` | Where Session files are stored. |
 | `DEEPCODE_RISK_EVALUATOR` | off | `1` screens a tool call that would run without asking; a risky call asks for approval instead. Not used under Full access. |
-| `DEEPCODE_COMMAND_SCREEN` | not set | `strict` adds screens for piping downloads into a shell and for package installs from unusual indexes or with look-alike names. The destructive-command screen is always on. |
+| `DEEPCODE_COMMAND_SCREEN` | not set | `strict` adds screens for piping downloads into a shell, for package installs from unusual indexes or with look-alike names, and for Python calls that would import a shadow module from the working directory or the script's directory. The destructive-command screen is always on. |
 | `DEEPCODE_ALLOW_REMOTE_SCRIPT` | off | `1` lets one deliberate run pass the download-into-shell screen. |
+| `DEEPCODE_ALLOW_CWD_SHADOW` | off | `1` lets a deliberate Python run pass the working-directory shadow screen (only used with `DEEPCODE_COMMAND_SCREEN=strict`). |
 | `DEEPCODE_BASH_SCRUB_ENV` | off | `1` removes credential-like variables (names containing KEY, TOKEN, SECRET, PASSWORD, CREDENTIAL or AUTH) from the environment of shell commands, hooks and code mode. |
 | `DEEPCODE_BASH_FULL_ENV` | off | `1` gives shell commands the full environment, including the model keys DeepCode itself uses, which are otherwise removed. |
 | `DEEPCODE_KEYRING` | off | `1` also reads connection keys from the OS keychain (service name `deepcode`) when `credentials.json` has none. Needs the `keyring` Python package; DeepCode still writes keys only to `credentials.json`. |

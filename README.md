@@ -428,7 +428,8 @@ Chat Completions, OpenAI Responses or Anthropic Messages API.
   private token; the Web client signs in with a one-time link.
 - **Project trust.** The agent does not run in a folder you have not trusted.
   A project's own config cannot select Full access, turn off the sandbox or
-  redirect model requests.
+  redirect model requests, and it can make your permission rules stricter,
+  never looser.
 - **Access presets and approvals.** **Ask** asks before edits and commands and
   runs shell commands in an OS sandbox; **Read only** denies changes; **Full
   access** removes approvals and the sandbox. Your `deny` rules apply under

@@ -578,6 +578,16 @@ class ApprovalRepository:
         ).fetchall()
         return [self._from_row(row) for row in rows]
 
+    def list_pending(self, *, limit: int = 50) -> list[Approval]:
+        """Pending approvals across every Thread, oldest first."""
+
+        rows = self.connection.execute(
+            "SELECT * FROM approvals WHERE status = 'pending' "
+            "ORDER BY requested_at, id LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+        return [self._from_row(row) for row in rows]
+
     @staticmethod
     def _from_row(row: sqlite3.Row) -> Approval:
         return Approval(

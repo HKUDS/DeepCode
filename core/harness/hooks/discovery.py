@@ -64,6 +64,11 @@ class Handler:
     display_order: int
     status_message: str | None = None
     env: dict[str, str] = field(default_factory=dict)
+    # Fire-and-forget (Claude-Code-compatible ``"async": true``): the engine
+    # spawns the command in the background and does not await it or fold its
+    # decision. Async hooks can observe (telemetry, indexing) but can never
+    # block, rewrite input, or inject context.
+    async_: bool = False
 
 
 @dataclass(slots=True)
@@ -210,9 +215,7 @@ def _append_group(
                 f"skipping {htype!r} hook in {path}: only command hooks supported"
             )
             continue
-        if handler.get("async"):
-            warnings.append(f"skipping async hook in {path}: async hooks not supported")
-            continue
+        is_async = handler.get("async") is True
         command = handler.get("command")
         if not isinstance(command, str) or not command.strip():
             warnings.append(f"skipping empty hook command in {path}")
@@ -244,6 +247,7 @@ def _append_group(
                 status_message=status_message
                 if isinstance(status_message, str)
                 else None,
+                async_=is_async,
             )
         )
         order += 1
