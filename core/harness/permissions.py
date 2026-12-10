@@ -191,7 +191,9 @@ class PermissionRule:
 
 
 # A ``file:`` URL holds no raw whitespace (a space is written ``%20``), which
-# tells it apart from text that merely starts with "file:".
+# tells it apart from text that merely starts with "file:". A path that does
+# hold a space is still read where it matters: the settings gate below tries
+# the spelling directly (see ``_file_url_readings``).
 _FILE_URL = re.compile(r"file:\S*", re.IGNORECASE)
 
 
@@ -213,8 +215,15 @@ def _strip_file_scheme(raw: str) -> str:
     except ValueError:
         return raw
     path = unquote(parts.path or "")
-    if parts.netloc and parts.netloc.lower() not in ("localhost", "127.0.0.1", "::1"):
-        path = f"//{parts.netloc}{path}"
+    netloc = parts.netloc
+    if netloc and re.match(r"^[A-Za-z]:(?:[\\/]|$)", netloc):
+        # ``file://C:/x`` and the Windows-native ``file://C:\x`` put the drive
+        # in the host position, which ``urlparse`` reports as a netloc. Read
+        # as a machine name it would become ``//C:/x`` — a UNC path to a host
+        # called "C", which no rule recognises and no tool opens.
+        path = netloc + path
+    elif netloc and netloc.lower() not in ("localhost", "127.0.0.1", "::1"):
+        path = f"//{netloc}{path}"
     if re.match(r"^/[A-Za-z]:", path):
         # Windows drive form: file:///C:/x -> /C:/x -> C:/x.
         path = path[1:]
@@ -370,21 +379,20 @@ def is_user_settings_path(raw: str, cwd: str | None = None) -> bool:
 
     try:
         settings_path = os.path.normpath(str(home_config_path()))
-        # The path itself, and what it leads to when it is a link whose
-        # target is not there yet.
-        settings = {
-            _file_identity(settings_path),
-            _file_identity(os.path.realpath(settings_path)),
-        }
-        inside = tuple(
-            {
-                _file_name_key(spelling) + "/"
-                for spelling in (settings_path, os.path.realpath(settings_path))
-            }
-        )
     except (OSError, ValueError, RuntimeError):
         return False
-    for reading in {raw, _strip_file_scheme(raw)}:
+    # The path itself, and what it leads to when it is a link whose target is
+    # not there yet. ``realpath`` is asked separately: on Windows it falls
+    # back to the working directory, which a Session may have had deleted, and
+    # that must not make the settings path unknowable.
+    settings_spellings = [settings_path]
+    try:
+        settings_spellings.append(os.path.realpath(settings_path))
+    except OSError:
+        pass
+    settings = {_file_identity(spelling) for spelling in settings_spellings}
+    inside = tuple({_file_name_key(spelling) + "/" for spelling in settings_spellings})
+    for reading in _file_url_readings(raw):
         try:
             expanded = os.path.expanduser(reading)
             if os.path.isabs(expanded):
@@ -398,7 +406,15 @@ def is_user_settings_path(raw: str, cwd: str | None = None) -> bool:
                 continue
             # As the kernel resolves it, as a tool that tidies it first would,
             # and with links followed even when their target is not there yet.
-            for spelling in {joined, tidy, os.path.realpath(joined)}:
+            # ``realpath`` is asked on its own: on Windows it falls back to the
+            # working directory, which a Session may have had deleted, and a
+            # failure there must not discard the spellings that need no cwd.
+            spellings = {joined, tidy}
+            try:
+                spellings.add(os.path.realpath(joined))
+            except OSError:
+                pass
+            for spelling in spellings:
                 if _file_identity(spelling) in settings or _file_name_key(
                     spelling
                 ).startswith(inside):
@@ -406,6 +422,32 @@ def is_user_settings_path(raw: str, cwd: str | None = None) -> bool:
         except (OSError, ValueError):
             continue
     return False
+
+
+def _file_url_readings(raw: str) -> set[str]:
+    """Every filesystem spelling ``raw`` may stand for.
+
+    ``_strip_file_scheme`` is strict on purpose: it must not read prose as a
+    path, so it refuses a ``file:`` URL with an unencoded space. A settings
+    check cannot afford that strictness — a Windows profile called
+    "Raymond Ginger" puts a space in every path a malicious argument could
+    spell — so this adds the naive readings as well. Over-reading is safe
+    here: a wrong guess can only deny a write to the user's own settings.
+    """
+    readings = {raw, _strip_file_scheme(raw)}
+    if raw[:5].casefold() != "file:":
+        return readings
+    tail = raw[5:]
+    if tail.startswith("//"):
+        tail = tail[2:]
+    elif tail.startswith("/"):
+        tail = tail[1:]
+    if re.match(r"^/[A-Za-z]:", tail):
+        # file:///C:/x, read after the two slashes above.
+        tail = tail[1:]
+    if tail:
+        readings.add(tail)
+    return readings
 
 
 def _file_identity(path: str) -> tuple[object, ...]:

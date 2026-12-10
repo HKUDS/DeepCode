@@ -839,9 +839,18 @@ def deepcode_home() -> Path:
     ``$DEEPCODE_HOME`` if set, else ``~/.deepcode``. This is where a user keeps
     one config (with provider keys) so ``deepcode`` runs in *any* directory —
     the same idea as Codex's ``CODEX_HOME`` / Claude Code's ``~/.claude``.
+
+    Resolution is best-effort: on Windows ``Path.resolve`` consults the working
+    directory, and a Session may have had its own deleted. The directory is
+    independent of the cwd by contract, so a failed resolve falls back to the
+    normalized spelling instead of raising.
     """
     env = os.environ.get(DEEPCODE_HOME_ENV)
-    return (Path(env).expanduser() if env else Path.home() / ".deepcode").resolve()
+    candidate = Path(env).expanduser() if env else Path.home() / ".deepcode"
+    try:
+        return candidate.resolve()
+    except OSError:
+        return Path(os.path.normpath(str(candidate)))
 
 
 def home_config_path() -> Path:
