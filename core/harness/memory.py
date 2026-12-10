@@ -55,6 +55,29 @@ _PROJECT_ROOT_MARKERS = (".git",)
 # precedence). Native first, then Claude Code interop.
 _USER_GLOBAL_FILES = ((".deepcode", "AGENTS.md"), (".claude", "CLAUDE.md"))
 _MAX_INJECT_CHARS = 8000  # keep the preamble bounded; the tool reads the rest
+# The reference agent sizes instruction injection against the window instead
+# of a flat cap: at most 5% of the context, and never less than 40 000
+# characters. A flat 8 000 silently truncates a repository's AGENTS.md on any
+# modern model, while a percentage keeps a 40k-char budget on a 200k window
+# and grows with a larger one.
+_MEMORY_CONTEXT_RATIO = 0.05
+_MEMORY_MIN_CHARS = 40_000
+_CHARS_PER_TOKEN = 4
+
+
+def memory_inject_budget(context_window_tokens: int | None) -> int:
+    """Characters of instructions allowed in the preamble.
+
+    An unknown window keeps the historical 8 000: a caller that does not know
+    the model must not suddenly inject five times more text.
+    """
+
+    if not context_window_tokens or context_window_tokens <= 0:
+        return _MAX_INJECT_CHARS
+    scaled = round(context_window_tokens * _MEMORY_CONTEXT_RATIO * _CHARS_PER_TOKEN)
+    return max(_MEMORY_MIN_CHARS, scaled)
+
+
 # Marker for every clipped read/write in this module, so a truncated value is
 # always visibly truncated rather than silently short.
 _TRUNCATION_MARK = "…[truncated]"
@@ -226,7 +249,9 @@ def _find_project_root(start: Path) -> Path | None:
     return None
 
 
-def project_instructions(workspace: str | Path) -> str:
+def project_instructions(
+    workspace: str | Path, *, max_chars: int = _MAX_INJECT_CHARS
+) -> str:
     """Project-instruction files from the repo root down to the workspace.
 
     Mirrors the reference agent's AGENTS.md discovery: find the enclosing repo
@@ -264,21 +289,23 @@ def project_instructions(workspace: str | Path) -> str:
                     label = name if directory == workspace else f"{directory}/{name}"
                     collected.append((label, body))
                 break  # one file per directory: AGENTS.md > DEEPCODE.md > CLAUDE.md
-    kept = _allocate_instruction_bodies(collected, _MAX_INJECT_CHARS)
+    kept = _allocate_instruction_bodies(collected, max_chars)
     blocks = [
         f"## Project instructions (from {label})\n\n{body}" for label, body in kept
     ]
     return _frame_instructions("\n\n".join(blocks))
 
 
-def user_global_instructions(home: str | Path | None = None) -> str:
+def user_global_instructions(
+    home: str | Path | None = None, *, max_chars: int = _MAX_INJECT_CHARS
+) -> str:
     """User-level standing instructions that apply across every project
     (``~/.deepcode/AGENTS.md`` or ``~/.claude/CLAUDE.md``) — lowest precedence."""
     base = Path(home) if home is not None else Path.home()
     for subdir, name in _USER_GLOBAL_FILES:
         candidate = base / subdir / name
         if candidate.is_file():
-            body = _read_capped(candidate, _MAX_INJECT_CHARS).strip()
+            body = _read_capped(candidate, max_chars).strip()
             if body:
                 return _frame_instructions(
                     f"## User instructions (from ~/{subdir}/{name})\n\n{body}"
@@ -391,7 +418,7 @@ def render_pointer_index(text: str) -> str:
     return "\n".join(out)
 
 
-def memory_index(workspace: str | Path) -> str:
+def memory_index(workspace: str | Path, *, max_chars: int = _MAX_INJECT_CHARS) -> str:
     """Return the persistent MEMORY.md index, if the agent has written one.
 
     Injected inside the untrusted-data boundary: memory notes are reference
@@ -408,7 +435,7 @@ def memory_index(workspace: str | Path) -> str:
     # Read into every Session's prompt with no tool call: never through a
     # link a repository shipped (its target could be any file of the user's).
     if index.is_file() and _note_stays_in_memory_dir(workspace, index):
-        body = _read_capped(index, _MAX_INJECT_CHARS)
+        body = _read_capped(index, max_chars)
         if body.strip():
             body = body.strip()
             if is_pointer_index(body):
@@ -494,17 +521,23 @@ _MEMORY_USAGE = (
 )
 
 
-def system_preamble(workspace: str | Path, home: str | Path | None = None) -> str:
+def system_preamble(
+    workspace: str | Path,
+    home: str | Path | None = None,
+    *,
+    context_window_tokens: int | None = None,
+) -> str:
     """The memory addendum to append to the system prompt (may be empty of
     content but always states the memory tool exists).
 
     Precedence, lowest to highest: user-global instructions, project
     instructions (repo root → workspace), then the persistent memory index.
     """
+    budget = memory_inject_budget(context_window_tokens)
     parts = [
-        user_global_instructions(home),
-        project_instructions(workspace),
-        memory_index(workspace),
+        user_global_instructions(home, max_chars=budget),
+        project_instructions(workspace, max_chars=budget),
+        memory_index(workspace, max_chars=budget),
         _MEMORY_USAGE,
     ]
     return "\n\n".join(p for p in parts if p)

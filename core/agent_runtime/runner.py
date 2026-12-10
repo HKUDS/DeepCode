@@ -321,6 +321,12 @@ class AgentRunSpec:
     # follow-up prompt and the loop keeps going. ``stop_hook_active`` is passed
     # so a well-behaved hook stops blocking after its first continuation.
     stop_hook: Any | None = None
+    # A Stop hook that keeps blocking would extend the Turn forever: each
+    # block injects a follow-up and the loop runs another model call. The
+    # ``stop_hook_active`` flag is advisory — a hook that ignores it traps
+    # the Turn — so after this many consecutive blocks the Turn ends anyway.
+    # ``0`` disables the cap; the shipped CLI's value is 8.
+    stop_hook_block_cap: int = 8
     # P1-5 (GenAI lesson 15): compaction-as-memory. Called with the handoff
     # summary + anchor metadata (session key, phase, timestamp, replaced
     # message count) after a compaction successfully shrinks the history, so
@@ -594,6 +600,7 @@ class AgentRunner:
         overflow_recoveries = 0
         had_injections = False
         stop_hook_active = False  # C3.1: set once a Stop hook has forced a continuation
+        stop_hook_blocks = 0  # consecutive blocks, for the cap below
         skip_stop_check_once = False
         response_ordinal = 0
 
@@ -1169,18 +1176,33 @@ class AgentRunner:
             # continuation so a closure check cannot loop on itself.
             continuation = await self._run_stop_hook(spec, stop_hook_active)
             if continuation is not None:
-                stop_hook_active = True
-                had_injections = True
-                # Model-visible means logged: the continuation joins the
-                # persisted history, so canonical storage must see it.
-                self._enter_noted(
-                    spec,
-                    messages,
-                    {"role": "user", "content": continuation},
-                    "stop_hook",
-                )
-                await hook.after_iteration(context)
-                continue
+                stop_hook_blocks += 1
+                if (
+                    spec.stop_hook_block_cap > 0
+                    and stop_hook_blocks > spec.stop_hook_block_cap
+                ):
+                    # The hook is not converging. Ending here is the only way
+                    # out: the alternative is one model call per block until
+                    # max_iterations, all of them producing the same ending.
+                    logger.warning(
+                        "A Stop hook blocked the turn from ending {} consecutive "
+                        "times (cap {}); ending the turn anyway",
+                        stop_hook_blocks - 1,
+                        spec.stop_hook_block_cap,
+                    )
+                else:
+                    stop_hook_active = True
+                    had_injections = True
+                    # Model-visible means logged: the continuation joins the
+                    # persisted history, so canonical storage must see it.
+                    self._enter_noted(
+                        spec,
+                        messages,
+                        {"role": "user", "content": continuation},
+                        "stop_hook",
+                    )
+                    await hook.after_iteration(context)
+                    continue
 
             resumed = await self._try_drain_injections(
                 spec,

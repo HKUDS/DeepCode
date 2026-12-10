@@ -17,8 +17,8 @@ about.
 from __future__ import annotations
 
 import inspect
-from collections.abc import Awaitable, Callable
 import os
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -424,6 +424,22 @@ def _completion_verifier(
     )
 
 
+def _session_context_window(provider: Any, profile: Any) -> int | None:
+    """The context window for instruction budgeting, or ``None`` if unknown.
+
+    ``profile`` carries the resolved catalog entry; a provider that has not
+    resolved one still declares its own. Returning ``None`` keeps the
+    historical 8k instruction cap rather than guessing a window.
+    """
+    window = getattr(profile, "context_window", None)
+    if isinstance(window, int) and window > 0:
+        return window
+    declared = getattr(provider, "context_window", None)
+    if isinstance(declared, int) and declared > 0:
+        return declared
+    return None
+
+
 def build_agent_session(
     *,
     workspace: str,
@@ -567,7 +583,10 @@ def build_agent_session(
         collaboration_preamble(
             engine.mode, unattended=bool(security_posture["unattended"])
         ),
-        system_preamble(workspace),
+        system_preamble(
+            workspace,
+            context_window_tokens=_session_context_window(provider, profile),
+        ),
     ]
     addendum = "\n\n".join(a for a in addenda if a)
     full_system_prompt = f"{system_prompt}\n\n{addendum}" if addendum else system_prompt
