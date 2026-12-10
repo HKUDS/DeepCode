@@ -155,6 +155,18 @@ export function useMcpCatalog(runtime: ClientRuntime, project: Project | null) {
     [mutate, projectId, runtime],
   );
 
+  const acceptToolChanges = useCallback(
+    (name: string, token: string) =>
+      mutate(() =>
+        runtime.request("mcp/tool-changes/accept", {
+          ...(projectId ? { projectId } : {}),
+          name,
+          token,
+        }),
+      ),
+    [mutate, projectId, runtime],
+  );
+
   const probe = useCallback(
     async (name: string): Promise<McpProbeResult> => {
       const result = await runtime.request("mcp/probe", {
@@ -202,6 +214,7 @@ export function useMcpCatalog(runtime: ClientRuntime, project: Project | null) {
     remove,
     addPreset,
     setEnabled,
+    acceptToolChanges,
     probe,
     startOAuth,
     logout,
