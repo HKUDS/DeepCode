@@ -128,6 +128,41 @@ def test_approving_ls_for_the_session_still_asks_for_rm(session) -> None:
     )
 
 
+def test_an_answer_for_the_program_does_not_answer_the_command_policy(
+    session, tmp_path, monkeypatch
+) -> None:
+    application, thread_id, _ = session
+    always = ApprovalStatus.APPROVED_SESSION
+    policy = tmp_path / "policy.toml"
+    policy.write_text(
+        '[[rule]]\npattern = ["rm", "-rf"]\ndecision = "prompt"\n'
+        'match = [["rm", "-rf", "build"]]\n',
+        encoding="utf-8",
+    )
+
+    def call(command, *, tool="bash", key="command", answer=None):
+        return _call(application, thread_id, tool, {key: command}, answer=answer)
+
+    assert call("rm notes.txt", answer=always) is not None
+    assert call("rm -rf build") is None  # no policy yet: "always allow `rm …`"
+
+    monkeypatch.setenv("DEEPCODE_EXEC_POLICY", str(policy))
+    assert call("rm other.txt") is None
+    asked = call("rm -rf build", answer=always)
+    assert asked is not None
+    assert asked.request["sessionScope"]["label"] == (
+        "Always allow exactly `rm -rf build` this Session"
+    )
+    # That answer was for that line: it covers nothing else.
+    assert call("rm -rf build") is None
+    assert call("rm -rf build dist") is not None
+    assert call("cd out && rm -rf build") is not None
+    # A command given as a list is judged the way the permission engine read
+    # it (joined into one line), not only word by word.
+    assert call(["-rf", "rm"], tool="mcp_ci_bash", key="commands", answer=always)
+    assert call(["rm", "-rf"], tool="mcp_ci_bash", key="commands") is not None
+
+
 def test_a_compound_command_asks_until_every_part_was_allowed(session) -> None:
     application, thread_id, _ = session
     _call(

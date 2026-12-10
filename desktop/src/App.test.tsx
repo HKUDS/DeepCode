@@ -2817,6 +2817,36 @@ describe("desktop command center", () => {
     expect(fullAccess().textContent).toContain("user settings or one Session");
   });
 
+  it("says when a project asks for looser settings and keeps a looser project default closed", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    runtime.settingsState = {
+      ...runtime.settingsState,
+      userAccessPreset: "read_only",
+      ignoredProjectSecurity: ["looserAccess"],
+    };
+    render(<App runtime={runtime} />);
+
+    await screen.findByRole("heading", { name: "Recovered task" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const scope = await screen.findByRole("combobox", { name: "Write to" });
+    expect(
+      screen.getByText(
+        /asks for a default access less strict than yours\. DeepCode ignores that: a project's settings file can make your settings stricter, not looser/,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/asks for Full access/)).toBeNull();
+    const ask = () =>
+      within(
+        screen.getByRole("combobox", { name: "Default Session access" }),
+      ).getByRole("option", { name: /^Ask/ }) as HTMLOptionElement;
+    expect(ask().disabled).toBe(false);
+
+    fireEvent.change(scope, { target: { value: "project" } });
+
+    expect(ask().disabled).toBe(true);
+    expect(ask().textContent).toContain("less strict than your user default");
+  });
+
   it("keeps Settings edits when saving them fails", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     const original = runtime.request.bind(runtime);

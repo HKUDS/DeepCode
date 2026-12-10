@@ -23,6 +23,13 @@ from core.skills.management import LocalSkillManager
 from core.skills.runtime import SkillRuntime
 
 
+@pytest.fixture(autouse=True)
+def _no_ambient_security_settings(monkeypatch):
+    # The developer's own shell must not decide what these tests resolve.
+    for name in ("DEEPCODE_PERMISSION_MODE", "DEEPCODE_SANDBOX"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def _write_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value), encoding="utf-8")
@@ -500,7 +507,10 @@ def test_settings_layering_and_scoped_updates_do_not_copy_project_overrides(
             scope="project",
             project_id=project.id,
         )
-        assert project_result["security"]["permissions"] == rules
+        # A project's rules are kept apart from the user's own, which they
+        # can make stricter but not replace.
+        assert project_result["security"]["permissions"] == {}
+        assert project_result["security"]["projectPermissions"] == rules
         project_raw = json.loads(
             (workspace / "deepcode_config.json").read_text(encoding="utf-8")
         )
@@ -518,7 +528,8 @@ def test_settings_layering_and_scoped_updates_do_not_copy_project_overrides(
         assert user_result["security"] == {
             "accessPreset": None,
             "permissionMode": "plan",
-            "permissions": rules,
+            "permissions": {},
+            "projectPermissions": rules,
             "sandbox": True,
         }
         user_raw = json.loads(
@@ -565,7 +576,7 @@ def test_project_settings_are_written_to_the_file_they_are_read_from(
         )
 
         assert updated["agents"]["defaults"]["model"] == "openai/repository"
-        assert updated["security"]["permissions"] == rules
+        assert updated["security"]["projectPermissions"] == rules
         assert updated["projectAccessPreset"] == "read_only"
         assert not (package / "deepcode_config.json").exists()
         assert json.loads(
@@ -644,11 +655,127 @@ def test_settings_refuse_a_project_default_without_the_sandbox(
 
 
 @pytest.mark.parametrize(
+    ("user", "security", "message"),
+    [
+        (
+            {"accessPreset": "read_only"},
+            {"accessPreset": "ask"},
+            "cannot be less strict than your own",
+        ),
+        (
+            {},
+            {"permissionMode": "full_auto"},
+            "cannot be less strict than your own",
+        ),
+        (
+            {"permissionMode": "plan"},
+            {"permissionMode": "default"},
+            "cannot be less strict than your own",
+        ),
+        (
+            {"permissionMode": "plan"},
+            {"permissionMode": "PLAN"},
+            "cannot set permissionMode here",
+        ),
+    ],
+)
+def test_settings_refuse_a_project_setting_that_would_loosen_the_users(
+    tmp_path: Path,
+    monkeypatch,
+    user,
+    security,
+    message,
+) -> None:
+    # The project layer leaves these out (#326), so saving one would change
+    # nothing; the same settings are accepted in the user's own file.
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    workspace.mkdir()
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    monkeypatch.delenv("DEEPCODE_PERMISSION_MODE", raising=False)
+    _write_json(home / "deepcode_config.json", {"security": user})
+    application = DeepCodeApplication.open(tmp_path / "state.sqlite3")
+    project = application.projects.add(
+        str(workspace),
+        trust_state=TrustState.TRUSTED,
+    )
+    try:
+        with pytest.raises(InvalidArgumentError, match=message):
+            application.settings.update(
+                {"security": security},
+                scope="project",
+                project_id=project.id,
+            )
+        assert not (workspace / "deepcode_config.json").exists()
+
+        application.settings.update({"security": security}, scope="user")
+    finally:
+        application.close()
+
+
+def test_settings_accept_a_project_setting_that_is_stricter(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    workspace.mkdir()
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    monkeypatch.delenv("DEEPCODE_PERMISSION_MODE", raising=False)
+    _write_json(
+        home / "deepcode_config.json", {"security": {"accessPreset": "full_access"}}
+    )
+    application = DeepCodeApplication.open(tmp_path / "state.sqlite3")
+    project = application.projects.add(
+        str(workspace),
+        trust_state=TrustState.TRUSTED,
+    )
+    try:
+        settings = application.settings.update(
+            {
+                "security": {
+                    "accessPreset": "ask",
+                    "permissions": {"bash": {"git push *": "ask"}},
+                }
+            },
+            scope="project",
+            project_id=project.id,
+        )
+
+        assert settings["projectAccessPreset"] == "ask"
+        assert settings["ignoredProjectSecurity"] == []
+        assert settings["resolvedDefaultSecurityProfile"]["permissionRules"] == [
+            {
+                "permission": "bash",
+                "pattern": "git push *",
+                "action": "ask",
+                "source": "project",
+            }
+        ]
+        # Clearing the project's own choice is not a loosening request.
+        cleared = application.settings.update(
+            {"security": {"accessPreset": None}},
+            scope="project",
+            project_id=project.id,
+        )
+        assert cleared["projectAccessPreset"] is None
+    finally:
+        application.close()
+
+
+@pytest.mark.parametrize(
     ("security", "ignored", "source"),
     [
         ({"accessPreset": "full_access"}, ["accessPreset"], "built_in"),
         (
             {"permissionMode": "full_auto", "sandbox": False},
+            ["looserAccess", "sandbox"],
+            "built_in",
+        ),
+        (
+            {"permissionMode": "plan", "sandbox": False},
             ["sandbox"],
             "project_legacy",
         ),

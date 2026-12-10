@@ -650,6 +650,7 @@ def build_agent_session(
         create_mcp_oauth_provider,
     )
     from core.mcp.models import McpRuntimePlan
+    from core.mcp.tool_baseline import default_tool_baselines
     from core.mcp.tools import McpToolAdapter
 
     mcp_plan = (
@@ -680,6 +681,7 @@ def build_agent_session(
             if mcp_status_observer is not None
             else None
         ),
+        tool_baselines=default_tool_baselines(),
     )
 
     def _permission_checker(name: str, arguments: dict[str, Any]):
