@@ -51,6 +51,7 @@ from core.providers.reasoning import (
     OPENROUTER_REASONING_DETAILS,
     infer_reasoning_capabilities,
 )
+from core.providers.stream_tool_calls import LiveToolCallBuffer
 from core.providers.timeouts import (
     StreamIdleTimeoutError,
     iter_with_stream_idle_timeout,
@@ -1307,6 +1308,7 @@ class OpenAICompatProvider(LLMProvider):
         tool_choice: str | dict[str, Any] | None = None,
         on_content_delta: Callable[[str], Awaitable[None]] | None = None,
         on_reasoning_delta: ReasoningDeltaCallback | None = None,
+        on_tool_call_ready: Callable[[Any], Awaitable[None]] | None = None,
     ) -> LLMResponse:
         idle_timeout_s = resolve_stream_idle_timeout_s()
         started = time.monotonic()
@@ -1384,6 +1386,18 @@ class OpenAICompatProvider(LLMProvider):
                 **kwargs, extra_headers=self._request_headers()
             )
             chunks: list[Any] = []
+            # Live tool-call buffer. The runner may start a read-only call as
+            # soon as its arguments are complete, instead of waiting for the
+            # whole response; the final parser still walks the raw chunks, so
+            # this buffer only decides *when* a call is announced.
+            live = LiveToolCallBuffer()
+
+            async def _announce(calls: list[ToolCallRequest]) -> None:
+                if on_tool_call_ready is None:
+                    return
+                for call in calls:
+                    await on_tool_call_ready(call)
+
             async for chunk in iter_with_stream_idle_timeout(
                 stream, timeout_s=idle_timeout_s
             ):
@@ -1397,12 +1411,21 @@ class OpenAICompatProvider(LLMProvider):
                         chunk.choices[0].delta,
                         on_reasoning_delta,
                     )
+                    delta = getattr(chunk.choices[0], "delta", None)
+                    for idx, tc in enumerate(getattr(delta, "tool_calls", None) or []):
+                        tc_index = _get(tc, "index")
+                        # A new index means every lower one is finished.
+                        # Emit them before buffering this delta.
+                        if tc_index is not None:
+                            await _announce(live.ready_before(int(tc_index)))
+                        live.feed(tc, idx)
             if not any(
                 choice.finish_reason is not None
                 for chunk in chunks
                 for choice in chunk.choices
             ):
                 raise RuntimeError("Chat stream ended before its terminal event")
+            await _announce(live.ready_at_end())
             response = self._parse_chunks(chunks)
             return response
         except StreamIdleTimeoutError:

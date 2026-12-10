@@ -61,6 +61,7 @@ from core.agent_runtime.repeat_guard import (
     DEFAULT_THRESHOLDS as DEFAULT_REPEAT_THRESHOLDS,
     RepeatCallTracker,
 )
+from core.agent_runtime.streaming_tools import EarlyToolPrefetch
 from core.agent_runtime.runtime import (
     EMPTY_FINAL_RESPONSE_MESSAGE,
     build_finalization_retry_message,
@@ -208,6 +209,14 @@ class AgentRunSpec:
     error_message: str | None = _DEFAULT_ERROR_MESSAGE
     max_iterations_message: str | None = None
     concurrent_tools: bool = False
+    # Claude Code's streaming-tool-execution idea, conservatively scoped to
+    # read-only tools: a concurrency-safe call whose arguments are complete
+    # may start while the model is still streaming. Write tools always wait
+    # for the full response, so a speculative dispatch can never create a
+    # file, run a shell command, or mutate state the model has second
+    # thoughts about. Results are keyed by (name, arguments) and reused by
+    # the normal dispatch; unreused prefetches are read-only and harmless.
+    streaming_tool_prefetch: bool = True
     fail_on_tool_error: bool = False
     # Advisory repeat-call reminders (see core.agent_runtime.repeat_guard):
     # run lengths of identical consecutive tool calls that earn an escalating
@@ -755,8 +764,20 @@ class AgentRunner:
             )
             await hook.before_iteration(context)
             await hook.before_model_request(context)
+            prefetch = (
+                EarlyToolPrefetch(
+                    lambda call: self._run_tool(spec, call, external_lookup_counts),
+                    spec,
+                )
+                if spec.streaming_tool_prefetch
+                else None
+            )
             response = await self._request_model(
-                spec, messages_for_model, hook, context
+                spec,
+                messages_for_model,
+                hook,
+                context,
+                on_tool_call_ready=prefetch.on_tool_call_ready if prefetch else None,
             )
             raw_usage = await record_response(response, context)
 
@@ -851,6 +872,7 @@ class AgentRunner:
                     spec,
                     response.tool_calls,
                     external_lookup_counts,
+                    prestarted=prefetch.take(response.tool_calls) if prefetch else None,
                 )
                 tool_events.extend(new_events)
                 context.tool_results = list(results)
@@ -1276,6 +1298,8 @@ class AgentRunner:
         messages: list[dict[str, Any]],
         hook: AgentHook,
         context: AgentHookContext,
+        *,
+        on_tool_call_ready: Callable[[Any], Awaitable[None]] | None = None,
     ):
         """Dispatch one provider request over an already-composed view."""
         kwargs = self._build_request_kwargs(
@@ -1306,6 +1330,7 @@ class AgentRunner:
                 **kwargs,
                 on_content_delta=_stream,
                 on_reasoning_delta=_reasoning_stream,
+                on_tool_call_ready=on_tool_call_ready,
             )
         else:
             coro = self.provider.chat_with_retry(**kwargs)
@@ -1466,24 +1491,35 @@ class AgentRunner:
         spec: AgentRunSpec,
         tool_calls: list[ToolCallRequest],
         external_lookup_counts: dict[str, int],
+        *,
+        prestarted: dict[int, asyncio.Task[Any]] | None = None,
     ) -> tuple[list[Any], list[ToolEvent], BaseException | None]:
         batches = self._partition_tool_batches(spec, tool_calls)
         tool_results: list[tuple[Any, ToolEvent, BaseException | None]] = []
+        # Prefetch tasks are keyed by response index; batches are slices of
+        # the same list, so carry the index alongside each call.
+        by_key: dict[str, asyncio.Task[Any]] = {}
+        for index, task in (prestarted or {}).items():
+            if 0 <= index < len(tool_calls):
+                call = tool_calls[index]
+                by_key[EarlyToolPrefetch.key(call.name, call.arguments)] = task
+
+        async def run_one(tool_call: ToolCallRequest):
+            task = by_key.pop(
+                EarlyToolPrefetch.key(tool_call.name, tool_call.arguments), None
+            )
+            if task is not None:
+                return await task
+            return await self._run_tool(spec, tool_call, external_lookup_counts)
+
         for batch in batches:
             if spec.concurrent_tools and len(batch) > 1:
                 tool_results.extend(
-                    await asyncio.gather(
-                        *(
-                            self._run_tool(spec, tool_call, external_lookup_counts)
-                            for tool_call in batch
-                        )
-                    )
+                    await asyncio.gather(*(run_one(tool_call) for tool_call in batch))
                 )
             else:
                 for tool_call in batch:
-                    tool_results.append(
-                        await self._run_tool(spec, tool_call, external_lookup_counts)
-                    )
+                    tool_results.append(await run_one(tool_call))
 
         results: list[Any] = []
         events: list[ToolEvent] = []

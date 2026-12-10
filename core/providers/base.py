@@ -612,7 +612,16 @@ class LLMProvider(ABC):
         tool_choice: str | dict[str, Any] | None = None,
         on_content_delta: Callable[[str], Awaitable[None]] | None = None,
         on_reasoning_delta: ReasoningDeltaCallback | None = None,
+        on_tool_call_ready: Callable[[Any], Awaitable[None]] | None = None,
     ) -> LLMResponse:
+        """Non-streaming fallback.
+
+        ``on_tool_call_ready`` exists for transports that can hand a parsed
+        tool call to the caller before the response finishes. This fallback
+        has no such moment, so it reports every call once, after the fact;
+        callers that act early must still see the same calls they later find
+        in the response.
+        """
         response = await self.chat(
             messages=messages,
             tools=tools,
@@ -638,6 +647,9 @@ class LLMProvider(ABC):
             )
         if on_content_delta and response.content and response.finish_reason != "error":
             await on_content_delta(response.content)
+        if on_tool_call_ready is not None:
+            for tool_call in response.tool_calls:
+                await on_tool_call_ready(tool_call)
         return response
 
     async def _safe_chat_stream(self, **kwargs: Any) -> LLMResponse:
@@ -687,6 +699,7 @@ class LLMProvider(ABC):
         tool_choice: str | dict[str, Any] | None = None,
         on_content_delta: Callable[[str], Awaitable[None]] | None = None,
         on_reasoning_delta: ReasoningDeltaCallback | None = None,
+        on_tool_call_ready: Callable[[Any], Awaitable[None]] | None = None,
         retry_mode: str = "standard",
         on_retry_wait: Callable[[str], Awaitable[None]] | None = None,
     ) -> LLMResponse:
@@ -707,6 +720,7 @@ class LLMProvider(ABC):
             tool_choice=tool_choice,
             on_content_delta=on_content_delta,
             on_reasoning_delta=on_reasoning_delta,
+            on_tool_call_ready=on_tool_call_ready,
         )
         return await self._run_with_retry(
             self._safe_chat_stream,
