@@ -111,6 +111,15 @@ class ServiceMCP:
             {"projectId": project_id, "name": name, "enabled": enabled},
         )
 
+    def accept_tool_changes(self, name, token, *, project_id=None):
+        return from_view(
+            McpInventory,
+            self.rpc.call(
+                "mcp/tool-changes/accept",
+                {"projectId": project_id, "name": name, "token": token},
+            ),
+        )
+
     def remove(self, *, name, scope, project_id=None):
         return self.rpc.call(
             "mcp/remove", {"projectId": project_id, "name": name, "scope": scope}

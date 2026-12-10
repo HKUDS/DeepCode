@@ -38,7 +38,7 @@ Other commands may show their current setting or require an argument;
 | `/skills` | List every discovered skill |
 | `/skill <id\|name>` | Choose a Skill for your next message |
 | `/plugins` | List installed plugins |
-| `/mcp [action]` | List, add, test, authorize MCP servers |
+| `/mcp [action]` | List, add, test, authorize MCP servers, and review tools a server changed |
 | `/goal …` | A durable Goal for this Session — see [Goals](goals-and-headless.md) |
 | `/queue <instruction>` | Save an instruction to run after the current task |
 | `/stop` | Interrupt the active Turn (same as `Esc`) |

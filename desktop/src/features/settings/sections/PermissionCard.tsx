@@ -50,6 +50,12 @@ export function PermissionCard({
   const defaultAccessLabel = settingsDefaultAccessLabel(settings, t);
   const source = settings?.resolvedDefaultSecuritySource;
   const ignored = settings?.ignoredProjectSecurity ?? [];
+  // Full access and the sandbox are the user's alone to choose; a default
+  // access is something a project may only make stricter. Each gets a note.
+  const ignoredBoundaries = ignored.filter(
+    (name) => name === "accessPreset" || name === "sandbox",
+  );
+  const ignoresLooserAccess = ignored.includes("looserAccess");
 
   const saveSecurity = async () => {
     if (
@@ -116,12 +122,17 @@ export function PermissionCard({
               // cannot make Full access the default (the server refuses it).
               const userOnly =
                 scope === "project" && option.value === "full_access";
+              // Nor can it be less strict than the user's own default.
+              const looserThanUser =
+                scope === "project" &&
+                option.value === "ask" &&
+                settings?.userAccessPreset === "read_only";
               const label = t(`access.preset.${option.value}`, option.label);
               return (
                 <option
                   key={option.value}
                   value={option.value}
-                  disabled={userOnly}
+                  disabled={userOnly || looserThanUser}
                 >
                   {userOnly
                     ? t(
@@ -129,7 +140,13 @@ export function PermissionCard({
                         "{{label}} · user settings or one Session only",
                         { label },
                       )
-                    : label}
+                    : looserThanUser
+                      ? t(
+                          "settings.permissions.looserThanUser",
+                          "{{label}} · less strict than your user default",
+                          { label },
+                        )
+                      : label}
                 </option>
               );
             })}
@@ -151,13 +168,13 @@ export function PermissionCard({
           },
         )}
       </p>
-      {ignored.length > 0 ? (
+      {ignoredBoundaries.length > 0 ? (
         <p className={styles.note} role="status">
           {t(
             "settings.permissions.ignored",
             "This project's deepcode_config.json asks for {{what}}. DeepCode ignores that: a project's settings file comes with its repository. Choose Full access in user settings or for one Session.",
             {
-              what: ignored
+              what: ignoredBoundaries
                 .map((name) =>
                   name === "accessPreset"
                     ? t("settings.permissions.ignored.accessPreset", "Full access")
@@ -168,6 +185,14 @@ export function PermissionCard({
                 )
                 .join(t("settings.permissions.ignored.and", " and ")),
             },
+          )}
+        </p>
+      ) : null}
+      {ignoresLooserAccess ? (
+        <p className={styles.note} role="status">
+          {t(
+            "settings.permissions.ignoredLooserAccess",
+            "This project's deepcode_config.json asks for a default access less strict than yours. DeepCode ignores that: a project's settings file can make your settings stricter, not looser. Change the default in your user settings.",
           )}
         </p>
       ) : null}

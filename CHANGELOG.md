@@ -5,6 +5,35 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-10 · Permissions that hold, and MCP servers that change their story
+
+- **A project's settings can only tighten yours.** A repository's
+  `deepcode_config.json` could turn your `deny` or `ask` rule into an `allow`
+  and switch to a looser access preset. Its permission rules now apply only
+  where they are stricter than your own, a looser preset is left out, and
+  Settings says what was left out. (reported in #326)
+- **The agent's file tools cannot rewrite your settings.** `write`, `edit`,
+  `apply_patch` and `notebook_edit` refuse `~/.deepcode/deepcode_config.json`
+  under every access preset, however the path is spelled, so a rule cannot be
+  removed with the tool it restricts. (reported in #326)
+- **Memory stays in the project.** The memory tool and the automatic memory
+  steps no longer read or write through a link a repository ships in
+  `.deepcode/memory`.
+- **Know when an MCP server changes what it says.** DeepCode records each
+  server's tool descriptions, input schemas, hints and instructions the first
+  time it connects, and tells you when they differ later: `deepcode mcp list`
+  marks the server, `deepcode mcp review <name>` and `/mcp review <name>`
+  show the text before and now, and so does the server's card under MCP in
+  Desktop and Web. The tools keep working; you accept the change once you
+  have read it. (#324, design from #350)
+- **Command policy rules can ask.** In a `DEEPCODE_EXEC_POLICY` file, `prompt`
+  rules now ask before the command runs, rules apply to every command of a
+  line (`cd infra && terraform apply`), and a file that cannot be loaded asks
+  about every command instead of being ignored. The security guide has a
+  section on the file. (follow-up to #319)
+- **Design note.** A proposal for suspending a Turn while it waits for an
+  approval and resuming it later is in `docs/HITL_SUSPEND_RESUME.md`. (#346)
+
 ## 2026-11-26 · Fixes
 
 - **Slow model calls no longer abort Paper2Code.** The implementation phase
