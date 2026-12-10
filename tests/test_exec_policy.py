@@ -569,7 +569,10 @@ def _bash(engine: PermissionEngine, command: str) -> tuple[str, str]:
         "terraform apply\\",
         "bash -c 'terraform apply\\'",
         "terraform apply'' -auto-approve # don't",
-        'terraform apply"" -auto-approve # ' + "x" * 21_000,
+        pytest.param(
+            'terraform apply"" -auto-approve # ' + "x" * 21_000,
+            id="over-20000-characters",  # an id is printed in CI's log
+        ),
     ],
 )
 def test_a_prompt_rule_asks_even_where_the_users_rules_allow(

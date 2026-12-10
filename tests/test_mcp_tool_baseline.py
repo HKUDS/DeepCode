@@ -595,6 +595,9 @@ def test_tools_with_long_names_do_not_share_a_record(baselines):
         # A name spelled like the stand-in kept for a long one.
         ("n" * 250, "n" * 200 + "…" + "0" * 32),
     ],
+    # Named here: a test's id is printed in CI's log, and these would make
+    # it a line of two million characters.
+    ids=["a-million-characters-in-common", "unstorable-characters", "like-a-stand-in"],
 )
 def test_no_two_names_share_a_record(baselines, first, second):
     from core.mcp.tool_baseline import _tool_key
