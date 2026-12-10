@@ -51,7 +51,7 @@ from cli.project_trust import (
     set_project_trusted,
 )
 from cli.thread_client import ThreadClient
-from cli.tui import approval_view, commands, theme
+from cli.tui import approval_view, commands, custom_commands, theme
 from cli.tui.goal_controller import TuiGoalController
 from cli.tui.input import InputInterrupted, InputReader, expand_file_refs
 from cli.tui.renderer import EventRenderer
@@ -1368,10 +1368,22 @@ class TuiApp:
 
     async def _handle_line(self, text: str) -> None:
         if text.startswith("/"):
-            status = await commands.dispatch(self, text)
-            if status:
-                self._print_status(status)
-            return
+            name = text[1:].split(None, 1)[0] if text[1:].strip() else ""
+            expanded = None
+            if name.lower() not in commands.REGISTRY:
+                expanded = custom_commands.expand_command(
+                    text,
+                    self.workspace,
+                    trusted=bool(self.thread_client.project_trusted),
+                )
+            if expanded is not None:
+                # A custom command is a prompt template: send the expanded body.
+                text = expanded
+            else:
+                status = await commands.dispatch(self, text)
+                if status:
+                    self._print_status(status)
+                return
         approval_status = self._respond_to_pending_approval(text)
         if approval_status is not None:
             self._print_status(approval_status)
