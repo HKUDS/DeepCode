@@ -305,6 +305,11 @@ class AgentRunSpec:
         default_factory=ToolResultPruner
     )
     compaction_strategy: CompactionStrategy = DEFAULT_COMPACTION_STRATEGY
+    # Stop retrying compaction after this many consecutive summarization
+    # failures in one session. A context that is irrecoverably over the
+    # limit would otherwise pay a doomed model round-trip on every step.
+    # ``0`` disables the breaker.
+    compaction_failure_limit: int = 3
     # Optional model-free microcompact pass. When armed, old tool results (all
     # but the most recent N and the entire latest tool batch) are replaced by a
     # placeholder under the runner's own pressure gate, before the summarizer is
@@ -405,6 +410,12 @@ class AgentRunner:
         # model round-trip per step to relearn that is pure waste; the memo
         # clears itself the moment the history actually changes.
         self._refused_compaction: tuple[tuple[str, int], ...] | None = None
+        # Consecutive compaction summarization failures, per session. A
+        # context that is irrecoverably over the limit would otherwise pay a
+        # doomed model round-trip on every step; the breaker trips after
+        # ``spec.compaction_failure_limit`` and resets on a success.
+        self._compaction_failures = 0
+        self._compaction_failure_key: Any = None
 
     @staticmethod
     def _merge_message_content(left: Any, right: Any) -> str | list[dict[str, Any]]:
@@ -2187,6 +2198,14 @@ class AgentRunner:
         budget = self._context_budget(spec)
         if budget is None:
             return messages
+        # Circuit breaker: once summarization has failed ``limit`` times in a
+        # row, the pressure will not clear by retrying the same doomed call.
+        # Scoped to the session key so a reused runner cannot inherit another
+        # conversation's failures.
+        session_key = spec.session_key
+        if self._compaction_failure_key != session_key:
+            self._compaction_failure_key = session_key
+            self._compaction_failures = 0
         # Need a few real turns before a summary is worth a model round-trip.
         if sum(1 for m in messages if m.get("role") != "system") < 4:
             return messages
@@ -2240,6 +2259,14 @@ class AgentRunner:
         if signature == self._refused_compaction:
             # Already tried on exactly this history and it did not shrink.
             return messages
+        # The breaker only skips the model round-trip: the free microcompact
+        # and prune passes above have already had their chance to clear the
+        # pressure without paying for a summary that keeps failing.
+        if (
+            spec.compaction_failure_limit > 0
+            and self._compaction_failures >= spec.compaction_failure_limit
+        ):
+            return messages
         if spec.pre_compact_hook is not None:
             pre = await self._call_tool_hook(spec.pre_compact_hook, "auto")
             if pre is not None and getattr(pre, "block", False):
@@ -2253,7 +2280,9 @@ class AgentRunner:
         )
         if not summary:
             self._refused_compaction = signature
+            self._compaction_failures += 1
             return messages  # summarization failed → leave it to _snip_history
+        self._compaction_failures = 0
 
         compacted = spec.compaction_strategy.build_history(
             messages,
