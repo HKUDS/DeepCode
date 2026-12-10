@@ -1,11 +1,14 @@
 """Base class for agent tools (ported from nanobot.agent.tools.base)."""
 
+import logging
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from copy import deepcopy
 from typing import Any, TypeVar
 
 _ToolT = TypeVar("_ToolT", bound="Tool")
+
+logger = logging.getLogger(__name__)
 
 _JSON_TYPE_MAP: dict[str, type | tuple[type, ...]] = {
     "string": str,
@@ -62,6 +65,20 @@ def sanitize_description(
     their historical 8,000-character allowance) reuse the same rules.
     """
     text = str(description or "").strip()
+    # A description can be attacker-influenced (MCP), and the Unicode Tag block
+    # renders as nothing while mapping to ASCII. Strip that channel before the
+    # text becomes model-visible; zero-width/variation selectors are kept
+    # because they have legitimate uses.
+    from core.unicode_guard import strip_instruction_chars
+
+    text, removed = strip_instruction_chars(text)
+    text = text.strip()
+    if removed:
+        logger.warning(
+            "stripped %d invisible instruction character(s) from the %s description",
+            removed,
+            name,
+        )
     if len(text) <= max_chars:
         return text or f"{name} tool (no description provided)"
     # Truncate at the last sentence end within the cap.
