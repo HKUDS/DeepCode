@@ -255,10 +255,12 @@ class ApplyPatchTool(Tool):
         diagnostics=run_diagnostics,
         *,
         allow_outside_workspace: bool = False,
+        checkpoint_capture=None,
     ):
         self._workspace = str(workspace)
         self._diagnostics = diagnostics
         self._allow_outside_workspace = allow_outside_workspace
+        self._checkpoint_capture = checkpoint_capture
 
     @property
     def name(self) -> str:
@@ -373,6 +375,10 @@ class ApplyPatchTool(Tool):
                 original = target.read_bytes() if target.exists() else None
                 if content is None and original is None:
                     continue  # added and deleted within this patch
+                if self._checkpoint_capture is not None:
+                    # Snapshot before this file's first write; the per-turn
+                    # capture keeps only the first copy of each path.
+                    self._checkpoint_capture(str(target))
                 done.append((target, original))
                 if content is None:
                     target.unlink()

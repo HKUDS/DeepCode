@@ -469,6 +469,9 @@ def build_agent_session(
     # the workspace or reach the network (see default_coding_tools), no MCP
     # servers, no code mode, no hooks.
     read_only_workspace: bool = False,
+    # ``capture(path)`` copies a file's original bytes before a write tool
+    # touches it, so the application can undo one Turn's code changes.
+    checkpoint_capture: Any | None = None,
 ) -> tuple[AgentSession, str, Any]:
     """Build an :class:`AgentSession` over ``workspace``.
 
@@ -626,6 +629,7 @@ def build_agent_session(
         ask_user=ask_user_callback,
         agent_control=control,
         parent_tool_names=lambda: session.visible_tool_names(),
+        checkpoint_capture=checkpoint_capture,
         goal_runtime=goal_runtime,
         execution_security_profile=resolved_security_profile,
         read_only_workspace=read_only_workspace,
