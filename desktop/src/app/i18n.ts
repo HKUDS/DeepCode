@@ -390,10 +390,13 @@ const ZH_CN: Record<string, string> = {
   "settings.permissions.cancel": "取消",
   "settings.permissions.inherit": "继承用户默认值",
   "settings.permissions.fullAccessUserOnly": "{{label}} · 仅限用户设置或单个会话",
+  "settings.permissions.looserThanUser": "{{label}} · 比你的用户默认值宽松",
   "settings.permissions.ignored":
     "此项目的 deepcode_config.json 要求{{what}}。DeepCode 会忽略它：项目设置文件随仓库而来。请在用户设置中或为单个会话选择完全访问。",
   "settings.permissions.ignored.accessPreset": "完全访问",
   "settings.permissions.ignored.sandbox": "关闭沙箱",
+  "settings.permissions.ignoredLooserAccess":
+    "此项目的 deepcode_config.json 要求比你的默认值更宽松的访问权限。DeepCode 会忽略它：项目设置文件只能让你的设置更严格，不能更宽松。请在用户设置中修改默认值。",
   "settings.permissions.ignored.and": "并",
   "settings.permissions.fallback": "使用解析后的默认值 · {{label}}",
   "settings.permissions.effective":

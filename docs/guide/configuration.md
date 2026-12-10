@@ -19,6 +19,13 @@ endpoints, headers or named connections, the `dictation` endpoint, Full
 access, or turn the command sandbox off. Those keys are ignored when they
 appear in a project file.
 
+For `security`, a project file can make your settings stricter, never looser.
+Its `accessPreset` is used only when it is at least as strict as your own
+(Read only, then Ask, then Full access). Its `permissions` are added to yours
+instead of overriding them: its `ask` and `deny` rules apply, its `allow`
+rules only exempt a call from the project's own rules, and for each call the
+stricter of your rules and the project's decides.
+
 `deepcode init` writes a user file that sets the default access to **Ask**:
 
 ```json
@@ -73,6 +80,11 @@ A `deny` rule applies under every access preset, including Full access.
 Path patterns cover paths passed to file tools, including files named in an
 `apply_patch` payload. They do not inspect paths used inside shell commands;
 use a command rule for `bash` (or another shell tool) to control those calls.
+
+Rules are read when a Turn starts. DeepCode's file tools cannot write your
+user settings file under any preset. Under Full access a shell command or code
+mode can still change it, as they can any file of yours; see
+[Access presets](security.md#access-presets).
 
 ### Model egress
 

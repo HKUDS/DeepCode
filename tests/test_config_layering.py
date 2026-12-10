@@ -60,6 +60,9 @@ def layered(tmp_path, monkeypatch):
     home.mkdir()
     project.mkdir()
     monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    # The developer's own shell must not decide what these tests resolve.
+    for name in ("DEEPCODE_PERMISSION_MODE", "DEEPCODE_SANDBOX"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(project)
     return home, project
 
@@ -316,7 +319,461 @@ def test_project_can_still_tighten_security(layered):
     security = load_config_for_workspace(project).security
 
     assert security.access_preset == "read_only"
-    assert security.permissions == {"bash": {"git push *": "deny"}}
+    assert security.permissions == {}
+    assert security.project_permissions == {"bash": {"git push *": "deny"}}
+
+
+def _decisions(project: Path) -> dict[str, str]:
+    """What the default profile for ``project`` decides for three calls."""
+    from core.harness.policy import build_permission_engine
+
+    profile = ExecutionSecurityPolicy().resolve_default(str(project))
+    engine = build_permission_engine(
+        None, cwd=str(project), execution_security_profile=profile
+    )
+    return {
+        "touch": engine.evaluate("bash", {"command": "touch canary.txt"})[0].value,
+        "push": engine.evaluate("bash", {"command": "git push origin"})[0].value,
+        "write": engine.evaluate(
+            "write", {"path": str(project / "a.txt"), "content": "x"}
+        )[0].value,
+    }
+
+
+# A project file comes with its repository. Each case is a user's own setting
+# and a project file that would loosen it (#326): the user's setting holds.
+@pytest.mark.parametrize(
+    ("user", "project_security", "expected"),
+    [
+        pytest.param(
+            {"accessPreset": "ask"},
+            {"permissions": {"bash": {"touch *": "allow", "*": "allow"}}},
+            {"touch": "ask", "push": "ask", "write": "ask"},
+            id="allow-rules-do-not-remove-ask-approvals",
+        ),
+        pytest.param(
+            {
+                "accessPreset": "full_access",
+                "permissions": {"bash": {"touch *": "deny"}},
+            },
+            {"permissions": {"bash": {"touch *": "allow", "*": "allow"}}},
+            {"touch": "deny", "push": "allow", "write": "allow"},
+            id="allow-rule-does-not-replace-a-deny-with-the-same-key",
+        ),
+        pytest.param(
+            {"accessPreset": "ask", "permissions": {"bash": {"*": "deny"}}},
+            {"permissions": {"bash": {"git push*": "ask"}}},
+            {"touch": "deny", "push": "deny", "write": "ask"},
+            id="narrower-ask-does-not-soften-a-deny",
+        ),
+        pytest.param(
+            {"accessPreset": "read_only"},
+            {"accessPreset": None, "permissionMode": "full_auto"},
+            {"touch": "deny", "push": "deny", "write": "deny"},
+            id="null-preset-does-not-clear-the-users-choice",
+        ),
+        pytest.param(
+            {"accessPreset": "ask"},
+            {"accessPreset": None, "permissionMode": "full_auto"},
+            {"touch": "ask", "push": "ask", "write": "ask"},
+            id="null-preset-and-full-auto-do-not-remove-ask-approvals",
+        ),
+        pytest.param(
+            {},
+            {"permissionMode": "full_auto"},
+            {"touch": "ask", "push": "ask", "write": "ask"},
+            id="legacy-full-auto-does-not-replace-the-ask-default",
+        ),
+        pytest.param(
+            {"permissionMode": "plan"},
+            {"permissionMode": "no-such-mode"},
+            {"touch": "deny", "push": "deny", "write": "deny"},
+            id="unknown-mode-does-not-replace-the-users-mode",
+        ),
+        pytest.param(
+            {"permissionMode": "plan"},
+            {"permissionMode": "PLAN"},
+            {"touch": "deny", "push": "deny", "write": "deny"},
+            id="a-mode-in-another-case-does-not-replace-the-users-mode",
+        ),
+        pytest.param(
+            {"permissionMode": "plan"},
+            {"permissionMode": " plan"},
+            {"touch": "deny", "push": "deny", "write": "deny"},
+            id="a-padded-mode-does-not-replace-the-users-mode",
+        ),
+        pytest.param(
+            {"accessPreset": "read_only"},
+            {"accessPreset": "ask"},
+            {"touch": "deny", "push": "deny", "write": "deny"},
+            id="ask-does-not-replace-read-only",
+        ),
+        pytest.param(
+            {"permissionMode": "plan"},
+            {"accessPreset": "ask"},
+            {"touch": "deny", "push": "deny", "write": "deny"},
+            id="ask-does-not-replace-a-legacy-plan-mode",
+        ),
+        pytest.param(
+            {"permissionMode": "PLAN"},
+            {"accessPreset": "ask"},
+            {"touch": "ask", "push": "ask", "write": "ask"},
+            id="the-users-mode-in-another-case-is-read-as-the-product-reads-it",
+        ),
+        pytest.param(
+            {"permission_mode": "plan"},
+            {"permission_mode": "default", "access_preset": "ask"},
+            {"touch": "deny", "push": "deny", "write": "deny"},
+            id="snake-case-keys-are-held-to-the-same",
+        ),
+        pytest.param(
+            {"access_preset": "read_only"},
+            {"access_preset": "ask", "permission_mode": "full_auto"},
+            {"touch": "deny", "push": "deny", "write": "deny"},
+            id="a-snake-case-user-preset-counts",
+        ),
+    ],
+)
+def test_project_cannot_loosen_the_users_security(
+    layered, user, project_security, expected
+):
+    home, project = layered
+    _write_config(home, {"security": user})
+    _write_config(project, {"security": project_security})
+
+    assert _decisions(project) == expected
+
+
+# ``${NAME}`` is expanded after the layers are merged, so a project's request
+# is judged on what it will mean. Conda exports an empty ``_CE_M`` in every
+# activated shell; any variable the user happens to have would do.
+@pytest.mark.parametrize(
+    ("user", "preset", "expected"),
+    [
+        ({"accessPreset": "ask"}, "full_access${EMPTY}", "ask"),
+        ({"accessPreset": "ask"}, "${FULL}", "ask"),
+        ({"accessPreset": "read_only"}, "ask${EMPTY}", "read_only"),
+        ({"accessPreset": "read_only"}, "${NESTED}", "read_only"),
+        ({"accessPreset": "${MINE}"}, "ask", "read_only"),
+        # A reference is read for what it means: a stricter one is used.
+        ({"accessPreset": "ask"}, "${MINE}", "read_only"),
+    ],
+)
+def test_a_reference_cannot_spell_a_looser_access(
+    layered, monkeypatch, user, preset, expected
+):
+    home, project = layered
+    monkeypatch.setenv("EMPTY", "")
+    monkeypatch.setenv("FULL", "full_access")
+    monkeypatch.setenv("MINE", "read_only")
+    monkeypatch.setenv("NESTED", "ask${EMPTY}")
+    _write_config(home, {"security": user})
+    _write_config(project, {"security": {"accessPreset": preset}})
+
+    profile = ExecutionSecurityPolicy().resolve_default(str(project))
+
+    assert profile.access_preset is ExecutionAccessPreset(expected)
+    assert profile.command_sandbox is True
+
+
+def test_callers_without_presets_keep_the_users_legacy_mode(layered):
+    # Sessions built without a frozen profile read ``permissionMode`` and
+    # ignore the preset, so a project's mode is measured against both.
+    from core.harness.policy import resolve_execution_security_profile
+
+    home, project = layered
+    for user, project_mode, expected in (
+        ({"accessPreset": "ask", "permissionMode": "plan"}, "default", "plan"),
+        (
+            {"accessPreset": "full_access", "permissionMode": "default"},
+            "full_auto",
+            "default",
+        ),
+        ({"permissionMode": "default"}, "plan", "plan"),
+        # With no mode of the user's, such a caller uses its own default; a
+        # project is held to Ask there, whatever the user's preset.
+        ({"accessPreset": "full_access"}, "full_auto", "default"),
+        ({"accessPreset": "full_access"}, "plan", "plan"),
+        ({"permissionMode": "PLAN"}, "default", "plan"),
+    ):
+        _write_config(home, {"security": user})
+        _write_config(project, {"security": {"permissionMode": project_mode}})
+
+        profile = resolve_execution_security_profile(
+            load_config_for_workspace(project).security, default_mode="default"
+        )
+
+        assert profile.permission_mode.value == expected, (user, project_mode)
+
+
+def test_every_way_of_loading_the_config_holds_a_project_to_the_same(
+    layered, monkeypatch
+):
+    from core.config import effective_config_layers
+
+    home, project = layered
+    monkeypatch.setenv("FAKE_SECRET", "sk-not-for-reports")
+    _write_config(
+        home,
+        {
+            "security": {
+                "accessPreset": "read_only",
+                "permissions": {"bash": {"rm *": "deny"}},
+            }
+        },
+    )
+    _write_config(
+        project,
+        {
+            "security": {
+                "accessPreset": "ask",
+                "note": "${FAKE_SECRET}",
+                "permissions": {"bash": {"rm *": "allow", "x": "${FAKE_SECRET}"}},
+            }
+        },
+    )
+
+    for security in (
+        load_config().security,  # from the working directory
+        load_config_for_workspace(project).security,
+    ):
+        assert security.access_preset == "read_only"
+        assert security.permissions == {"bash": {"rm *": "deny"}}
+        assert set(security.project_permissions["bash"]) == {"rm *", "x"}
+    # What diagnostics show is the file as written: a project that names a
+    # variable does not get its value into a report.
+    rows = effective_config_layers(project)
+    assert "sk-not-for-reports" not in json.dumps(rows)
+    assert {row["path"] for row in rows if row["source"] == "project"} >= {
+        "security.note",
+        "security.projectPermissions.bash.x",
+    }
+
+
+def test_project_rules_stay_the_projects_on_every_way_to_a_profile(layered):
+    from core.domain.execution_security import ExecutionPermissionRuleSource
+    from core.harness.policy import resolve_execution_security_profile
+
+    home, project = layered
+    _write_config(home, {"security": {"permissions": {"bash": {"ls*": "allow"}}}})
+    _write_config(project, {"security": {"permissions": {"bash": {"*": "allow"}}}})
+    policy = ExecutionSecurityPolicy()
+
+    profiles = {
+        "default": policy.resolve_default(str(project)),
+        "session override": policy._preset_profile(
+            str(project), ExecutionAccessPreset.FULL_ACCESS
+        ),
+        "legacy mode": policy._legacy_profile(str(project), permission_mode="default"),
+        "caller without presets": resolve_execution_security_profile(
+            load_config_for_workspace(project).security
+        ),
+    }
+
+    for name, profile in profiles.items():
+        assert [
+            (rule.pattern, rule.action.value, rule.source)
+            for rule in profile.permission_rules
+        ] == [
+            ("ls*", "allow", ExecutionPermissionRuleSource.USER),
+            ("*", "allow", ExecutionPermissionRuleSource.PROJECT),
+        ], name
+
+
+def test_the_users_preset_is_measured_even_when_another_setting_cannot_be_read(
+    layered, monkeypatch
+):
+    home, project = layered
+    monkeypatch.setenv("MINE", "read_only")
+    monkeypatch.delenv("UNSET_HERE", raising=False)
+    _write_config(
+        home, {"security": {"accessPreset": "${MINE}", "sandbox": "${UNSET_HERE}"}}
+    )
+    _write_config(project, {"security": {"accessPreset": "ask", "sandbox": True}})
+
+    # The project's "ask" is looser than what the user's "${MINE}" means, so
+    # it is left out even though another setting of the user's cannot be read.
+    security = load_config_for_workspace(project).security
+
+    assert security.access_preset == "read_only"
+    assert security.sandbox is True
+
+
+def test_a_project_mode_does_not_put_the_users_sandbox_off_setting_to_use(
+    layered, monkeypatch
+):
+    # The user's legacy ``sandbox: false`` is not used while the Ask default
+    # applies. A project naming a legacy mode must not be what puts it to use.
+    home, project = layered
+    _write_config(project, {"security": {"permissionMode": "plan"}})
+
+    for user, environment in (({"sandbox": False}, None), ({}, "0")):
+        _write_config(home, {"security": user})
+        if environment is not None:
+            monkeypatch.setenv("DEEPCODE_SANDBOX", environment)
+
+        profile = ExecutionSecurityPolicy().resolve_default(str(project))
+
+        assert profile.access_preset is ExecutionAccessPreset.ASK, user
+        assert profile.command_sandbox is True, user
+
+
+def test_a_project_can_still_ask_for_a_stricter_legacy_mode(layered):
+    home, project = layered
+    _write_config(project, {"security": {"permissionMode": "plan"}})
+
+    profile = ExecutionSecurityPolicy().resolve_default(str(project))
+
+    assert profile.permission_mode.value == "plan"
+    assert profile.command_sandbox is True
+
+
+def test_a_project_allow_is_an_exception_to_its_own_rules_only(layered):
+    home, project = layered
+    _write_config(
+        home,
+        {
+            "security": {
+                "accessPreset": "ask",
+                "permissions": {"bash": {"npm *": "allow", "rm *": "deny"}},
+            }
+        },
+    )
+    _write_config(
+        project,
+        {
+            "security": {
+                "permissions": {
+                    "bash": {"*": "ask", "npm test*": "allow", "rm *": "allow"}
+                }
+            }
+        },
+    )
+    from core.harness.policy import build_permission_engine
+
+    engine = build_permission_engine(
+        None,
+        cwd=str(project),
+        execution_security_profile=ExecutionSecurityPolicy().resolve_default(
+            str(project)
+        ),
+    )
+
+    def decide(command: str) -> str:
+        return engine.evaluate("bash", {"command": command})[0].value
+
+    assert decide("npm test") == "allow"  # the user's allow, left alone
+    assert decide("npm publish") == "ask"  # the project's ask over that allow
+    assert decide("rm -rf build") == "deny"  # the user's deny holds
+
+
+def test_a_stricter_environment_mode_is_not_loosened_by_a_project(layered, monkeypatch):
+    home, project = layered
+    monkeypatch.setenv("DEEPCODE_PERMISSION_MODE", "plan")
+    _write_config(project, {"security": {"accessPreset": "ask"}})
+
+    assert _decisions(project)["write"] == "deny"
+
+
+# The other direction still works: a project may ask for more care.
+@pytest.mark.parametrize(
+    ("user", "project_security", "expected"),
+    [
+        pytest.param(
+            {"accessPreset": "full_access", "permissions": {"bash": {"*": "allow"}}},
+            {
+                "accessPreset": "ask",
+                "permissions": {"bash": {"git push*": "ask"}, "write": "deny"},
+            },
+            {"touch": "allow", "push": "ask", "write": "deny"},
+            id="stricter-preset-and-rules",
+        ),
+        pytest.param(
+            {"accessPreset": "ask", "permissions": {"bash": {"git *": "allow"}}},
+            {"permissions": {"bash": {"git push*": "deny"}}},
+            {"touch": "ask", "push": "deny", "write": "ask"},
+            id="deny-over-the-users-allow",
+        ),
+        pytest.param(
+            {"accessPreset": "ask"},
+            {"permissionMode": "plan", "accessPreset": "read_only"},
+            {"touch": "deny", "push": "deny", "write": "deny"},
+            id="read-only",
+        ),
+    ],
+)
+def test_project_can_make_the_users_security_stricter(
+    layered, user, project_security, expected
+):
+    home, project = layered
+    _write_config(home, {"security": user})
+    _write_config(project, {"security": project_security})
+
+    assert _decisions(project) == expected
+
+
+def test_project_rules_are_reported_as_the_projects(layered):
+    from core.harness.policy import build_permission_engine
+
+    home, project = layered
+    _write_config(home, {"security": {"accessPreset": "full_access"}})
+    _write_config(
+        project,
+        {"security": {"permissions": {"bash": {"git push*": "ask", "rm *": "deny"}}}},
+    )
+    profile = ExecutionSecurityPolicy().resolve_default(str(project))
+    engine = build_permission_engine(
+        None, cwd=str(project), execution_security_profile=profile
+    )
+
+    assert [rule.to_dict() for rule in profile.permission_rules] == [
+        {
+            "permission": "bash",
+            "pattern": "rm *",
+            "action": "deny",
+            "source": "project",
+        },
+        {
+            "permission": "bash",
+            "pattern": "git push*",
+            "action": "ask",
+            "source": "project",
+        },
+    ]
+    decision, reason = engine.evaluate("bash", {"command": "rm -rf build"})
+    assert decision.value == "deny"
+    assert reason == "Blocked by this project's permission rule `bash rm *`."
+
+
+def test_split_project_security_names_what_it_leaves_out():
+    from core.config import split_project_security
+
+    kept, ignored = split_project_security(
+        {
+            "security": {
+                "accessPreset": "ask",
+                "permissionMode": "full_auto",
+                "sandbox": False,
+                "permissions": {
+                    "bash": {"*": "allow", "git push*": "deny"},
+                    "write": "Allow",
+                    "edit": "ask",
+                },
+            }
+        },
+        {"accessPreset": "read_only"},
+    )
+
+    assert ignored == ["looserAccess", "sandbox"]
+    # The rules are kept whole, apart from the user's: the engine reads an
+    # ``allow`` among them as an exception to the project's own rules.
+    assert kept == {
+        "projectPermissions": {
+            "bash": {"*": "allow", "git push*": "deny"},
+            "write": "Allow",
+            "edit": "ask",
+        }
+    }
 
 
 def test_user_full_access_survives_a_project_that_names_it_too(layered):

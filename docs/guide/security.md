@@ -60,7 +60,17 @@ access.
 
 A project's own `deepcode_config.json` cannot point model requests at another
 host, change the dictation endpoint, select Full access, or turn the sandbox
-off.
+off. It can make your access and permission rules stricter, never looser:
+
+- Its `ask` and `deny` rules apply on top of your own. Its `allow` rules only
+  make exceptions to its own rules; none of its rules replaces or loosens one
+  of yours.
+- Its default access is used only when it is at least as strict as yours. A
+  project cannot turn Read only into Ask, or remove the approvals Ask gives
+  you.
+
+Settings shows when a project file asked for Full access, the sandbox off or
+a looser default access, and DeepCode left it out.
 
 ## Access presets
 
@@ -78,6 +88,15 @@ with `/permissions` in the TUI, or with `--access` on the command line.
   is frozen into each Turn when it is accepted; changing it affects later Turns.
 - Your own rules in `security.permissions` can `allow`, `ask` or `deny` a tool
   or a command pattern. A `deny` rule applies under every preset.
+- DeepCode's file tools (`write`, `edit`, `apply_patch`, `notebook_edit`)
+  cannot change your own settings file (`~/.deepcode/deepcode_config.json`)
+  under any preset; other tools, such as an MCP server's, are refused when
+  they name it in a path argument. That keeps a rule from being rewritten by
+  the tool it restricts. It does not make Full access a boundary: there shell
+  commands, code mode and agents run through another tool work outside the
+  sandbox and can change any file you can, that one and your hooks included.
+  Under Full access your rules guard against mistakes. Use Ask or Read only
+  when a rule must hold.
 - Under Ask and Read only, file tools cannot read or write credential
   locations such as `~/.ssh` private keys, `~/.aws`, `~/.config/gcloud`,
   `.env` files, `*.pem` and `*.key` files, `deepcode_config.json` and

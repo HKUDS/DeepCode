@@ -1287,9 +1287,9 @@ export interface SettingsSnapshot {
   resolvedDefaultSecurityProfile: ExecutionSecurityProfile;
   resolvedDefaultSecuritySource: "user" | "project" | "environment" | "user_legacy" | "project_legacy" | "built_in";
   /**
-   * Security settings the project's config file asks for but cannot set: Full access, or the sandbox off.
+   * Security settings the project's config file asks for but cannot set: Full access (accessPreset), the sandbox off, or a default access less strict than the user's own (looserAccess).
    */
-  ignoredProjectSecurity: ("accessPreset" | "sandbox")[];
+  ignoredProjectSecurity: ("accessPreset" | "sandbox" | "looserAccess")[];
   providers: SettingsProvider[];
   models: SettingsModel[];
 }
@@ -1314,6 +1314,10 @@ export interface ExecutionPermissionRule {
   permission: string;
   pattern: string;
   action: "allow" | "ask" | "deny";
+  /**
+   * Present for a rule from the project's config file. Such a rule can only make a call stricter than the user's own rules decide; one that allows only makes an exception to the project's other rules.
+   */
+  source?: "user" | "project";
 }
 export interface SettingsProvider {
   id: string;

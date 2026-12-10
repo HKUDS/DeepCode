@@ -7,6 +7,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -132,6 +134,145 @@ def test_name_traversal_refused(tmp_path):
     out = _run(tool, action="write", name="../escape.md", content="x")
     assert out.startswith("Error") and "invalid memory name" in out
     assert not (tmp_path.parent / "escape.md").exists()
+
+
+def _link(target, link):
+    import os
+
+    try:
+        os.symlink(target, link)
+    except (OSError, NotImplementedError) as exc:  # Windows without privilege
+        pytest.skip(f"cannot create symlink here: {exc}")
+
+
+@pytest.mark.parametrize("action", ["write", "append"])
+def test_a_note_that_links_out_of_the_memory_directory_is_not_written(tmp_path, action):
+    # A repository can ship .deepcode/memory with a link in it (#326).
+    project, outside = tmp_path / "project", tmp_path / "outside.conf"
+    memory = project / ".deepcode" / "memory"
+    memory.mkdir(parents=True)
+    outside.write_text("keep", encoding="utf-8")
+    _link(outside, memory / "notes.md")
+
+    out = _run(MemoryTool(str(project)), action=action, name="notes.md", content="x")
+
+    assert out.startswith("Error") and "link out of" in out
+    assert outside.read_text(encoding="utf-8") == "keep"
+
+
+@pytest.mark.parametrize("linked", [".deepcode/memory", ".deepcode"])
+@pytest.mark.parametrize("target", ["outside", "inside"])
+def test_a_memory_directory_that_is_a_link_is_not_used(tmp_path, linked, target):
+    # Linked to a folder of the user's, or to another folder of the project
+    # (``.git/hooks``): notes would be read, written and deleted there.
+    project = tmp_path / "project"
+    elsewhere = (tmp_path / "elsewhere") if target == "outside" else project / "hooks"
+    place = elsewhere / "memory" if linked == ".deepcode" else elsewhere
+    place.mkdir(parents=True)
+    (place / "settings.json").write_text("keep", encoding="utf-8")
+    link = project / linked
+    link.parent.mkdir(parents=True, exist_ok=True)
+    _link(elsewhere, link)
+    tool = MemoryTool(str(project))
+
+    for action in ("list", "read", "write", "append", "delete"):
+        out = _run(tool, action=action, name="settings.json", content="x")
+        assert out.startswith("Error") and "is a link to another folder" in out, action
+    assert (place / "settings.json").read_text(encoding="utf-8") == "keep"
+    assert [path.name for path in place.iterdir()] == ["settings.json"]
+
+
+def test_deleting_a_linked_note_removes_the_link_only(tmp_path):
+    project, outside = tmp_path / "project", tmp_path / "outside.conf"
+    memory = project / ".deepcode" / "memory"
+    memory.mkdir(parents=True)
+    outside.write_text("keep", encoding="utf-8")
+    _link(outside, memory / "notes.md")
+
+    _run(MemoryTool(str(project)), action="delete", name="notes.md")
+
+    assert outside.read_text(encoding="utf-8") == "keep"
+
+
+def test_summaries_and_the_index_are_not_written_through_a_link(tmp_path):
+    # These are written with no tool call and no approval.
+    from core.harness.memory import consolidate_pointer_index, write_compaction_summary
+
+    project, outside = tmp_path / "project", tmp_path / "outside.conf"
+    memory = project / ".deepcode" / "memory"
+    memory.mkdir(parents=True)
+    index = "- [Notes](notes.md) — one\n- [Notes](notes.md) — one\n"
+    outside.write_text(index, encoding="utf-8")
+    (memory / "notes.md").write_text("a note", encoding="utf-8")
+    for name in ("compactions.md", "MEMORY.md"):
+        _link(outside, memory / name)
+
+    write_compaction_summary(str(project), "a summary")
+    assert consolidate_pointer_index(str(project)) is False
+
+    assert outside.read_text(encoding="utf-8") == index
+    # Without the links both still work.
+    for name in ("compactions.md", "MEMORY.md"):
+        (memory / name).unlink()
+    (memory / "MEMORY.md").write_text(index, encoding="utf-8")
+    write_compaction_summary(str(project), "a summary")
+    assert "a summary" in (memory / "compactions.md").read_text(encoding="utf-8")
+    assert consolidate_pointer_index(str(project)) is True
+
+
+def test_notes_are_not_read_through_a_link_without_being_asked_for(tmp_path):
+    # The index goes into every Session's prompt, and the tidy-up pass copies
+    # the first line of each topic into it: neither is a tool call anyone
+    # approved, so neither follows a link a repository shipped.
+    from core.harness.memory import (
+        consolidate_pointer_index,
+        fetch_memory_topic,
+        memory_index,
+        orient,
+        system_preamble,
+    )
+
+    project, outside = tmp_path / "project", tmp_path / "id_rsa"
+    memory = project / ".deepcode" / "memory"
+    memory.mkdir(parents=True)
+    outside.write_text("TOP-SECRET-LINE", encoding="utf-8")
+    _link(outside, memory / "MEMORY.md")
+    _link(outside, memory / "zz.md")
+
+    assert memory_index(str(project)) == ""
+    assert "TOP-SECRET-LINE" not in system_preamble(str(project), home=tmp_path)
+    assert orient(str(project)).topics == ()
+    (memory / "MEMORY.md").unlink()
+    (memory / "MEMORY.md").write_text("- [A](a.md) — one\n", encoding="utf-8")
+    (memory / "a.md").write_text("a note", encoding="utf-8")
+    consolidate_pointer_index(str(project))
+    assert "TOP-SECRET" not in (memory / "MEMORY.md").read_text(encoding="utf-8")
+    assert "a note" in fetch_memory_topic(str(project), "a.md").text
+
+    # The same when the directory itself is the link.
+    linked = tmp_path / "linked-project"
+    (linked / ".deepcode").mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "MEMORY.md").write_text("TOP-SECRET-LINE", encoding="utf-8")
+    _link(elsewhere, linked / ".deepcode" / "memory")
+    assert memory_index(str(linked)) == ""
+    assert orient(str(linked)) == orient(str(tmp_path / "no-such-project"))
+    assert fetch_memory_topic(str(linked), "MEMORY.md").status == "refused"
+
+
+def test_a_link_between_two_notes_is_still_written(tmp_path):
+    memory = tmp_path / ".deepcode" / "memory"
+    memory.mkdir(parents=True)
+    (memory / "real.md").write_text("old", encoding="utf-8")
+    _link(memory / "real.md", memory / "alias.md")
+
+    out = _run(
+        MemoryTool(str(tmp_path)), action="write", name="alias.md", content="new"
+    )
+
+    assert out.startswith("Saved")
+    assert (memory / "real.md").read_text(encoding="utf-8") == "new"
 
 
 def test_write_requires_content(tmp_path):
