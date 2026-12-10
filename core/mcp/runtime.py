@@ -426,7 +426,10 @@ class McpSessionRuntime:
                     self._register_server_tools(connection, definitions, used=used)
                 )
                 self._report_tool_changes(connection, definitions)
-            if any(connection.resources_supported for connection, _ in ready):
+            # Only a server that actually has resources earns the two extra
+            # tool schemas: FastMCP advertises the capability even when the
+            # list is empty, and every schema is paid for on every request.
+            if any(connection.resource_count > 0 for connection, _ in ready):
                 registered.extend(self._ensure_resource_tools(used=used))
             if deferred_ids:
                 activation_name = visible_tool_name(
