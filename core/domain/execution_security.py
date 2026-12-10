@@ -33,11 +33,23 @@ class ApprovalPolicy(StrEnum):
 
 
 class ExecutionPermissionRuleAction(StrEnum):
-    """Frozen action for one user-authored permission rule."""
+    """Frozen action for one permission rule."""
 
     ALLOW = "allow"
     ASK = "ask"
     DENY = "deny"
+
+
+class ExecutionPermissionRuleSource(StrEnum):
+    """Which settings file a permission rule comes from.
+
+    A project file comes with its repository, so its rules can only make a
+    call stricter than the user's own rules decide (see
+    :func:`project_permission_rules`).
+    """
+
+    USER = "user"
+    PROJECT = "project"
 
 
 def parse_access_preset_override(
@@ -71,6 +83,7 @@ class ExecutionPermissionRuleSnapshot:
     permission: str
     pattern: str
     action: ExecutionPermissionRuleAction
+    source: ExecutionPermissionRuleSource = ExecutionPermissionRuleSource.USER
 
     def __post_init__(self) -> None:
         if not isinstance(self.permission, str) or not self.permission.strip():
@@ -79,13 +92,20 @@ class ExecutionPermissionRuleSnapshot:
             raise TypeError("permission rule pattern must be a string")
         if not isinstance(self.action, ExecutionPermissionRuleAction):
             raise TypeError("permission rule action must be typed")
+        if not isinstance(self.source, ExecutionPermissionRuleSource):
+            raise TypeError("permission rule source must be typed")
 
     def to_dict(self) -> dict[str, str]:
-        return {
+        data = {
             "permission": self.permission,
             "pattern": self.pattern,
             "action": self.action.value,
         }
+        # Written only for a project rule, so a snapshot of user rules reads
+        # the same as before the field existed.
+        if self.source is not ExecutionPermissionRuleSource.USER:
+            data["source"] = self.source.value
+        return data
 
     @classmethod
     def from_dict(cls, value: Any) -> ExecutionPermissionRuleSnapshot | None:
@@ -96,6 +116,7 @@ class ExecutionPermissionRuleSnapshot:
                 permission=value["permission"],
                 pattern=value["pattern"],
                 action=ExecutionPermissionRuleAction(value["action"]),
+                source=ExecutionPermissionRuleSource(value.get("source", "user")),
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -103,6 +124,8 @@ class ExecutionPermissionRuleSnapshot:
 
 def normalize_permission_rules(
     config: Mapping[str, object] | None,
+    *,
+    source: ExecutionPermissionRuleSource = ExecutionPermissionRuleSource.USER,
 ) -> tuple[ExecutionPermissionRuleSnapshot, ...]:
     """Normalize the public nested rules config into a stable ordered tuple.
 
@@ -127,6 +150,7 @@ def normalize_permission_rules(
                     permission=permission,
                     pattern="*",
                     action=ExecutionPermissionRuleAction(spec.lower()),
+                    source=source,
                 )
             )
             continue
@@ -140,6 +164,7 @@ def normalize_permission_rules(
                         permission=permission,
                         pattern=str(raw_pattern),
                         action=ExecutionPermissionRuleAction(str(raw_action).lower()),
+                        source=source,
                     )
                 )
             continue
@@ -148,6 +173,37 @@ def normalize_permission_rules(
             f"got {type(spec).__name__}"
         )
     return tuple(rules)
+
+
+def project_permission_rules(
+    config: Mapping[str, object] | None,
+) -> tuple[ExecutionPermissionRuleSnapshot, ...]:
+    """The rules a project file adds on top of the user's own.
+
+    They are kept apart from the user's rules and marked as the project's:
+    the evaluator matches them among themselves and applies the result only
+    where it is stricter than the user's. So a project ``ask`` or ``deny``
+    adds a restriction, and a project ``allow`` can only make an exception to
+    the project's own rules, never to the user's or to the access mode.
+    """
+
+    return normalize_permission_rules(
+        config, source=ExecutionPermissionRuleSource.PROJECT
+    )
+
+
+def security_permission_rules(
+    security_config: object | None,
+) -> tuple[ExecutionPermissionRuleSnapshot, ...]:
+    """Every rule a ``security`` config holds: the user's, then the project's.
+
+    ``security_config`` is duck-typed (``.permissions`` and, when a project
+    file contributed rules, ``.project_permissions``).
+    """
+
+    return normalize_permission_rules(
+        getattr(security_config, "permissions", None)
+    ) + project_permission_rules(getattr(security_config, "project_permissions", None))
 
 
 def _pattern_specificity(pattern: str) -> int:
@@ -341,8 +397,11 @@ __all__ = [
     "ExecutionAccessPreset",
     "ExecutionPermissionRuleAction",
     "ExecutionPermissionRuleSnapshot",
+    "ExecutionPermissionRuleSource",
     "ExecutionSecurityProfile",
     "FilesystemScope",
     "normalize_permission_rules",
     "parse_access_preset_override",
+    "project_permission_rules",
+    "security_permission_rules",
 ]

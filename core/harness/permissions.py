@@ -27,8 +27,12 @@ docs/P1_SECURITY_BASE.md), adapted rather than copied:
 Evaluation precedence (first decisive wins):
   1. sensitive-path protection          → DENY   (when enabled)
   2. canonical Read only upper bound    → DENY   (mutating tools)
-  3. explicit rule match (last-wins per command/path) → its action
-  4. mode default for unmatched commands/paths; where that default is
+  3. the user's own settings file       → DENY   (mutating tools, every
+     preset: the file holds the rules below)
+  4. explicit rule match (last-wins per command/path) → its action. A
+     project's rules are matched apart from the user's, and the stricter of
+     the two results applies.
+  5. mode default for unmatched commands/paths; where that default is
      ``allow``, an optional risk evaluator may raise it to ``ask`` (never
      the other way)
 """
@@ -39,6 +43,7 @@ import fnmatch
 import os
 import re
 import shlex
+import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
@@ -48,6 +53,7 @@ from urllib.parse import unquote, urlparse
 from core.domain.execution_security import (
     ApprovalPolicy,
     ExecutionPermissionRuleSnapshot,
+    ExecutionPermissionRuleSource,
     normalize_permission_rules,
 )
 from core.harness.risk_evaluator import RiskEvaluator
@@ -173,6 +179,10 @@ class PermissionRule:
     permission: str
     pattern: str
     action: PermissionDecision
+    # A rule from the project's settings file. It is read apart from the
+    # user's rules and can only make their decision stricter (see
+    # ``PermissionEngine._evaluate``).
+    from_project: bool = False
 
     def matches(self, tool_name: str, argument: str) -> bool:
         return fnmatch.fnmatch(tool_name, self.permission) and fnmatch.fnmatch(
@@ -334,6 +344,105 @@ def is_hook_config_path(raw: str, cwd: str | None = None) -> bool:
         if any(p.endswith(_HOOK_CONFIG_SUFFIXES) for p in probes):
             return True
     return False
+
+
+# No path a system call accepts is this long once ``.`` and ``..`` are taken
+# out of it. A longer string under a path-like key is text (a notebook cell,
+# a file's content), and walking it would cost a file lookup per ``/``.
+_PATH_MAX_CHARS = 8_192
+
+
+def is_user_settings_path(raw: str, cwd: str | None = None) -> bool:
+    """Whether ``raw`` names the user's own DeepCode settings file.
+
+    The file holds the user's permission rules and default access, so a tool
+    that could rewrite it could undo them for the next session.
+
+    The answer goes by the file, not by how its path is spelled: two paths
+    name one file when they lead to the same place on disk (through a link,
+    another mount point of the volume, another case or Unicode form of a
+    name), whether or not the file or its directory exists yet. A path inside
+    the settings path counts too: while the file is absent, a folder made
+    there would keep it from ever being written. ``raw`` is read both ways a
+    tool may read it: as a path, and as a ``file:`` URL.
+    """
+    from core.config import home_config_path  # lazy: core.config is heavy
+
+    try:
+        settings_path = os.path.normpath(str(home_config_path()))
+        # The path itself, and what it leads to when it is a link whose
+        # target is not there yet.
+        settings = {
+            _file_identity(settings_path),
+            _file_identity(os.path.realpath(settings_path)),
+        }
+        inside = tuple(
+            {
+                _file_name_key(spelling) + "/"
+                for spelling in (settings_path, os.path.realpath(settings_path))
+            }
+        )
+    except (OSError, ValueError, RuntimeError):
+        return False
+    for reading in {raw, _strip_file_scheme(raw)}:
+        try:
+            expanded = os.path.expanduser(reading)
+            if os.path.isabs(expanded):
+                joined = expanded
+            else:
+                # Only a relative path needs the working directory; without
+                # one it cannot be placed, and an absolute path still can.
+                joined = os.path.join(cwd or os.getcwd(), expanded)
+            tidy = os.path.normpath(joined)
+            if len(tidy) > _PATH_MAX_CHARS:
+                continue
+            # As the kernel resolves it, as a tool that tidies it first would,
+            # and with links followed even when their target is not there yet.
+            for spelling in {joined, tidy, os.path.realpath(joined)}:
+                if _file_identity(spelling) in settings or _file_name_key(
+                    spelling
+                ).startswith(inside):
+                    return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def _file_identity(path: str) -> tuple[object, ...]:
+    """Something equal for two paths exactly when they name one file.
+
+    The nearest part of the path that exists is known by its device and
+    inode, which no spelling changes; the names after it, of a file or
+    folders not there yet, are compared as the common filesystems compare
+    names. Where a filesystem does not give its files inode numbers, the
+    spelling of the whole path is all there is to go by.
+    """
+    missing: list[str] = []
+    current = path
+    while True:
+        try:
+            found = os.stat(current)
+        except (OSError, ValueError):
+            parent, name = os.path.split(current)
+            if not name or parent == current:
+                # Nothing of it exists, or it cannot be asked: its spelling.
+                return ("unresolved", _file_name_key(path))
+            missing.append(_file_name_key(name))
+            current = parent
+            continue
+        if not found.st_ino:
+            return ("unresolved", _file_name_key(os.path.realpath(path)))
+        return (found.st_dev, found.st_ino, *reversed(missing))
+
+
+def _file_name_key(name: str) -> str:
+    """A name as the common filesystems compare it: without regard to case or
+    Unicode form, without the trailing dots and spaces Windows drops, and on
+    Windows without a stream suffix (``name::$DATA``)."""
+    folded = unicodedata.normalize("NFC", name.replace(os.sep, "/")).casefold()
+    if os.name == "nt":
+        folded = "/".join(part.split(":", 1)[0] or part for part in folded.split("/"))
+    return "/".join(part.rstrip(" .") or part for part in folded.split("/"))
 
 
 def sensitive_locations() -> tuple[str, ...]:
@@ -776,6 +885,9 @@ class PermissionEngine:
         Governs the implicit decision when no rule matches.
     rules:
         Ordered rules; later rules override earlier ones (last-match-wins).
+        Rules marked ``from_project`` are matched among themselves the same
+        way, and the stricter of the two results applies: a project rule can
+        turn the user's ``allow`` into ``ask`` or ``deny``, never the reverse.
     read_only_tools:
         Extra tool names to treat as read-only (merged with the built-ins).
     cwd:
@@ -839,15 +951,28 @@ class PermissionEngine:
         # apply_patch carries paths in a structured patch envelope rather than
         # separate JSON fields. Extract only its declarative path directives so
         # the same central protection applies without a tool-name special case.
+        paths.extend(self._patch_paths(arguments))
+        return paths
+
+    @staticmethod
+    def _patch_paths(arguments: Mapping[str, object]) -> list[str]:
+        """The files an ``apply_patch`` payload names, read as its parser does.
+
+        Lines end at a newline only (``core.harness.tools.patch.parse_patch``):
+        ``str.splitlines`` would also cut at a form feed or a Unicode line
+        separator, and lose a path written after one.
+        """
         patch = arguments.get("patch")
-        if isinstance(patch, str):
-            for line in patch.splitlines():
-                for prefix in _PATCH_PATH_PREFIXES:
-                    if line.startswith(prefix):
-                        candidate = line[len(prefix) :].strip()
-                        if candidate:
-                            paths.append(candidate)
-                        break
+        if not isinstance(patch, str):
+            return []
+        paths: list[str] = []
+        for line in patch.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+            for prefix in _PATCH_PATH_PREFIXES:
+                if line.startswith(prefix):
+                    candidate = line[len(prefix) :].strip()
+                    if candidate:
+                        paths.append(candidate)
+                    break
         return paths
 
     def hits_sensitive_path(self, arguments: Mapping[str, object]) -> str | None:
@@ -883,6 +1008,20 @@ class PermissionEngine:
                     found = shell_command_symlink_alias(item, self.cwd)
                     if found is not None:
                         return found
+        return None
+
+    def hits_user_settings_path(self, arguments: Mapping[str, object]) -> str | None:
+        """Return the raw path if a path argument names the user's settings file.
+
+        This reads the arguments a tool declares as paths, so it stops a call
+        before it runs and covers tools DeepCode did not write. DeepCode's own
+        file tools ask again of the path they resolve
+        (``core.harness.tools.files._settings_refusal``), which no spelling
+        of an argument gets around.
+        """
+        for raw in self._candidate_paths(arguments):
+            if is_user_settings_path(raw, self.cwd):
+                return raw
         return None
 
     def hits_hook_config_path(self, arguments: Mapping[str, object]) -> str | None:
@@ -1010,6 +1149,22 @@ class PermissionEngine:
                 "read-only access preset: mutating tools cannot be enabled by rules",
             )
 
+        # The user's settings file holds the permission rules themselves. A
+        # write to it is refused under every preset, so a rule cannot be
+        # removed for the next session by the tool it restricts.
+        settings_path = None if read_only else self.hits_user_settings_path(arguments)
+        if settings_path is not None:
+            return (
+                PermissionDecision.DENY,
+                (
+                    f"'{settings_path}' is the user's DeepCode settings file, "
+                    "which holds their permission rules, so a tool that can "
+                    "change files is not given it. Only the user changes it, "
+                    "in Settings or with the deepcode commands; permission "
+                    "rules cannot override this."
+                ),
+            )
+
         # A write to a file hooks are discovered from installs handlers that
         # run commands in a later session. Downgrade every write that would
         # otherwise be allowed to a confirmation: reads are never gated here,
@@ -1062,6 +1217,7 @@ class PermissionEngine:
         used_default = False
         for forms, is_path in probes:
             matched: PermissionRule | None = None
+            project_rule: PermissionRule | None = None
             for rule in self.rules:  # last match wins within this one command/path
                 if not fnmatch.fnmatch(tool_name, rule.permission):
                     continue
@@ -1072,7 +1228,11 @@ class PermissionEngine:
                     )
                 else:
                     matches = any(fnmatch.fnmatch(form, rule.pattern) for form in forms)
-                if matches:
+                if not matches:
+                    continue
+                if rule.from_project:
+                    project_rule = rule
+                else:
                     matched = rule
             if matched is None:
                 action = default_action
@@ -1086,8 +1246,23 @@ class PermissionEngine:
                     PermissionDecision.ASK: f"Your permission rule `{rule}` asks before this runs.",
                     PermissionDecision.DENY: f"Blocked by your permission rule `{rule}`.",
                 }[action]
+            by_rule = matched is not None
+            # The project's rule applies only where it is stricter than what
+            # the user's rules and access mode already decided.
+            if (
+                project_rule is not None
+                and priority[project_rule.action] > priority[action]
+            ):
+                action = project_rule.action
+                rule = f"{project_rule.permission} {project_rule.pattern}"
+                item_reason = (
+                    f"Blocked by this project's permission rule `{rule}`."
+                    if action is PermissionDecision.DENY
+                    else f"This project's permission rule `{rule}` asks before this runs."
+                )
+                by_rule = True
             if priority[action] > priority[decision] or (
-                priority[action] == priority[decision] and matched is not None
+                priority[action] == priority[decision] and by_rule
             ):
                 decision, reason = action, item_reason
 
@@ -1230,6 +1405,7 @@ def rules_from_snapshots(
             permission=rule.permission,
             pattern=rule.pattern,
             action=PermissionDecision(rule.action.value),
+            from_project=rule.source is ExecutionPermissionRuleSource.PROJECT,
         )
         for rule in rules
     ]
