@@ -120,7 +120,9 @@ def _render_tool_result_reference(
         f"Preview:\n{preview}"
     )
     if truncated_preview:
-        result += "\n...\n(Read the saved file if you need the full output.)"
+        result += (
+            "\n...\n(For the full output, call recall_tool_result with the path above.)"
+        )
     return result
 
 
