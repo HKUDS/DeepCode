@@ -4,6 +4,29 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-10 · 权限规则守得住，MCP 服务器改口会提醒
+
+- **项目配置只能把权限收紧。** 以前仓库里的 `deepcode_config.json` 能把你的
+  `deny`、`ask` 规则改成 `allow`，还能换成更宽松的访问预设。现在项目的权限规则
+  只在比你自己的更严时才生效，更宽松的预设会被忽略，设置页会说明忽略了什么。
+  (#326 报告)
+- **智能体的文件工具改不了你的设置文件。** `write`、`edit`、`apply_patch`、
+  `notebook_edit` 在任何访问预设下都拒绝改 `~/.deepcode/deepcode_config.json`，
+  路径怎么写都一样，所以没法用被限制的工具把规则删掉。(#326 报告)
+- **记忆只留在项目里。** 记忆工具和自动整理记忆的步骤不再通过仓库自带的
+  `.deepcode/memory` 链接去读写项目外的文件。
+- **MCP 服务器改口时会提醒你。** DeepCode 在第一次连接时记下每个服务器的工具
+  说明、输入 schema、提示标记和服务器说明，之后有变化就告诉你：
+  `deepcode mcp list` 会标出该服务器，`deepcode mcp review <名字>` 和
+  `/mcp review <名字>` 列出改动前后的文字，Desktop 和 Web 的 MCP 页面也会显示。
+  工具照常可用，你看过之后确认即可。(#324，方案来自 #350)
+- **命令规则文件里的 `prompt` 规则会先问你。** `DEEPCODE_EXEC_POLICY` 指向的
+  文件里，`prompt` 规则现在会在命令执行前请你确认；规则对一行里的每条命令都生效
+  （如 `cd infra && terraform apply`）；文件加载失败时不再被当作没有规则，而是
+  每条命令都先询问。安全指南新增了这一节。(#319 的后续)
+- **设计文档。** 关于"等待审批时挂起 Turn、之后再恢复"的方案写在
+  `docs/HITL_SUSPEND_RESUME.md`。(#346)
+
 ## 2026-11-26 · 修复
 
 - **模型响应慢不再中断 Paper2Code。** 代码实现阶段的五分钟停滞检测重新排除等待
