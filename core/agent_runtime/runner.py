@@ -208,6 +208,13 @@ class AgentRunSpec:
     error_message: str | None = _DEFAULT_ERROR_MESSAGE
     max_iterations_message: str | None = None
     concurrent_tools: bool = False
+    # Optional end-of-run memory extraction: an async callable
+    # ``(messages) -> Any``. A host wires it to a cheap side query so durable
+    # facts from the run land in memory without the model having to remember
+    # to call a tool. Unset means no extra call and no behaviour change; an
+    # extractor that raises is logged and ignored, because the run's result is
+    # already decided by the time it runs.
+    memory_extractor: Any | None = None
     fail_on_tool_error: bool = False
     # Advisory repeat-call reminders (see core.agent_runtime.repeat_guard):
     # run lengths of identical consecutive tool calls that earn an escalating
@@ -1194,6 +1201,18 @@ class AgentRunner:
                 take_new_input()
                 continue
             break
+
+        if spec.memory_extractor is not None:
+            # After the loop, before the result is returned: the run is over,
+            # so a slow side query only delays the caller by its own timeout.
+            # Extraction is additive; nothing here can change the outcome.
+            try:
+                await spec.memory_extractor(list(messages))
+            except Exception:  # noqa: BLE001 - optional recall must not fail the turn
+                logger.exception(
+                    "memory extractor failed for {}; ignoring",
+                    spec.session_key or "default",
+                )
 
         return AgentRunResult(
             final_content=final_content,
