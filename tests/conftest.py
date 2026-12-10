@@ -1,8 +1,68 @@
-"""Test-wide isolation for DeepCode's process-global SessionStore."""
+"""Test-wide isolation for DeepCode's process-global SessionStore, and a
+watch on a test run that never ends."""
 
 from __future__ import annotations
 
+import faulthandler
+import os
+import sys
+import threading
+
 import pytest
+
+RUN_LIMIT_ENV = "DEEPCODE_TEST_RUN_LIMIT"
+
+
+def pytest_configure(config):
+    """Stop a test run that hangs, and say where it hung.
+
+    CI cuts a job off after 30 minutes and keeps no log of it, so a test that
+    never returns leaves nothing to go by. A full run takes under ten minutes.
+    Past the limit (15 minutes under CI, none elsewhere;
+    ``DEEPCODE_TEST_RUN_LIMIT`` sets it in seconds, 0 for none) the stack of
+    every thread is written to the terminal and the run ends as failed.
+
+    When pytest is the program, the watch stays on until the process is gone,
+    so a thread that keeps the interpreter from exiting after the last test is
+    caught as well.
+    """
+    try:
+        limit = float(
+            os.environ.get(RUN_LIMIT_ENV) or (900 if os.environ.get("CI") else 0)
+        )
+    except ValueError:
+        limit = 0.0
+    if limit <= 0 or hasattr(config, "workerinput"):
+        return
+
+    def cut_off() -> None:
+        try:  # give the terminal back: output is captured while tests run
+            capture = config.pluginmanager.getplugin("capturemanager")
+            if capture is not None:
+                capture.suspend_global_capture(in_=True)
+        except Exception:  # noqa: BLE001 - the run is being ended either way
+            pass
+        note = (
+            f"\n\nThe test run is still going after {limit:g} s and is being "
+            f"stopped ({RUN_LIMIT_ENV}). The stack of every thread follows.\n\n"
+        )
+        os.write(2, note.encode())
+        faulthandler.dump_traceback(file=2, all_threads=True)
+        os._exit(3)
+
+    watch = threading.Timer(limit, cut_off)
+    watch.daemon = True
+    watch.start()
+    if not _pytest_is_the_program():
+        config.add_cleanup(watch.cancel)  # the process has other work to do
+
+
+def _pytest_is_the_program() -> bool:
+    spec = getattr(sys.modules.get("__main__"), "__spec__", None)
+    if getattr(spec, "name", "") == "pytest.__main__":
+        return True  # python -m pytest
+    program = os.path.basename(sys.argv[0]) if sys.argv else ""
+    return program in ("pytest", "py.test", "pytest.exe")
 
 
 @pytest.fixture(autouse=True)
