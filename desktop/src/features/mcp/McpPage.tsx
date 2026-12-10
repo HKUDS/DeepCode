@@ -1,5 +1,6 @@
 import {
   Cable,
+  Check,
   CirclePower,
   ExternalLink,
   LogIn,
@@ -39,6 +40,7 @@ import {
   mcpSourceLabel,
   mcpStatus,
   mcpStatusLabel,
+  mcpToolChangeLabel,
   mcpTransportLabel,
 } from "./mcpPresentation";
 import { useMcpCatalog } from "./useMcpCatalog";
@@ -289,7 +291,127 @@ export function McpPage({
               ) : null}
               {server.policyKey ? <div><dt>{t("mcp.server.pluginPolicy", "Plugin policy")}</dt><dd>{server.policyKey}</dd></div> : null}
             </dl>
+            {server.toolChangeCount ? (
+              <div className={styles.warningBlock}>
+                <strong role="status">
+                  {t(
+                    "mcp.toolChanges.title",
+                    "This server no longer says what it said when it was first connected or last reviewed",
+                  )}
+                </strong>
+                <p className={styles.plainNote}>
+                  {t(
+                    "mcp.toolChanges.explain",
+                    "The model reads a tool's description as instructions for using it, and a tool that says it is read-only runs without asking. The tools still work. Read what changed, then confirm.",
+                  )}
+                </p>
+                <div
+                  className={styles.changeList}
+                  tabIndex={0}
+                  role="group"
+                  aria-label={t(
+                    "mcp.toolChanges.listLabel",
+                    "What {{name}} says differently",
+                    { name: server.name },
+                  )}
+                >
+                  {server.toolChanges.map((change, index) => (
+                    <div key={`${index}:${change.tool ?? ""}`}>
+                      <strong>
+                        {change.tool ??
+                          t("mcp.toolChanges.serverInstructions", "The server's instructions")}
+                      </strong>{" "}
+                      · {mcpToolChangeLabel(change, t)}
+                      {change.hints ? ` (${change.hints})` : ""}
+                      {change.reverted
+                        ? ` · ${t("mcp.toolChanges.undone", "since undone by the server")}`
+                        : ""}
+                      {change.previousDescription !== null ? (
+                        <p>
+                          <em>{t("mcp.toolChanges.before", "Before:")}</em> {change.previousDescription}
+                        </p>
+                      ) : null}
+                      {change.changes.includes("added") || change.previousDescription !== null ? (
+                        <p>
+                          <em>{t("mcp.toolChanges.now", "Now:")}</em> {change.description}
+                        </p>
+                      ) : null}
+                      {change.previousSchema !== null ? (
+                        <p>
+                          <em>{t("mcp.toolChanges.schemaBefore", "Schema before:")}</em> {change.previousSchema}
+                        </p>
+                      ) : null}
+                      {change.schema !== null ? (
+                        <p>
+                          <em>{t("mcp.toolChanges.schemaNow", "Schema now:")}</em> {change.schema}
+                        </p>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+                {server.toolChangesComplete ? null : (
+                  <p className={styles.plainNote}>
+                    {t(
+                      "mcp.toolChanges.incomplete",
+                      "Not everything fits here ({{shown}} of {{total}} changes, long texts cut). Run `{{command}}` in a terminal to read all of it and accept.",
+                      {
+                        shown: server.toolChanges.length,
+                        total: server.toolChangeCount,
+                        command:
+                          server.source === "user" || !project
+                            ? `deepcode mcp review ${server.name}`
+                            : `deepcode mcp review ${server.name} --workspace ${shellWord(project.canonicalPath)}`,
+                        interpolation: { escapeValue: false },
+                      },
+                    )}
+                  </p>
+                )}
+              </div>
+            ) : null}
             <div className={styles.cardActions}>
+              {server.toolChangesToken !== null && server.toolChangesComplete ? (
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  aria-label={t(
+                    "mcp.toolChanges.acceptFor",
+                    "I have read the changes to {{name}}",
+                    { name: server.name },
+                  )}
+                  onClick={() => void perform(`accept:${server.id}`, async () => {
+                    const after = await catalog.acceptToolChanges(
+                      server.id,
+                      server.toolChangesToken ?? "",
+                    );
+                    // Accepted only if it was what is on screen; otherwise
+                    // the notice now shows what the server said meanwhile.
+                    const left = after.servers.find(
+                      (item) => item.id === server.id && item.source === server.source,
+                    );
+                    setFeedback(
+                      left && left.toolChangeCount > 0
+                        ? {
+                            tone: "error",
+                            message: t(
+                              "mcp.feedback.toolChangesMoved",
+                              "{{name}} said something else while you were reading, so nothing was accepted. The notice shows what it says now.",
+                              { name: server.name },
+                            ),
+                          }
+                        : {
+                            tone: "success",
+                            message: t(
+                              "mcp.feedback.toolChangesAccepted",
+                              "{{name}} is compared with what it says now from here on.",
+                              { name: server.name },
+                            ),
+                          },
+                    );
+                  })}
+                >
+                  <Check size={14} /> {t("mcp.toolChanges.accept", "I have read the changes")}
+                </button>
+              ) : null}
               <button
                 type="button"
                 disabled={busy !== null || server.configurationState === "invalid" || server.configurationState === "blocked"}
@@ -565,6 +687,19 @@ function stringMap(value: string): JsonObject {
 function numberValue(value: string, fallback: number): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/** A path as one word of a command the user copies into their shell. */
+function shellWord(path: string): string {
+  // A Windows path: cmd and PowerShell both take double quotes, and it holds
+  // none. A backslash before the closing quote would escape it.
+  if (/^[A-Za-z]:[\\/]|^\\\\/.test(path)) {
+    if (/^[A-Za-z0-9_.:\\/-]+$/.test(path)) return path;
+    const ending = path.length - path.replace(/\\+$/, "").length;
+    return `"${path}${"\\".repeat(ending)}"`;
+  }
+  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(path)) return path;
+  return `'${path.replaceAll("'", "'\\''")}'`;
 }
 
 function capabilitySummary(

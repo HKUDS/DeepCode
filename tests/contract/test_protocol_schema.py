@@ -102,6 +102,33 @@ def test_plugin_contract_exposes_local_lifecycle_without_execution_fields() -> N
     assert '"plugins.changed": {};' in generated
 
 
+def test_mcp_contract_exposes_what_a_server_changed_and_how_to_accept_it() -> None:
+    from app_server.protocol import methods as rpc_methods
+
+    definitions = json.loads(SCHEMA.read_text(encoding="utf-8"))["$defs"]
+
+    assert rpc_methods.MCP_TOOL_CHANGES_ACCEPT == "mcp/tool-changes/accept"
+    assert definitions["MethodParams"]["properties"]["mcp/tool-changes/accept"] == {
+        "$ref": "#/$defs/McpToolChangesAcceptParams"
+    }
+    assert definitions["McpToolChangesAcceptParams"]["required"] == ["name", "token"]
+    assert definitions["MethodResults"]["properties"]["mcp/tool-changes/accept"] == {
+        "$ref": "#/$defs/McpInventory"
+    }
+    assert {
+        "toolChanges",
+        "toolChangeCount",
+        "toolChangesComplete",
+        "toolChangesToken",
+    } <= set(definitions["McpServerInfo"]["required"])
+    assert set(definitions["McpToolChange"]["required"]) == set(
+        definitions["McpToolChange"]["properties"]
+    )
+    generated = GENERATED_TYPES.read_text(encoding="utf-8")
+    assert "export interface McpToolChange" in generated
+    assert '"mcp/tool-changes/accept": McpToolChangesAcceptParams;' in generated
+
+
 def test_mcp_contract_exposes_presets_probe_oauth_and_runtime_state() -> None:
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     definitions = schema["$defs"]
