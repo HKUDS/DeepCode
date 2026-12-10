@@ -632,6 +632,9 @@ def build_agent_session(
     )
     for extra_tool in extra_tools:
         tool_registry.register(extra_tool)
+    from core.harness.tools.config_tool import ConfigReadTool
+
+    tool_registry.register(ConfigReadTool(workspace))
     if not read_only_workspace:
         _wire_code_mode(
             tool_registry,
