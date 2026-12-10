@@ -1008,11 +1008,14 @@ async def test_full_access_file_tools_cannot_change_the_users_settings(
         os.link(user_settings, workspace / "hard.json")
     except (OSError, NotImplementedError) as exc:  # Windows without privilege
         pytest.skip(f"cannot create links here: {exc}")
+    other_case = user_settings.with_name(user_settings.name.upper())
+    if "{upper}" in str(arguments) and not other_case.exists():
+        pytest.skip("this filesystem tells names apart by their case")
     names = {
         "{settings}": str(user_settings),
         "{home}": str(user_settings.parent),
         "{relative}": os.path.relpath(user_settings, workspace),
-        "{upper}": str(user_settings).upper(),
+        "{upper}": str(other_case),
         "{seed}": "seed.txt",
         "{dots}": "./" * 2_200,
         "{hops}": "x/../" * 900,
@@ -1064,7 +1067,11 @@ async def test_a_settings_file_that_does_not_exist_yet_cannot_be_created(
     except (OSError, NotImplementedError) as exc:  # Windows without privilege
         pytest.skip(f"cannot create symlink here: {exc}")
 
-    for path in (str(user_settings), "link.json", str(user_settings).upper()):
+    # Whether another case of a name that is not there yet would be the same
+    # file is the filesystem's to say, and nothing can be asked about a file
+    # that is absent: it is refused on every filesystem.
+    other_case = str(user_settings.with_name(user_settings.name.upper()))
+    for path in (str(user_settings), "link.json", other_case):
         result = await _attempt(session, "write", file_path=path, content="{}")
         assert result.startswith("refused: "), path
     assert not user_settings.exists()
@@ -1081,7 +1088,8 @@ async def test_a_settings_folder_that_does_not_exist_yet_is_known_too(
     settings = home / "deepcode_config.json"
     workspace = tmp_path / "project"
     session = _full_access_session(workspace)
-    spellings = [str(settings), str(settings).upper(), "link.json"]
+    other_case = tmp_path / "NOT" / "MADE" / "YET" / settings.name.upper()
+    spellings = [str(settings), str(other_case), "link.json"]
     try:
         os.symlink(settings, workspace / "link.json")
     except (OSError, NotImplementedError) as exc:  # Windows without privilege
@@ -1231,12 +1239,34 @@ def test_the_settings_file_is_known_by_another_mount_point_or_unicode_form(
     settings.write_text("{}", encoding="utf-8")
     engine, _registry = _full_access_session(tmp_path / "project")
 
-    spellings = [unicodedata.normalize("NFD", str(settings))]
+    spellings = []
+    other_form = home.with_name(unicodedata.normalize("NFD", home.name))
+    if (other_form / settings.name).exists():  # one name to this filesystem
+        spellings.append(str(other_form / settings.name))
     data_volume = Path("/System/Volumes/Data")  # macOS: the same volume again
     if sys.platform == "darwin" and (data_volume / "private").is_dir():
         spellings.append(f"{data_volume}{settings.resolve()}")
+    if not spellings:
+        pytest.skip("this filesystem has one spelling for the file")
     for path in spellings:
         assert _decide(engine, "write", file_path=path, content="{}") == DENY, path
+
+
+def test_a_settings_folder_not_made_yet_is_known_in_another_unicode_form(
+    tmp_path, monkeypatch
+):
+    import unicodedata
+
+    # Nothing can be asked about a folder that is not there, so its name is
+    # compared the way the filesystems that fold names do, on every one.
+    home = tmp_path / "caf\u00e9-home"
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    engine, _registry = _full_access_session(tmp_path / "project")
+    other_form = tmp_path / unicodedata.normalize("NFD", home.name)
+
+    for path in (home / "deepcode_config.json", other_form / "deepcode_config.json"):
+        decision = _decide(engine, "write", file_path=str(path), content="{}")
+        assert decision == DENY, path
 
 
 @pytest.mark.parametrize(
