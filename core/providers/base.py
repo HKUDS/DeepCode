@@ -13,6 +13,11 @@ from typing import Any
 from loguru import logger
 
 from core.reasoning import ReasoningChannel
+from core.providers.retry_policy import (
+    compute_backoff,
+    context_overflow_adjustment,
+    decide_delay,
+)
 
 ReasoningDeltaCallback = Callable[[str, ReasoningChannel], Awaitable[None]]
 
@@ -155,6 +160,24 @@ class LLMProvider(ABC):
     _CHAT_RETRY_DELAYS = (1, 2, 4)
     _PERSISTENT_MAX_DELAY = 60
     _PERSISTENT_IDENTICAL_ERROR_LIMIT = 10
+    # How many times one request may shrink its output budget to fit the
+    # window. Each attempt strictly reduces max_tokens, so this is a guard
+    # against a provider whose numbers disagree with its own limit.
+    _MAX_OVERFLOW_ADJUSTMENTS = 3
+    # A 401/403 usually means the credential is wrong, but a long-lived App
+    # Server can be mid-rotation: retrying a second later distinguishes
+    # "stale token" from "no access" without hammering. Two retries, so
+    # three attempts at most — the same budget the shipped CLI uses.
+    _AUTH_RETRY_DELAY = 1.0
+    _AUTH_MAX_RETRIES = 2
+    _STALE_CONNECTION_MARKERS = (
+        "econnreset",
+        "connection reset",
+        "epipe",
+        "broken pipe",
+        "remote protocol error",
+        "connection aborted",
+    )
     _RETRY_HEARTBEAT_CHUNK = 30
     _TRANSIENT_ERROR_MARKERS = (
         "429",
@@ -434,6 +457,28 @@ class LLMProvider(ABC):
             return True
 
         return cls._is_transient_error(response.content)
+
+    @classmethod
+    def _is_auth_failure(cls, response: LLMResponse) -> bool:
+        """401/403: retry once because the credential may be rotating."""
+        return response.error_status_code in (401, 403)
+
+    @classmethod
+    def _is_stale_connection(cls, response: LLMResponse) -> bool:
+        """A pooled socket died between requests (proxy restart, idle timeout).
+
+        Retrying on the same pool can fail again with the same closed socket;
+        dropping the transport is what makes the retry use a fresh connection.
+        """
+        text = (response.content or "").lower()
+        return any(marker in text for marker in cls._STALE_CONNECTION_MARKERS)
+
+    def reset_transport(self) -> None:
+        """Drop pooled connections after a stale-socket failure.
+
+        No-op by default: a provider that does not own its transport has
+        nothing to reset, and must not be forced to grow one.
+        """
 
     @staticmethod
     def _normalize_error_token(value: Any) -> str | None:
@@ -867,6 +912,8 @@ class LLMProvider(ABC):
         last_response: LLMResponse | None = None
         last_error_key: str | None = None
         identical_error_count = 0
+        overflow_adjustments = 0
+        auth_retries = 0
         while True:
             attempt += 1
             response = await call(**kw)
@@ -883,6 +930,51 @@ class LLMProvider(ABC):
             else:
                 last_error_key = error_key
                 identical_error_count = 1 if error_key else 0
+
+            # A context overflow is recoverable: the provider named the three
+            # numbers, so shrinking max_tokens to what fits turns a permanent
+            # failure into a successful short reply. Retried immediately —
+            # there is nothing to wait for.
+            if response.error_kind not in {"capability", "configuration"}:
+                adjusted = context_overflow_adjustment(response.content)
+                if adjusted is not None and overflow_adjustments < (
+                    self._MAX_OVERFLOW_ADJUSTMENTS
+                ):
+                    overflow_adjustments += 1
+                    logger.warning(
+                        "Context overflow: retrying with max_tokens={} (attempt {})",
+                        adjusted,
+                        attempt,
+                    )
+                    kw["max_tokens"] = adjusted
+                    continue
+
+            # Credential rotation: a 401/403 from a long-lived process is
+            # often a stale token rather than a missing permission. One
+            # delayed retry tells them apart; without it the whole Turn fails
+            # on a token that was valid a second later.
+            if (
+                self._is_auth_failure(response)
+                and auth_retries < self._AUTH_MAX_RETRIES
+            ):
+                auth_retries += 1
+                logger.warning(
+                    "Authentication failed ({}); retrying in {}s in case "
+                    "the credential is rotating",
+                    response.error_status_code,
+                    self._AUTH_RETRY_DELAY,
+                )
+                if on_retry_wait:
+                    await on_retry_wait(
+                        "Authentication failed; retrying with the current credential."
+                    )
+                await self._sleep_with_heartbeat(
+                    self._AUTH_RETRY_DELAY,
+                    attempt=attempt,
+                    persistent=False,
+                    on_retry_wait=None,
+                )
+                continue
 
             if not self._is_transient_response(response):
                 stripped = self._strip_image_content(original_messages)
@@ -925,10 +1017,25 @@ class LLMProvider(ABC):
                     )
                 break
 
-            base_delay = delays[min(attempt - 1, len(delays) - 1)]
-            delay = self._extract_retry_after_from_response(response) or base_delay
-            if persistent:
-                delay = min(delay, self._PERSISTENT_MAX_DELAY)
+            # Exponential backoff with jitter; a server-supplied delay wins
+            # when it is longer. Beyond the cap the client refuses to sleep
+            # silently and reports the failure instead.
+            delay = compute_backoff(
+                attempt,
+                retry_after=self._extract_retry_after_from_response(response),
+            )
+            decision = decide_delay(
+                delay, persistent=persistent, cap=self._PERSISTENT_MAX_DELAY
+            )
+            if decision.give_up:
+                if on_retry_wait:
+                    await on_retry_wait(decision.message)
+                return response
+            delay = decision.wait_s
+
+            if self._is_stale_connection(response):
+                # The retry must not reuse the socket that just died.
+                self.reset_transport()
 
             logger.warning(
                 "LLM transient error (attempt {}{}), retrying in {}s: {}",
