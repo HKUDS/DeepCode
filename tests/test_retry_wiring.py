@@ -136,3 +136,97 @@ async def test_a_normal_transient_error_is_still_retried(monkeypatch):
     assert result.content == "recovered"
     assert len(waits) == 1
     assert 0.5 <= waits[0] <= 0.625
+
+
+@pytest.mark.asyncio
+async def test_a_401_is_retried_twice_then_returned(monkeypatch):
+    provider = _ScriptedProvider(
+        [
+            LLMResponse(
+                content="invalid api key",
+                finish_reason="error",
+                error_status_code=401,
+            )
+            for _ in range(3)
+        ]
+    )
+    waits: list[float] = []
+
+    async def fake_sleep(self, delay, *, attempt, persistent, on_retry_wait=None):
+        waits.append(delay)
+
+    monkeypatch.setattr(LLMProvider, "_sleep_with_heartbeat", fake_sleep)
+
+    result = await provider.chat_with_retry([{"role": "user", "content": "hi"}])
+
+    assert len(provider.requests) == 3
+    assert waits == [1.0, 1.0]
+    assert result.error_status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_a_401_that_clears_returns_the_good_response(monkeypatch):
+    provider = _ScriptedProvider(
+        [
+            LLMResponse(
+                content="stale token", finish_reason="error", error_status_code=403
+            ),
+            LLMResponse(content="recovered", finish_reason="stop"),
+        ]
+    )
+
+    async def fake_sleep(self, delay, *, attempt, persistent, on_retry_wait=None):
+        pass
+
+    monkeypatch.setattr(LLMProvider, "_sleep_with_heartbeat", fake_sleep)
+
+    result = await provider.chat_with_retry([{"role": "user", "content": "hi"}])
+
+    assert result.content == "recovered"
+
+
+@pytest.mark.asyncio
+async def test_a_stale_connection_resets_the_transport(monkeypatch):
+    provider = _ScriptedProvider(
+        [
+            LLMResponse(
+                content="[Errno 104] ECONNRESET: connection reset by peer",
+                finish_reason="error",
+                error_kind="connection",
+            ),
+            LLMResponse(content="recovered", finish_reason="stop"),
+        ]
+    )
+    resets: list[int] = []
+    provider.reset_transport = lambda: resets.append(1)  # type: ignore[method-assign]
+
+    async def fake_sleep(self, delay, *, attempt, persistent, on_retry_wait=None):
+        pass
+
+    monkeypatch.setattr(LLMProvider, "_sleep_with_heartbeat", fake_sleep)
+
+    result = await provider.chat_with_retry([{"role": "user", "content": "hi"}])
+
+    assert result.content == "recovered"
+    assert resets == [1]
+
+
+@pytest.mark.asyncio
+async def test_an_ordinary_503_does_not_reset_the_transport(monkeypatch):
+    provider = _ScriptedProvider(
+        [
+            LLMResponse(content="503 service unavailable", finish_reason="error"),
+            LLMResponse(content="recovered", finish_reason="stop"),
+        ]
+    )
+    resets: list[int] = []
+    provider.reset_transport = lambda: resets.append(1)  # type: ignore[method-assign]
+
+    async def fake_sleep(self, delay, *, attempt, persistent, on_retry_wait=None):
+        pass
+
+    monkeypatch.setattr(LLMProvider, "_sleep_with_heartbeat", fake_sleep)
+
+    await provider.chat_with_retry([{"role": "user", "content": "hi"}])
+
+    assert resets == []
