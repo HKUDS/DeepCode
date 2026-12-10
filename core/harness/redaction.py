@@ -86,7 +86,7 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"(?:APIKEY|API_KEY|ACCESS_KEY|SECRET|PASSWORD|PASSWD|TOKEN|"
             r"CREDENTIAL)[A-Z0-9_.]*)"
             r"([\"']?\s*[:=]\s*[\"']?)(?!\[\[REDACTED:)"
-            r"([^\s\"',;]{12,})([\"']?)"
+            r"([A-Za-z0-9_\-+/=]{12,})([\"']?)"
         ),
     ),
     (
@@ -98,7 +98,7 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"|[a-z][a-z0-9]*(?:[._][a-z0-9]+)*[._](?:api_?key|access_?key|"
             r"secret|password|passwd|token|credential)[a-z0-9_]*)"
             r")([\"']?\s*[:=]\s*[\"']?)(?!\[\[REDACTED:)"
-            r"([^\s\"',;]{12,})([\"']?)",
+            r"([A-Za-z0-9_\-+/=]{12,})([\"']?)",
             re.IGNORECASE,
         ),
     ),
