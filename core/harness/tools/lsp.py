@@ -237,12 +237,13 @@ class LSPTool(Tool):
                 return await self._hover(client, path, line, character)
             if action == "definition":
                 return await self._locations(
-                    client.definition(path, line, character),
+                    # The protocol is 0-based; the tool's arguments are not.
+                    client.definition(path, line - 1, character - 1),
                     "No definition found.",
                 )
             if action == "references":
                 return await self._locations(
-                    client.references(path, line, character),
+                    client.references(path, line - 1, character - 1),
                     "No references found.",
                 )
             return await self._symbols(client, path)

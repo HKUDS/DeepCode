@@ -31,6 +31,41 @@ _DIAGNOSTIC_WAIT_S = 3.0
 _MAX_BODY_BYTES = 10_000_000
 
 
+def _uri_key(uri: str) -> str:
+    """A canonical key for a document URI.
+
+    Servers do not agree on spelling: we open ``file:///C:/x.py`` and pyright
+    publishes ``file:///c%3A/x.py``. Keyed by the raw string, the diagnostics
+    simply never match the file. Compare the decoded path instead.
+    """
+
+    parsed = urlparse(uri)
+    path = unquote(parsed.path)
+    if len(path) > 2 and path[0] == "/" and path[2] == ":":
+        path = path[1:]
+    return os.path.normcase(path).replace("\\", "/")
+
+
+def _which(command: str) -> str | None:
+    """Resolve a language-server executable.
+
+    ``PATH`` first, then the directory of the running interpreter: a server
+    installed into the project's virtualenv is not on ``PATH`` when the CLI is
+    launched from elsewhere, and "not installed" is the wrong answer for a
+    binary that is plainly there.
+    """
+
+    found = shutil.which(command)
+    if found is not None:
+        return found
+    beside = Path(sys.executable).parent
+    for name in (command, f"{command}.exe", f"{command}.cmd", f"{command}.bat"):
+        candidate = beside / name
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
 class LSPError(RuntimeError):
     """A server or transport failure the tool should report, not raise."""
 
@@ -151,8 +186,12 @@ class LSPClient:
         if self._process is not None:
             return
         command = list(self.server.command)
-        if shutil.which(command[0]) is None:
+        resolved = _which(command[0])
+        if resolved is None:
             raise LSPError(f"language server {command[0]!r} is not installed")
+        # Launch the resolved path: a server found beside the interpreter is
+        # not on ``PATH``, and CreateProcess does not search the venv.
+        command[0] = resolved
         try:
             process = await start_process_group(
                 *command,
@@ -253,7 +292,7 @@ class LSPClient:
             params = message.get("params")
             if not isinstance(params, dict):
                 return
-            uri = str(params.get("uri") or "")
+            uri = _uri_key(str(params.get("uri") or ""))
             diagnostics = params.get("diagnostics")
             self._diagnostics[uri] = (
                 [item for item in diagnostics if isinstance(item, dict)]
@@ -358,7 +397,7 @@ class LSPClient:
         )
 
     async def diagnostics(self, path: Path) -> list[dict[str, Any]]:
-        uri = _uri_for(path)
+        uri = _uri_key(_uri_for(path))
         await self.did_open(path)
         event = self._diagnostic_events.setdefault(uri, asyncio.Event())
         try:
@@ -441,7 +480,7 @@ class LSPManager:
         self._lock = asyncio.Lock()
 
     def available(self) -> bool:
-        return any(shutil.which(server.command[0]) for server in self._servers)
+        return any(_which(server.command[0]) for server in self._servers)
 
     def server_for(self, path: Path) -> LSPServer | None:
         name = path.name
@@ -466,7 +505,7 @@ class LSPManager:
         server = self.server_for(path)
         if server is None:
             return None
-        if shutil.which(server.command[0]) is None:
+        if _which(server.command[0]) is None:
             return None
         async with self._lock:
             client = self._clients.get(server.name)

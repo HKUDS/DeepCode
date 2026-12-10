@@ -116,3 +116,37 @@ async def test_an_unknown_extension_reports_no_server(tmp_path):
         assert "No language server is configured" in result
     finally:
         await tool.aclose()
+
+
+def test_a_server_beside_the_interpreter_is_found_without_path(monkeypatch, tmp_path):
+    """A server installed into the project virtualenv is not on PATH.
+
+    The CLI can be launched from anywhere, so "not installed" must not be the
+    answer for a binary that sits beside the running interpreter.
+    """
+    from core.harness import lsp
+
+    fake_python = tmp_path / "python.exe"
+    fake_python.write_text("", encoding="utf-8")
+    server = tmp_path / "pyright-langserver.exe"
+    server.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(lsp.sys, "executable", str(fake_python))
+    monkeypatch.setattr(lsp.shutil, "which", lambda name: None)
+
+    assert lsp._which("pyright-langserver") == str(server)
+    assert lsp._which("missing-server") is None
+
+
+def test_uri_keys_agree_on_drive_case_and_percent_encoding():
+    """We open ``file:///C:/x`` and pyright publishes ``file:///c%3A/x``.
+
+    Keyed by the raw string the two never meet, and every file looks clean.
+    """
+    from core.harness.lsp import _uri_key
+
+    opened = "file:///C:/deepcode/pkg/mod.py"
+    published = "file:///c%3A/deepcode/pkg/mod.py"
+
+    assert _uri_key(opened) == _uri_key(published)
+    assert _uri_key("file:///C:/deepcode/pkg/other.py") != _uri_key(opened)
