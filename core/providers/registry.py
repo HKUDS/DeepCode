@@ -254,6 +254,21 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         strip_model_prefix=True,
     ),
     ProviderSpec(
+        name="abliterator",
+        keywords=("abliterator",),
+        env_key="ABLITERATOR_API_KEY",
+        display_name="Abliterator",
+        backend="openai_compat",
+        is_gateway=True,
+        endpoint_class="gateway",
+        detect_by_base_keyword="abliterator.ai",
+        default_api_base="https://abliterator.ai/v1",
+        # Abliterator serves Chat Completions only (no Responses API) and
+        # caches long prompt prefixes on its own, so no Anthropic cache-control
+        # markers. Its ids are bare names such as
+        # ``deepseek-v4.1-flash-abliterated``, so there is no prefix to strip.
+    ),
+    ProviderSpec(
         name="bedrock",
         keywords=("bedrock",),
         env_key="AWS_BEARER_TOKEN_BEDROCK",
