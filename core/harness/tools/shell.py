@@ -31,6 +31,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from core.agent_runtime.helpers import head_tail_preview
 from core.agent_runtime.processes import (
     start_process_group,
     terminate_process_tree,
@@ -329,7 +330,7 @@ class BashTool(Tool):
         fd, path = tempfile.mkstemp(prefix="deepcode-bash-", suffix=".txt")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
-        preview = text[-_MAX_OUTPUT_CHARS:]
+        preview = head_tail_preview(text, _MAX_OUTPUT_CHARS)
         content = (
             f"{header}\n...output truncated ({len(text)} chars). "
             f"Full output saved to: {path}\n\n{preview}"
