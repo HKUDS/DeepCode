@@ -190,8 +190,9 @@ def _open_fenced(
 class ReadTool(Tool):
     """Read a file, returning line-numbered content (``<lineno>: <text>``)."""
 
-    def __init__(self, workspace: str):
+    def __init__(self, workspace: str, *, jit_context=None):
         self._workspace = str(workspace)
+        self._jit_context = jit_context
 
     @property
     def name(self) -> str:
@@ -247,6 +248,8 @@ class ReadTool(Tool):
             )
         elif more:
             result += f"\n… [more lines; use offset={next_line} to continue]"
+        if self._jit_context is not None:
+            result += self._jit_context.discover(target)
         return result
 
 
@@ -272,6 +275,7 @@ class WriteTool(Tool):
         diagnostics=run_diagnostics,
         *,
         allow_outside_workspace: bool = False,
+        jit_context=None,
     ):
         self._workspace = str(workspace)
         # Injected async post-write checker (default: the declarative
@@ -279,6 +283,7 @@ class WriteTool(Tool):
         # assert wiring.
         self._diagnostics = diagnostics
         self._allow_outside_workspace = allow_outside_workspace
+        self._jit_context = jit_context
 
     @property
     def name(self) -> str:
@@ -320,7 +325,10 @@ class WriteTool(Tool):
             return f"Error: could not write {file_path}: {exc}"
         result = f"Wrote {len(content)} bytes to {file_path}"
         report = format_diagnostics(await self._diagnostics(str(target)))
-        return f"{result}\n\n{report}" if report else result
+        text = f"{result}\n\n{report}" if report else result
+        if self._jit_context is not None:
+            text += self._jit_context.discover(target)
+        return text
 
 
 @tool_parameters(
@@ -356,10 +364,12 @@ class EditTool(Tool):
         diagnostics=run_diagnostics,
         *,
         allow_outside_workspace: bool = False,
+        jit_context=None,
     ):
         self._workspace = str(workspace)
         self._diagnostics = diagnostics
         self._allow_outside_workspace = allow_outside_workspace
+        self._jit_context = jit_context
 
     @property
     def name(self) -> str:
@@ -421,4 +431,7 @@ class EditTool(Tool):
             occurrences = content.count(old_string) or "multiple"
         result = f"Edited {file_path} ({occurrences} replacement(s))."
         report = format_diagnostics(await self._diagnostics(str(target)))
-        return f"{result}\n\n{report}" if report else result
+        text = f"{result}\n\n{report}" if report else result
+        if self._jit_context is not None:
+            text += self._jit_context.discover(target)
+        return text
