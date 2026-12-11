@@ -20,6 +20,8 @@ from core.harness.tools.replace import (  # noqa: E402
     DisproportionateMatchError,
     MultipleMatchesError,
     NotFoundError,
+    block_anchor_replacer,
+    context_aware_replacer,
     replace,
 )
 
@@ -89,6 +91,15 @@ def test_block_anchor_match_with_drifted_middle():
     new = "def start():\n    a = X\n    return done()"
     out = replace(content, old, new)
     assert "a = X" in out
+
+
+def test_block_anchor_rejects_two_line_search_with_trailing_newline():
+    content = "if ok:\n    do_important_thing()\nreturn True\n"
+    old = "if ok:\nreturn True\n"
+    assert list(block_anchor_replacer(content, old)) == []
+    assert list(context_aware_replacer(content, old)) == []
+    with pytest.raises(NotFoundError):
+        replace(content, old, "if ok:\nreturn False\n")
 
 
 # --- EscapeNormalizedReplacer (literal \n in old_string) --------------------
