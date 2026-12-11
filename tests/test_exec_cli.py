@@ -259,8 +259,8 @@ def test_exec_resume_reuses_the_canonical_session_and_history(
 
 
 def test_exec_marks_a_refused_call_apart_from_a_failed_one(capsys):
-    from core.events import Event, ToolCompleted
     from cli.transcript import TranscriptMode
+    from core.events import Event, ToolCompleted
 
     for denied, is_error in ((True, True), (False, True), (False, False)):
         exec_cli._emit_human(
@@ -360,3 +360,29 @@ def test_exec_json_result_reports_config_error(tmp_path, monkeypatch, capsys):
     assert result["status"] == "error"
     assert result["exitCode"] == 1
     assert result["error"]
+
+
+def test_exec_writes_the_last_message_without_changing_stdout(
+    tmp_path, monkeypatch, capsys
+):
+    provider = _ScriptedProvider(
+        [LLMResponse(content="the answer", finish_reason="stop")]
+    )
+    _patch(monkeypatch, provider)
+    target = tmp_path / "nested" / "answer.txt"
+
+    rc = exec_cli.main(
+        [
+            "--workspace",
+            str(tmp_path),
+            "--trust",
+            "--last-message-file",
+            str(target),
+            "say hello",
+        ]
+    )
+
+    assert rc == 0
+    assert target.read_text(encoding="utf-8") == "the answer\n"
+    # Additive: the human transcript still goes to stdout as before.
+    assert "the answer" in capsys.readouterr().out
