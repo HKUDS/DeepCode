@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 
 from cli.config_errors import format_config_error
 from cli.execution_options import (
@@ -15,14 +16,14 @@ from cli.execution_options import (
     parse_access_preset,
 )
 from cli.thread_client import HeadlessTurnOptions
-from core.domain.turn import TurnStatus
 from cli.transcript import TranscriptMode
 from cli.tui.text import effort_label
 from core.application.errors import ApplicationError
 from core.config import ConfigError
 from core.domain.approval import Approval, ApprovalStatus
-from core.harness.approval_scope import requested_session_target
+from core.domain.turn import TurnStatus
 from core.events import serialize_event
+from core.harness.approval_scope import requested_session_target
 from core.skills.models import MAX_SELECTED_SKILLS
 
 
@@ -125,6 +126,13 @@ def _result_payload(result, final_message, final_text, exit_code: int) -> dict:
     }
 
 
+def _write_last_message(path: str, text: str) -> None:
+    """Write the final assistant answer to ``path`` plus a trailing newline."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text + ("" if text.endswith("\n") else "\n"), encoding="utf-8")
+
+
 def _run(args: argparse.Namespace, *, shared_service: bool = True) -> int:
     transcript_mode = TranscriptMode.parse(
         "verbose" if args.verbose else args.transcript
@@ -223,6 +231,17 @@ def _run(args: argparse.Namespace, *, shared_service: bool = True) -> int:
         )
         return 130
 
+    if getattr(args, "last_message_file", None):
+        if final_text:
+            _write_last_message(args.last_message_file, final_text)
+        else:
+            print(
+                "! no final assistant message was produced; "
+                f"{args.last_message_file} was not written",
+                file=sys.stderr,
+                flush=True,
+            )
+
     print(
         f"session={result.session_id} · status={result.turn.status.value} "
         f"· model={result.turn.execution_profile.model_id if result.turn.execution_profile else 'unknown'} "
@@ -288,6 +307,15 @@ def build_parser(*, shared_service: bool = True) -> argparse.ArgumentParser:
             "line. Not used with --detach."
         ),
     )
+    parser.add_argument(
+        "--last-message-file",
+        metavar="PATH",
+        default=None,
+        help=(
+            "Write the final assistant answer to PATH after the run. This is "
+            "additive: stdout and stderr keep their existing contract."
+        ),
+    )
     transcript = parser.add_mutually_exclusive_group()
     transcript.add_argument(
         "--transcript",
@@ -339,6 +367,8 @@ def main(argv: list[str] | None = None, *, shared_service: bool = True) -> int:
     args = parser.parse_args(argv)
     if args.detach and not shared_service:
         parser.error("--detach requires the shared service")
+    if args.detach and args.last_message_file:
+        parser.error("--last-message-file cannot be combined with --detach")
     if len(args.skill) > MAX_SELECTED_SKILLS:
         parser.error(f"--skill may be specified at most {MAX_SELECTED_SKILLS} times")
     return _run(args, shared_service=shared_service)
