@@ -1,0 +1,20 @@
+## request 1
+system:
+You are a test agent.
+user:
+say hello
+tools: echo
+tool_schemas: [{"function": {"description": "Echo the given text back.", "name": "echo", "parameters": {"properties": {"text": {"type": "string"}}, "required": ["text"], "type": "object"}}, "type": "function"}]
+
+## request 2
+system:
+You are a test agent.
+user:
+say hello
+assistant:
+
+tool_calls: [{"function": {"arguments": "{\"text\": \"hello\"}", "name": "echo"}, "id": "<tool-call>", "type": "function"}]
+tool:
+echo: hello
+tools: echo
+tool_schemas: [{"function": {"description": "Echo the given text back.", "name": "echo", "parameters": {"properties": {"text": {"type": "string"}}, "required": ["text"], "type": "object"}}, "type": "function"}]
