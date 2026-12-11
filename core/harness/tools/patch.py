@@ -46,7 +46,9 @@ Paths are fenced to the workspace exactly like ``write``/``edit``.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +63,9 @@ _ADD = "*** Add File: "
 _UPDATE = "*** Update File: "
 _DELETE = "*** Delete File: "
 _MOVE = "*** Move to: "
+_EOF = "*** End of File"
+
+_LINE_ENDING_RE = re.compile(r"\r\n|\r|\n")
 
 
 class PatchError(ValueError):
@@ -73,6 +78,7 @@ class Hunk:
 
     before: str
     after: str
+    at_eof: bool = False
 
 
 @dataclass(frozen=True)
@@ -127,6 +133,105 @@ def _classify(line: str) -> tuple[str, str]:
     return " ", line
 
 
+def _flush_hunk(lines: list[tuple[str, str]], hunks: list[Hunk]) -> None:
+    """Append the pending hunk body, if it changed anything."""
+    if not lines:
+        return
+    hunk = _hunk_from_lines(lines)
+    if hunk is not None:
+        hunks.append(hunk)
+
+
+def _normalize_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _split_lines(text: str) -> list[tuple[str, str]]:
+    """Return ``(content, ending)`` pairs so each line keeps its own ending."""
+    lines: list[tuple[str, str]] = []
+    start = 0
+    for match in _LINE_ENDING_RE.finditer(text):
+        lines.append((text[start : match.start()], match.group()))
+        start = match.end()
+    if start < len(text) or not lines:
+        lines.append((text[start:], ""))
+    return lines
+
+
+def _preferred_ending(text: str) -> str:
+    """The file's dominant line ending, used only for newly inserted lines."""
+    counts: dict[str, int] = {}
+    for match in _LINE_ENDING_RE.finditer(text):
+        counts[match.group()] = counts.get(match.group(), 0) + 1
+    if not counts:
+        return "\n"
+    return max(counts, key=lambda ending: counts[ending])
+
+
+def _render_preserving_endings(original: str, updated: str) -> str:
+    """Re-render ``updated`` so untouched lines keep their exact ending.
+
+    ``updated`` is LF-normalized. Lines that the change did not touch are
+    emitted from ``original`` verbatim, including a missing final newline;
+    inserted or rewritten lines borrow the ending of the line they replace,
+    falling back to the file's dominant ending.
+    """
+    old_lines = _split_lines(original)
+    preferred = _preferred_ending(original)
+    new_has_trailing = updated.endswith("\n")
+    new_contents = updated.split("\n")
+    if new_has_trailing:
+        new_contents = new_contents[:-1]
+    old_contents = [content for content, _ in old_lines]
+
+    matcher = SequenceMatcher(None, old_contents, new_contents, autojunk=False)
+    out: list[str] = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for index in range(i1, i2):
+                out.append(old_lines[index][0] + old_lines[index][1])
+            continue
+        for index_in_new in range(j1, j2):
+            index = i1 + (index_in_new - j1)
+            if i1 <= index < i2 and old_lines[index][1]:
+                ending = old_lines[index][1]
+            else:
+                ending = preferred
+            out.append(new_contents[index_in_new] + ending)
+
+    text = "".join(out)
+    if new_has_trailing:
+        if text and not _LINE_ENDING_RE.search(text[-2:]):
+            text += preferred
+    else:
+        text = re.sub(r"(?:\r\n|\r|\n)$", "", text)
+    return text
+
+
+def _apply_hunks(content: str, hunks: list[Hunk]) -> str:
+    """Apply hunks on LF-normalized text, keeping per-line endings intact."""
+    normalized = _normalize_newlines(content)
+    for hunk in hunks:
+        if hunk.at_eof:
+            if normalized.endswith(hunk.before + "\n"):
+                prefix = normalized[: -(len(hunk.before) + 1)]
+                normalized = prefix + hunk.after + "\n"
+            elif normalized.endswith(hunk.before):
+                normalized = normalized[: -len(hunk.before)] + hunk.after
+            else:
+                raise PatchError(
+                    "'*** End of File' hunk does not match the end of the file."
+                )
+            continue
+        try:
+            normalized = replace(normalized, hunk.before, hunk.after)
+        except ReplaceError as exc:
+            raise PatchError(str(exc)) from exc
+        except ValueError as exc:
+            raise PatchError(str(exc)) from exc
+    return _render_preserving_endings(content, normalized)
+
+
 def parse_patch(text: str) -> list[FileOp]:
     """Parse a patch envelope into a list of :class:`FileOp`.
 
@@ -173,27 +278,37 @@ def parse_patch(text: str) -> list[FileOp]:
                 i += 1
             hunk_lines: list[tuple[str, str]] = []
             hunks: list[Hunk] = []
+            eof_seen = False
 
-            def _flush() -> None:
-                if hunk_lines:
-                    h = _hunk_from_lines(hunk_lines)
-                    if h is not None:
-                        hunks.append(h)
-
-            while i < n and not body[i].startswith("*** "):
+            while i < n and (not body[i].startswith("*** ") or body[i].strip() == _EOF):
                 cur = body[i]
+                if cur.strip() == _EOF:
+                    if eof_seen:
+                        raise PatchError(f"update for {path!r} repeats '{_EOF}'.")
+                    _flush_hunk(hunk_lines, hunks)
+                    hunk_lines = []
+                    eof_seen = True
+                    i += 1
+                    continue
                 if cur.startswith("@@"):
-                    _flush()
+                    if eof_seen:
+                        raise PatchError(
+                            f"'{_EOF}' must end the last hunk of {path!r}."
+                        )
+                    _flush_hunk(hunk_lines, hunks)
                     hunk_lines = []
                     i += 1
                     continue
                 hunk_lines.append(_classify(cur))
                 i += 1
-            _flush()
+            _flush_hunk(hunk_lines, hunks)
             if not hunks:
                 raise PatchError(
                     f"update for {path!r} has no change hunks (only context?)."
                 )
+            if eof_seen:
+                last = hunks[-1]
+                hunks[-1] = Hunk(before=last.before, after=last.after, at_eof=True)
             ops.append(FileOp(kind="update", path=path, move_to=move_to, hunks=hunks))
             continue
 
@@ -334,16 +449,15 @@ class ApplyPatchTool(Tool):
             content = planned.get(target)
             if content is None:
                 try:
-                    content = target.read_text(encoding="utf-8")
+                    content = target.read_bytes().decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    return f"Error: could not read {op.path} as UTF-8: {exc}"
                 except OSError as exc:
                     return f"Error: could not read {op.path}: {exc}"
-            for hunk in op.hunks:
-                try:
-                    content = replace(content, hunk.before, hunk.after)
-                except ReplaceError as exc:
-                    return f"Error: in {op.path}: {exc}"
-                except ValueError as exc:
-                    return f"Error: in {op.path}: {exc}"
+            try:
+                content = _apply_hunks(content, op.hunks)
+            except PatchError as exc:
+                return f"Error: in {op.path}: {exc}"
             if op.move_to:
                 dest = _resolve(self._workspace, op.move_to)
                 if not self._allow_outside_workspace and not _within(
@@ -379,7 +493,10 @@ class ApplyPatchTool(Tool):
                     touched.append(f"{displays[target]} (deleted)")
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(content, encoding="utf-8")
+                    # Bytes, not text mode: text mode rewrites every line
+                    # ending to the platform default on the way out, undoing
+                    # the per-line preservation done above.
+                    target.write_bytes(content.encode("utf-8"))
                     touched.append(displays[target])
         except OSError as exc:
             failed = _restore(done)
