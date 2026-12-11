@@ -305,7 +305,9 @@ async def test_runtime_discovers_calls_and_closes_tools(tmp_path: Path) -> None:
         assert read.identity.raw_name == "read_value"
         assert read.read_only is True
         assert write.read_only is False
-        assert str(await read.execute()) == "from-config"
+        rendered = str(await read.execute())
+        assert "from-config" in rendered
+        assert rendered.startswith("<untrusted-data>")
         assert "fixture reads" in (runtime.instruction_context() or "")
     finally:
         await runtime.aclose()
@@ -327,7 +329,8 @@ async def test_runtime_does_not_forward_ambient_secrets(
     try:
         read = registry.get("mcp__fixture__read_value")
         assert isinstance(read, McpToolAdapter)
-        assert str(await read.execute(name="OPENROUTER_API_KEY")) == "<missing>"
+        rendered = str(await read.execute(name="OPENROUTER_API_KEY"))
+        assert "<missing>" in rendered
     finally:
         await runtime.aclose()
         await registry.aclose()
@@ -352,7 +355,9 @@ async def test_runtime_resolves_explicit_provider_credential(tmp_path: Path) -> 
     try:
         read = registry.get("mcp__fixture__read_value")
         assert isinstance(read, McpToolAdapter)
-        assert str(await read.execute(name="OPENROUTER_API_KEY")) == "stored-secret"
+        rendered = str(await read.execute(name="OPENROUTER_API_KEY"))
+        assert "stored-secret" in rendered
+        assert "<untrusted-data>" in rendered
     finally:
         await runtime.aclose()
         await registry.aclose()
