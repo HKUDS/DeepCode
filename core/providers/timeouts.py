@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import time
 from collections.abc import AsyncIterator, Awaitable, Iterable
@@ -88,7 +89,9 @@ def resolve_slow_first_byte_s() -> float:
 
     This is a warning, not a deadline: the idle timeout is what aborts. The
     shipped CLI uses 30 s for the same message, so a cold start is visible in
-    the log without changing the outcome.
+    the log without changing the outcome. A non-positive
+    ``DEEPCODE_SLOW_FIRST_BYTE_S`` disables the warning; ``0.0`` is returned
+    in that case so the caller can skip the timer.
     """
 
     timeout = _timeout_from_env(
@@ -97,7 +100,7 @@ def resolve_slow_first_byte_s() -> float:
         label="slow first byte threshold",
         non_positive_disables=True,
     )
-    return timeout if timeout is not None else DEFAULT_SLOW_FIRST_BYTE_S
+    return timeout if timeout is not None else 0.0
 
 
 async def wait_for_stream_activity(awaitable: Awaitable[_T], *, timeout_s: float) -> _T:
@@ -109,6 +112,46 @@ async def wait_for_stream_activity(awaitable: Awaitable[_T], *, timeout_s: float
         raise StreamIdleTimeoutError(timeout_s) from exc
 
 
+async def _wait_for_first_stream_event(
+    awaitable: Awaitable[_T],
+    *,
+    timeout_s: float,
+    slow_threshold_s: float,
+) -> _T:
+    """Wait for the first event, warning early when the provider is slow.
+
+    The wait is split in two: up to the warning threshold, then the rest of
+    the idle deadline. ``asyncio.wait`` is used rather than ``wait_for``
+    because ``wait_for`` cancels the pending read when the warning window
+    expires — which would abort a stream that is merely slow to start.
+    """
+
+    started = time.monotonic()
+    task = asyncio.ensure_future(awaitable)
+    try:
+        if slow_threshold_s and slow_threshold_s < timeout_s:
+            await asyncio.wait({task}, timeout=slow_threshold_s)
+            if not task.done():
+                logger.warning(
+                    "Slow first stream event: no event {:.1f}s after the "
+                    "request was dispatched (warning only; idle deadline is "
+                    "{}s)",
+                    time.monotonic() - started,
+                    f"{timeout_s:g}",
+                )
+        remaining = timeout_s - (time.monotonic() - started)
+        if remaining > 0:
+            await asyncio.wait({task}, timeout=remaining)
+        if not task.done():
+            raise StreamIdleTimeoutError(timeout_s)
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(BaseException):
+                await task
+
+
 async def iter_with_stream_idle_timeout(
     stream: AsyncIterator[_T],
     *,
@@ -118,17 +161,24 @@ async def iter_with_stream_idle_timeout(
     """Yield every stream event, resetting the idle deadline after each one.
 
     The first event gets a separate, non-fatal threshold: a provider that is
-    slow to start is logged once, then left to the idle deadline like any
-    other gap. Failing the request on a slow start would turn a warm-up into
-    an error.
+    slow to start is logged once — before the event arrives — and then left
+    to the idle deadline like any other gap. Failing the request on a slow
+    start would turn a warm-up into an error.
     """
 
     iterator = stream.__aiter__()
     slow_threshold = (
         resolve_slow_first_byte_s() if slow_first_byte_s is None else slow_first_byte_s
     )
-    started = time.monotonic()
-    first = True
+    try:
+        first = await _wait_for_first_stream_event(
+            iterator.__anext__(),
+            timeout_s=timeout_s,
+            slow_threshold_s=slow_threshold,
+        )
+    except StopAsyncIteration:
+        return
+    yield first
     while True:
         try:
             item = await wait_for_stream_activity(
@@ -136,16 +186,6 @@ async def iter_with_stream_idle_timeout(
             )
         except StopAsyncIteration:
             return
-        if first:
-            first = False
-            elapsed = time.monotonic() - started
-            if slow_threshold and elapsed > slow_threshold:
-                logger.warning(
-                    "Slow first stream event: {:.1f}s after the request was "
-                    "dispatched (warning only; idle deadline is {}s)",
-                    elapsed,
-                    f"{timeout_s:g}",
-                )
         yield item
 
 
