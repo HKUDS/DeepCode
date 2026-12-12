@@ -210,6 +210,8 @@ def test_a_signature_is_a_prefix_of_the_same_history_with_more_appended() -> Non
     grown = [*base, {"role": "assistant", "content": "a2"}]
 
     base_signature = history_signature(base)
-    assert base_signature == (("user", 2), ("assistant", 2), ("user", 0))
+    # Block content is measured by its text ("q2"), not as zero: otherwise a
+    # cached conversation and a different one can share a shape.
+    assert base_signature == (("user", 2), ("assistant", 2), ("user", 2))
     # The grown history starts with exactly the signature the anchor sampled.
     assert history_signature(grown)[: len(base_signature)] == base_signature
