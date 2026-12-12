@@ -4,6 +4,10 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-12 · 项目网站
+
+- 浏览器禁用 JavaScript 时，官网首页也能显示终端示例和快速入门命令。
+
 ## 2026-12-10 · 权限规则守得住，MCP 服务器改口会提醒
 
 - **项目配置只能把权限收紧。** 以前仓库里的 `deepcode_config.json` 能把你的

@@ -5,6 +5,11 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-12 · Website
+
+- The landing page now shows the terminal transcript and Quickstart commands
+  even when the browser blocks JavaScript.
+
 ## 2026-12-10 · Permissions that hold, and MCP servers that change their story
 
 - **A project's settings can only tighten yours.** A repository's
