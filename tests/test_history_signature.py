@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from core.agent_runtime import helpers as helpers_module
 from core.agent_runtime.helpers import history_signature
 
 
@@ -138,3 +139,55 @@ def test_append_is_visible_as_a_longer_signature():
 
     assert _shape(extended)[:1] == _shape(base)
     assert len(_shape(extended)) == len(_shape(base)) + 1
+
+
+def test_an_image_block_is_measured_without_serializing_it(monkeypatch):
+    # The signature runs on every request, and inline images are large. Summing
+    # string lengths keeps this cheap; a json.dumps round-trip per image would
+    # spend real time rebuilding data that is already in memory.
+    class NoSerialization:
+        def __getattr__(self, name):
+            raise AssertionError(f"history_signature serialized via json.{name}")
+
+    monkeypatch.setattr(helpers_module, "json", NoSerialization())
+
+    signature = _shape(
+        [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "look"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "data:image/png;base64,AAAA"},
+                    },
+                ],
+            }
+        ]
+    )
+
+    assert signature[0][0] == "user"
+    assert signature[0][1] > len("look")
+
+
+def test_a_same_size_replacement_keeps_the_signature():
+    # Documented limitation: this is a length, not a fingerprint. Pinning it
+    # here keeps a later "fix" from turning the hot path into a hash of every
+    # message without the trade-off being reconsidered.
+    before = _shape([{"role": "user", "content": [{"type": "text", "text": "abc"}]}])
+    after = _shape([{"role": "user", "content": [{"type": "text", "text": "xyz"}]}])
+
+    assert before == after
+
+
+def test_non_string_values_contribute_nothing():
+    with_numbers = _shape(
+        [
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": "hi", "cache_hit": 7}],
+            }
+        ]
+    )
+
+    assert with_numbers == (("user", 2),)
