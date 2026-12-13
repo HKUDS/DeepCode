@@ -318,8 +318,6 @@ class CodeImplementationAgent:
                 )
 
                 # Parse the result to check if summary was found
-                import json
-
                 if isinstance(read_code_mem_result, str):
                     try:
                         result_data = json.loads(read_code_mem_result)
@@ -345,8 +343,6 @@ class CodeImplementationAgent:
                 )
 
                 # Modify the result to indicate it was originally a read_file call
-                import json
-
                 try:
                     result_data = (
                         json.loads(result) if isinstance(result, str) else result
