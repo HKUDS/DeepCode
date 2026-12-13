@@ -249,6 +249,9 @@ def test_only_proved_counts_as_met(finding):
         }
     )
     assert not verdict.confirmed
+    assert verdict.faithfulness == (
+        "contradicted" if finding == "contradicted" else "unsupported"
+    )
     assert verdict.justification.endswith(f"- CSV export ({finding})")
 
 

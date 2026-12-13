@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from core.sessions.store import SessionStore  # noqa: E402
+from core.sessions.store import SessionStore
 
 
 def test_default_root_follows_deepcode_home(tmp_path, monkeypatch):
@@ -170,6 +170,81 @@ def test_fallback_without_index_matches(tmp_path):
     assert a == b
 
 
+def test_search_finds_titles_and_transcripts(tmp_path):
+    store = SessionStore(tmp_path)
+    ids = _seed(store)
+
+    assert {hit.session_id for hit in store.search_sessions("hello")} == set(
+        ids.values()
+    )
+    assert [hit.session_id for hit in store.search_sessions("alpha")] == [ids["alpha"]]
+    assert store.search_sessions("no such text") == []
+    assert store.search_sessions("   ") == []
+
+
+def test_search_parity_index_vs_scan(tmp_path):
+    indexed = SessionStore(tmp_path / "indexed")
+    plain = SessionStore(tmp_path / "plain", use_index=False)
+    for store in (indexed, plain):
+        for title in ("one", "two"):
+            session = store.create_session(title=title)
+            store.append_message(session.session_id, "user", f"hello from {title}")
+
+    assert plain._index is None
+    assert {hit.title for hit in indexed.search_sessions("hello")} == {
+        hit.title for hit in plain.search_sessions("hello")
+    }
+
+
+def test_search_handles_cjk_and_short_queries(tmp_path):
+    store = SessionStore(tmp_path)
+    session = store.create_session(title="中文")
+    store.append_message(session.session_id, "user", "你好世界，今天天气不错")
+
+    assert [hit.session_id for hit in store.search_sessions("你好世")] == [
+        session.session_id
+    ]
+    # Two characters are below the trigram minimum; the JSONL scan still finds them.
+    assert [hit.session_id for hit in store.search_sessions("你好")] == [
+        session.session_id
+    ]
+
+
+def test_search_removes_deleted_session(tmp_path):
+    store = SessionStore(tmp_path)
+    ids = _seed(store)
+
+    assert store.delete_session(ids["alpha"]) is True
+    assert ids["alpha"] not in {
+        hit.session_id for hit in store.search_sessions("hello")
+    }
+
+
+def test_search_self_heals_after_index_deleted(tmp_path):
+    store1 = SessionStore(tmp_path)
+    ids = _seed(store1)
+    store1._index.close()
+    (tmp_path / "index.db").unlink()
+
+    store2 = SessionStore(tmp_path)
+    assert {hit.session_id for hit in store2.search_sessions("hello")} == set(
+        ids.values()
+    )
+
+
+def test_search_falls_back_when_fts_is_unavailable(tmp_path, monkeypatch):
+    from core.sessions.index import SessionIndex
+
+    monkeypatch.setattr(SessionIndex, "_init_fts", lambda self, connection: False)
+    store = SessionStore(tmp_path)
+    session = store.create_session(title="no fts")
+    store.append_message(session.session_id, "user", "hello from the scan path")
+
+    assert [hit.session_id for hit in store.search_sessions("hello")] == [
+        session.session_id
+    ]
+
+
 def store_summary(store: SessionStore) -> list[tuple[str, int, int]]:
     return [
         (s.title, s.message_count, s.task_count)
@@ -190,3 +265,59 @@ def test_store_close_releases_index_for_offline_replacement(tmp_path):
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         connection.execute("SELECT 1")
     (store.root / "index.db").unlink()
+
+
+def test_search_tracks_writes_after_first_search(tmp_path):
+    store = SessionStore(tmp_path)
+    item = store.create_session(title="Before rename")
+    assert store.search_sessions("Before")
+    store.append_message(item.session_id, "user", "fresh transcript text")
+    assert [hit.session_id for hit in store.search_sessions("fresh")] == [
+        item.session_id
+    ]
+    store.rename_session(item.session_id, "Changed title")
+    assert store.search_sessions("Changed") and not store.search_sessions("Before")
+    other = store.create_session(title="Later creation")
+    assert [hit.session_id for hit in store.search_sessions("Later")] == [
+        other.session_id
+    ]
+
+
+def test_search_finds_matches_outside_the_fts_budget(tmp_path):
+    from core.sessions.search import MAX_SEARCH_MESSAGE_CHARS
+
+    store = SessionStore(tmp_path)
+    large = store.create_session(title="long history")
+    store.append_message(
+        large.session_id, "user", "z" * MAX_SEARCH_MESSAGE_CHARS + " appendix marker"
+    )
+    small = store.create_session(title="short history")
+    store.append_message(small.session_id, "user", "appendix marker")
+    assert {hit.session_id for hit in store.search_sessions("appendix")} == {
+        large.session_id,
+        small.session_id,
+    }
+
+
+def test_second_cli_store_reuses_unchanged_search_documents(tmp_path, monkeypatch):
+    first = SessionStore(tmp_path)
+    session = first.create_session(title="Existing history")
+    first.append_message(session.session_id, "user", "A searchable decision")
+    assert first.search_sessions("decision")
+    first.close()
+    second = SessionStore(tmp_path)
+    try:
+        if not second._index._fts_ready or second._index._fts_tokenizer != "trigram":
+            import pytest
+
+            pytest.skip("requires SQLite trigram FTS")
+
+        def no_reload(*_args):
+            raise AssertionError("unchanged JSONL should not be re-read")
+
+        monkeypatch.setattr(second, "get_session", no_reload)
+        assert [hit.session_id for hit in second.search_sessions("decision")] == [
+            session.session_id
+        ]
+    finally:
+        second.close()

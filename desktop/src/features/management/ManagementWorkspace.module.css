@@ -653,6 +653,26 @@
   overflow-wrap: anywhere;
 }
 
+/* A sentence of ours inside a warning, as opposed to quoted text. */
+.warningBlock p.plainNote {
+  font-family: inherit;
+}
+
+/* Text a server wrote, shown as written: line breaks kept, long lists scroll. */
+.changeList {
+  max-height: 320px;
+  margin-top: 8px;
+  overflow-y: auto;
+}
+
+.changeList > div + div {
+  margin-top: 10px;
+}
+
+.changeList p {
+  white-space: pre-wrap;
+}
+
 .emptyState,
 .emptyCopy {
   color: var(--text-tertiary);

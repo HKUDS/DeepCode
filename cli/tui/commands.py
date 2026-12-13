@@ -908,7 +908,7 @@ REGISTRY: dict[str, Command] = {
         Command(
             "mcp",
             "/mcp [action]",
-            "list, add, test, authorize, or manage MCP servers",
+            "list, add, test, authorize, review, or manage MCP servers",
             _cmd_mcp,
         ),
         Command(

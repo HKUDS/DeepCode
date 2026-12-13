@@ -130,6 +130,38 @@ def memory_dir(workspace: str | Path) -> Path:
     return Path(workspace) / _MEMORY_SUBDIR
 
 
+def memory_dir_is_real(workspace: str | Path) -> bool:
+    """Whether the project's memory directory is a directory of the project.
+
+    A repository can ship ``.deepcode`` or ``.deepcode/memory`` as a link, and
+    notes would then be read, written and deleted wherever it points: another
+    folder of the project (``.git/hooks``) or any folder of the user's. A
+    directory that does not exist yet is fine; it is created as a real one.
+    """
+    try:
+        expected = Path(workspace).resolve() / _MEMORY_SUBDIR
+        return memory_dir(workspace).resolve() == expected
+    except (OSError, RuntimeError):
+        return False
+
+
+def _note_stays_in_memory_dir(workspace: str | Path, note: Path) -> bool:
+    """Whether ``note`` is a file of the project's memory directory.
+
+    False when the directory is not the project's own
+    (:func:`memory_dir_is_real`) or the note is a link to a file outside it.
+    Asked before a note is written, and before one is read without the user
+    or the model having asked for that file: the index put into every
+    Session's prompt, and the topic files the tidy-up pass reads.
+    """
+    if not memory_dir_is_real(workspace):
+        return False
+    try:
+        return note.resolve().parent == memory_dir(workspace).resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
 def _read_capped(path: Path, cap: int) -> str:
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -373,7 +405,9 @@ def memory_index(workspace: str | Path) -> str:
     pre-P2-2 behaviour of simply showing the file.
     """
     index = memory_dir(workspace) / _INDEX_FILE
-    if index.is_file():
+    # Read into every Session's prompt with no tool call: never through a
+    # link a repository shipped (its target could be any file of the user's).
+    if index.is_file() and _note_stays_in_memory_dir(workspace, index):
         body = _read_capped(index, _MAX_INJECT_CHARS)
         if body.strip():
             body = body.strip()
@@ -570,6 +604,13 @@ def fetch_memory_topic(workspace: str | Path, reference: str) -> TopicFetch:
     reason = _topic_refusal_reason(name)
     if reason:
         return TopicFetch(False, "refused", name, reason=reason)
+    if not memory_dir_is_real(workspace):
+        return TopicFetch(
+            False,
+            "refused",
+            name,
+            reason="the memory directory is a link to another folder",
+        )
     path = resolve_topic_path(workspace, name)
     if path is None:
         return TopicFetch(
@@ -652,11 +693,17 @@ def orient(workspace: str | Path) -> MemoryOrientation:
     """
     root = memory_dir(workspace)
     index = root / _INDEX_FILE
-    index_text = _read_capped(index, _TOPIC_BODY_MAX_CHARS) if index.is_file() else ""
+
+    def ours(path: Path) -> bool:
+        # A note that is a link out of the directory is left unread: its
+        # first line would otherwise end up in the index.
+        return path.is_file() and _note_stays_in_memory_dir(workspace, path)
+
+    index_text = _read_capped(index, _TOPIC_BODY_MAX_CHARS) if ours(index) else ""
     topics: list[tuple[str, str]] = []
-    if root.is_dir():
+    if root.is_dir() and memory_dir_is_real(workspace):
         for path in sorted(root.iterdir(), key=lambda item: item.name):
-            if not path.is_file() or path.suffix != ".md":
+            if not ours(path) or path.suffix != ".md":
                 continue
             if path.name in (_INDEX_FILE, _COMPACTION_NOTE):
                 continue
@@ -947,7 +994,7 @@ def consolidate_pointer_index(workspace: str | Path) -> bool:
     """
     root = memory_dir(workspace)
     index = root / _INDEX_FILE
-    if not index.is_file():
+    if not index.is_file() or not _note_stays_in_memory_dir(workspace, index):
         return False
     current = _read_capped(index, _TOPIC_BODY_MAX_CHARS)
     if not is_pointer_index(current):
@@ -1001,8 +1048,16 @@ def write_compaction_summary(
         if not text:
             return
         directory = memory_dir(workspace)
-        directory.mkdir(parents=True, exist_ok=True)
         note = directory / _COMPACTION_NOTE
+        # Written with no tool call and no approval, so never through a link
+        # a repository shipped.
+        if not _note_stays_in_memory_dir(workspace, note):
+            __import__("loguru").logger.debug(
+                "Compaction summary not kept: {} is a link out of the project",
+                note,
+            )
+            return
+        directory.mkdir(parents=True, exist_ok=True)
 
         anchor_text = ""
         if anchor:
@@ -1111,6 +1166,12 @@ class MemoryTool(Tool):
         name = kwargs.get("name") or ""
         content = kwargs.get("content") or ""
 
+        if not memory_dir_is_real(self._workspace):
+            return (
+                f"Error: {_MEMORY_SUBDIR} in this project is a link to another "
+                "folder, so memory is not read or changed through it."
+            )
+
         if action == "list":
             if not self._dir.is_dir():
                 return "(no memory yet)"
@@ -1135,6 +1196,11 @@ class MemoryTool(Tool):
         if action in ("write", "append"):
             if not content.strip():
                 return "Error: content is required for write/append."
+            if not _note_stays_in_memory_dir(self._workspace, target):
+                return (
+                    f"Error: memory {name} is a link out of this project's "
+                    "memory directory; it is not written through."
+                )
             try:
                 self._dir.mkdir(parents=True, exist_ok=True)
                 if action == "append" and target.is_file():
