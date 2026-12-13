@@ -261,7 +261,7 @@ def main():
                         ),
                         row(
                             "deepcode loop-spec validate|plan <file>",
-                            "Validate or plan a declarative LOOP workflow",
+                            "Preview: check a LOOP workflow file (runs nothing)",
                         ),
                         row(
                             "deepcode schedule ...",
