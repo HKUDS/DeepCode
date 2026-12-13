@@ -54,6 +54,8 @@ def _isolate_session_store(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     # A developer's own command policy would decide commands in tests.
     monkeypatch.delenv("DEEPCODE_EXEC_POLICY", raising=False)
+    # And their prompt cue would add a section to every built system prompt.
+    monkeypatch.delenv("DEEPCODE_PROMPT_CUE", raising=False)
     import core.compat.runtime as runtime_module
     import core.sessions.store as store_module
 

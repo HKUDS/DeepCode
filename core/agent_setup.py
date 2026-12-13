@@ -24,6 +24,7 @@ from typing import Any
 
 from loguru import logger
 
+from core.agent_runtime.prompt_cue import PROMPT_CUE_SECTION
 from core.agent_runtime.tools.model_notes import with_hook_context
 from core.compat import DeepCodeRuntime, get_runtime
 from core.domain.execution_profile import ExecutionProfile
@@ -469,6 +470,10 @@ def build_agent_session(
     # the workspace or reach the network (see default_coding_tools), no MCP
     # servers, no code mode, no hooks.
     read_only_workspace: bool = False,
+    # Adds the optional section on stepwise work to the system prompt (see
+    # core.agent_runtime.prompt_cue). The service passes the user's switch;
+    # sub-agents, the Goal reviewer and the direct memory pass never ask for it.
+    prompt_cue: bool = False,
 ) -> tuple[AgentSession, str, Any]:
     """Build an :class:`AgentSession` over ``workspace``.
 
@@ -568,6 +573,7 @@ def build_agent_session(
             engine.mode, unattended=bool(security_posture["unattended"])
         ),
         system_preamble(workspace),
+        PROMPT_CUE_SECTION if prompt_cue else "",
     ]
     addendum = "\n\n".join(a for a in addenda if a)
     full_system_prompt = f"{system_prompt}\n\n{addendum}" if addendum else system_prompt

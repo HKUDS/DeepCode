@@ -160,6 +160,7 @@ the model route.
 | `DEEPCODE_EGRESS_ALLOW_DOMAINS`, `DEEPCODE_EGRESS_BLOCK_DOMAINS`, `DEEPCODE_EGRESS_MODE` | not set | See [Model egress](#model-egress). |
 | `DEEPCODE_INSTRUCTION_EXCLUDES` | not set | Comma-separated globs of instruction files not to load, for example `code/CLAUDE.md,**/vendor/**`. |
 | `DEEPCODE_COMPACTION_MEMORY` | on | `0` stops writing compaction summaries into the project memory note `compactions.md`. |
+| `DEEPCODE_PROMPT_CUE` | off | `1` adds a short section on stepwise work to the system prompt of every Session: name each step before taking it, check a claim with a tool before making it, keep the final answer short, and say which memory note or tool result an answer relies on. Sub-agents, the Goal reviewer and the workflow pipeline do not get it. The background service reads the variable when it starts: set it in the shell that runs the first `deepcode` command, or run `deepcode service restart` from a shell that has it. A service installed to start at login (`deepcode service install`) does not get variables from your shell, so the section cannot be switched on for it. |
 | `DEEPCODE_LOG_LEVEL` | `INFO` (TUI), `WARNING` (`deepcode mcp serve`) | Log level for those two commands. |
 
 Provider keys can also come from the provider's own variable, such as
