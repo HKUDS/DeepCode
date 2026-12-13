@@ -115,7 +115,7 @@ def test_acl_restriction_orders_grant_strip_and_broad_principal_removal(
     monkeypatch.setattr(ps, "_windows_identity", lambda: "DOMAIN\\user")
     monkeypatch.setattr(ps, "_windows_icacls", lambda: "trusted-icacls.exe")
 
-    def record(executable, path, *arguments):
+    def record(executable, path, *arguments, **_kwargs):
         calls.append((executable, Path(path), arguments))
         return True
 
@@ -139,7 +139,7 @@ def test_acl_restriction_stops_before_strip_when_grant_fails(
     monkeypatch.setattr(ps, "_windows_identity", lambda: "DOMAIN\\user")
     monkeypatch.setattr(ps, "_windows_icacls", lambda: "trusted-icacls.exe")
 
-    def fail_grant(executable, path, *arguments):
+    def fail_grant(executable, path, *arguments, **_kwargs):
         calls.append(arguments)
         return False
 
@@ -159,7 +159,7 @@ def test_acl_restriction_does_not_remove_entries_when_strip_fails(
     monkeypatch.setattr(ps, "_windows_identity", lambda: "DOMAIN\\user")
     monkeypatch.setattr(ps, "_windows_icacls", lambda: "trusted-icacls.exe")
 
-    def fail_strip(executable, path, *arguments):
+    def fail_strip(executable, path, *arguments, **_kwargs):
         calls.append(arguments)
         return arguments != ("/inheritance:r",)
 

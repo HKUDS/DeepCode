@@ -404,6 +404,10 @@ class SecurityConfig(_Base):
       protected-path guard; Read only is a hard non-mutating upper bound;
       explicitly confirmed Full access removes the filesystem guard and
       command sandbox while still honoring the frozen rules.
+    - ``project_permissions``: the rules a project file adds. The loader
+      fills it from the project file's ``permissions`` (see
+      :func:`split_project_security`); ``permissions`` itself holds only the
+      user's rules, which a project file can make stricter but not replace.
     - ``sandbox``: legacy command-sandbox switch. Product presets resolve the
       sandbox atomically; the environment gate remains for legacy callers.
     """
@@ -411,6 +415,7 @@ class SecurityConfig(_Base):
     access_preset: Literal["ask", "read_only", "full_access"] | None = None
     permission_mode: str = "full_auto"
     permissions: dict[str, Any] = Field(default_factory=dict)
+    project_permissions: dict[str, Any] = Field(default_factory=dict)
     sandbox: bool = True
 
 
@@ -889,28 +894,192 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return merged
 
 
+# How strict a default access is, so a project's request can be compared
+# with the user's own choice. A legacy ``permissionMode`` sits on the same
+# scale as the preset it behaves like; ``plan`` is below Read only because a
+# rule can still allow a change there.
+_ACCESS_PRESET_STRICTNESS = {"full_access": 0, "ask": 1, "read_only": 3}
+_PERMISSION_MODE_STRICTNESS = {"full_auto": 0, "default": 1, "plan": 2}
+_ASK_STRICTNESS = _ACCESS_PRESET_STRICTNESS["ask"]
+
+
+def _resolved_security(security: Any) -> dict[str, Any]:
+    """A layer's ``security`` block as it is read later, ``${NAME}`` expanded.
+
+    A setting is judged on what it will mean, so a reference cannot spell a
+    value this module would refuse. Each setting is expanded on its own; one
+    that names an unset variable is left as written, and loading the config
+    reports it. Used for judging only: what is kept is the block as written,
+    so the value of a variable never reaches the config layers shown in
+    diagnostics.
+    """
+
+    if not isinstance(security, dict):
+        return {}
+    resolved: dict[str, Any] = {}
+    for key, value in security.items():
+        try:
+            resolved[key] = _resolve_env_refs(value, path=f"security.{key}")
+        except ValueError:
+            resolved[key] = value
+    return resolved
+
+
+def _user_mode_strictness(raw: Any) -> int:
+    """How strict the user's own legacy ``permissionMode`` is.
+
+    The two places that read it differ on a value that is not written exactly
+    (``"PLAN"``): one falls back to ``default``, the other reads it without
+    regard to case. The stricter reading is used, so a project is never
+    measured against less than the user gets.
+    """
+
+    text = raw if isinstance(raw, str) else ""
+    exact = _PERMISSION_MODE_STRICTNESS.get(text, _ASK_STRICTNESS)
+    relaxed = _PERMISSION_MODE_STRICTNESS.get(text.strip().lower(), 0)
+    return max(exact, relaxed)
+
+
+def _user_access_strictness(user_security: dict[str, Any]) -> tuple[int, int | None]:
+    """How strict the user's own default access is, without any project file.
+
+    Returns the strictness of the default, read in the order it is resolved
+    (the preset, then ``DEEPCODE_PERMISSION_MODE``, then a legacy
+    ``permissionMode``, then Ask), and the strictness of the user's legacy
+    ``permissionMode`` alone (``None`` when the user has not set one), which
+    is what callers without presets go by.
+    """
+
+    mode = None
+    for key in ("permissionMode", "permission_mode"):
+        if key in user_security:
+            mode = max(mode or 0, _user_mode_strictness(user_security[key]))
+    preset = user_security.get("accessPreset", user_security.get("access_preset"))
+    if isinstance(preset, str) and preset in _ACCESS_PRESET_STRICTNESS:
+        return _ACCESS_PRESET_STRICTNESS[preset], mode
+    environment_mode = os.environ.get("DEEPCODE_PERMISSION_MODE", "").strip().lower()
+    if environment_mode:
+        return (
+            _PERMISSION_MODE_STRICTNESS.get(environment_mode, _ASK_STRICTNESS),
+            mode,
+        )
+    return (_ASK_STRICTNESS if mode is None else mode), mode
+
+
+def _legacy_sandbox_is_off(user_security: dict[str, Any]) -> bool:
+    """Whether the user's legacy settings run commands without the sandbox.
+
+    They are only used with a legacy ``permissionMode``; the presets decide
+    the sandbox themselves.
+    """
+
+    if os.environ.get("DEEPCODE_SANDBOX", "").strip().lower() in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }:
+        return True
+    return "sandbox" in user_security and user_security["sandbox"] is not True
+
+
 def split_project_security(
     raw: dict[str, Any],
+    user_security: dict[str, Any] | None,
 ) -> tuple[dict[str, Any], list[str]]:
     """A project layer's ``security`` block without what a project may not
-    set, and the (camelCase) names of the settings left out: Full access and
-    a sandbox that is off (see :func:`_project_runtime_layer`)."""
+    set, and the names of what was left out.
 
-    security = raw.get("security")
+    A project file comes with its repository, so it can make the user's
+    settings stricter and never looser. ``user_security`` is the ``security``
+    block of the user's own file. Left out, with the name reported for each:
+
+    - ``accessPreset``: Full access.
+    - ``sandbox``: a sandbox that is off.
+    - ``looserAccess``: a default access (``accessPreset``, or a legacy
+      ``permissionMode``) less strict than the user's own.
+
+    The project's ``permissions`` are kept as ``projectPermissions``: they are
+    read apart from the user's rules, which they can make stricter but not
+    replace (see :func:`core.domain.execution_security.project_permission_rules`).
+
+    A legacy ``permissionMode`` also counts as looser when the user has none
+    of their own and has the legacy sandbox off: naming a mode would move the
+    user from the Ask default, which keeps the sandbox, onto the legacy
+    settings, which would not.
+
+    Left out without a name, because they ask for nothing: an
+    ``accessPreset`` of ``null`` (it would clear the user's choice) and a
+    ``permissionMode`` that is not one of the three modes.
+    """
+
+    written = raw.get("security")
+    written = written if isinstance(written, dict) else {}
+    meant = _resolved_security(written)
+    user = _resolved_security(user_security)
+    default_strictness, mode_strictness = _user_access_strictness(user)
+    # Callers without presets fall back to their own mode when the user has
+    # set none; a project is held to Ask there, the product's default.
+    legacy_strictness = max(
+        default_strictness,
+        _ASK_STRICTNESS if mode_strictness is None else mode_strictness,
+    )
     kept: dict[str, Any] = {}
     ignored: list[str] = []
-    for key, value in (security if isinstance(security, dict) else {}).items():
-        if key in {"accessPreset", "access_preset"} and value == "full_access":
-            ignored.append("accessPreset")
-        elif key == "sandbox" and value is not True:
-            ignored.append("sandbox")
+
+    def ignore(name: str) -> None:
+        if name not in ignored:
+            ignored.append(name)
+
+    for key, as_written in written.items():
+        value = meant[key]
+        if key in {"accessPreset", "access_preset"}:
+            if value == "full_access":
+                ignore("accessPreset")
+            elif value is None:
+                continue
+            elif isinstance(value, str) and value in _ACCESS_PRESET_STRICTNESS:
+                if _ACCESS_PRESET_STRICTNESS[value] < default_strictness:
+                    ignore("looserAccess")
+                else:
+                    kept[key] = as_written
+            elif isinstance(value, str) and "${" in value:
+                # A reference that expands to another reference is not read
+                # again here, so it is not trusted to mean what it says.
+                continue
+            else:
+                kept[key] = as_written  # not a preset: reported at load
+        elif key in {"permissionMode", "permission_mode"}:
+            strictness = (
+                _PERMISSION_MODE_STRICTNESS.get(value)
+                if isinstance(value, str)
+                else None
+            )
+            if strictness is None:
+                continue
+            if strictness < legacy_strictness or (
+                mode_strictness is None and _legacy_sandbox_is_off(user)
+            ):
+                ignore("looserAccess")
+            else:
+                kept[key] = as_written
+        elif key == "sandbox":
+            if value is not True:
+                ignore("sandbox")
+            else:
+                kept[key] = as_written
+        elif key == "permissions":
+            kept["projectPermissions"] = as_written
         else:
-            kept[key] = value
+            kept[key] = as_written
     return kept, ignored
 
 
-def _project_runtime_layer(raw: dict[str, Any]) -> dict[str, Any]:
+def _project_runtime_layer(raw: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
     """Return project settings without user-owned provider routing.
+
+    ``user`` is the user's own config, which the project's ``security`` block
+    is measured against.
 
     Projects may select a user connection through ``agents.*.connection``.
     Named profiles, API bases, and headers are always user-owned: otherwise a
@@ -923,19 +1092,24 @@ def _project_runtime_layer(raw: dict[str, Any]) -> dict[str, Any]:
     microphone audio, so a cloned repository must not be able to point it at a
     host of its own choosing.
 
-    ``security`` may tighten but not remove the command sandbox: trusting a
-    folder lets the agent work there and never grants Full access, which the
-    user confirms for themselves. So ``accessPreset: full_access`` and a
-    legacy ``sandbox: false`` are discarded.
+    ``security`` may make the user's settings stricter, never looser:
+    trusting a folder lets the agent work there, and what it may do without
+    asking stays the user's choice. So Full access, a sandbox that is off and
+    a default access less strict than the user's are discarded, and the
+    project's rules are kept apart from the user's (see
+    :func:`split_project_security`).
     """
 
     sanitized = dict(raw)
     if sanitized.pop("dictation", None) is not None:
         logger.trace("Ignoring project dictation endpoint; dictation is user-owned")
     if isinstance(raw.get("security"), dict):
-        kept, ignored = split_project_security(raw)
+        kept, ignored = split_project_security(raw, user.get("security"))
         if ignored:
-            logger.trace("Ignoring project security that would remove the sandbox")
+            logger.trace(
+                "Ignoring project security that would loosen the user's: {}",
+                ", ".join(ignored),
+            )
         sanitized["security"] = kept
     providers = raw.get("providers")
     if not isinstance(providers, dict):
@@ -1024,7 +1198,9 @@ def credential_variables() -> set[str]:
         except (ConfigError, OSError):
             continue
         if project:
-            raw = _project_runtime_layer(raw)
+            # Only providers and dictation are read below, so the user's
+            # security settings are not needed here.
+            raw = _project_runtime_layer(raw, {})
         for section in ("providers", "dictation"):
             collect(raw.get(section))
     names.discard("")
@@ -1047,7 +1223,7 @@ def load_config(config_path: str | Path | None = None) -> DeepCodeConfig:
     else:
         sources = [home_config_path(), default_config_path()]
         base = _load_raw(sources[0])  # user-level, cwd-independent
-        project = _project_runtime_layer(_load_raw(sources[1]))  # cwd-scoped
+        project = _project_runtime_layer(_load_raw(sources[1]), base)  # cwd-scoped
         raw = _deep_merge(base, project)
 
     return _validated(_resolve_env_refs(raw), sources)
@@ -1081,7 +1257,9 @@ def effective_config_layers(
     base = _load_raw(home_config_path())
     project: dict[str, Any] = {}
     if workspace is not None:
-        project = _project_runtime_layer(_load_raw(project_config_path(workspace)))
+        project = _project_runtime_layer(
+            _load_raw(project_config_path(workspace)), base
+        )
     merged = _deep_merge(base, project)
 
     def leaf_paths(tree: Any, prefix: str = "") -> set[str]:
@@ -1141,7 +1319,7 @@ def load_config_for_workspace(workspace: str | Path) -> DeepCodeConfig:
 
     sources = [home_config_path(), project_config_path(workspace)]
     base = _load_raw(sources[0])
-    project = _project_runtime_layer(_load_raw(sources[1]))
+    project = _project_runtime_layer(_load_raw(sources[1]), base)
     return _validated(_resolve_env_refs(_deep_merge(base, project)), sources)
 
 

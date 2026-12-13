@@ -22,6 +22,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from loguru import logger
+
 from core.harness.hooks.discovery import Handler, discover_hooks
 from core.harness.hooks.events import matches_matcher
 from core.harness.hooks.execution import (
@@ -30,6 +32,9 @@ from core.harness.hooks.execution import (
     run_command,
 )
 from core.harness.hooks.trust import ProjectHookApproval
+
+
+_MAX_BACKGROUND_HOOKS = 32
 
 
 @dataclass(slots=True)
@@ -100,6 +105,9 @@ class HooksEngine:
         self._session_id = session_id
         self._model = model
         self._permission_mode = permission_mode
+        # Fire-and-forget hook tasks (``"async": true``). Held so the event loop
+        # never garbage-collects a running task; discarded on completion.
+        self._background_tasks: set[asyncio.Task[Any]] = set()
 
     @classmethod
     def discover(
@@ -326,14 +334,65 @@ class HooksEngine:
         payload_json = json.dumps(payload)
         completions: list[tuple[int, HandlerDecision]] = []
 
+        # Async handlers never participate in the fold: their verdict would
+        # arrive after the event was already decided. Start them and move on —
+        # this is what keeps an observational hook (index writers, telemetry)
+        # off the tool-call critical path.
+        sync_selected = [h for h in selected if not h.async_]
+        for handler in selected:
+            if handler.async_:
+                self._start_background(handler, payload_json)
+
         async def _run_one(handler: Handler) -> None:
             result = await run_command(handler, payload_json, self._cwd)
             completions.append(
                 (handler.display_order, parse_handler_output(event_name, result))
             )
 
-        await asyncio.gather(*(_run_one(h) for h in selected))
+        await asyncio.gather(*(_run_one(h) for h in sync_selected))
         return completions
+
+    def _start_background(self, handler: Handler, payload_json: str) -> None:
+        if len(self._background_tasks) >= _MAX_BACKGROUND_HOOKS:
+            logger.warning(
+                "skipping async {} hook at session capacity", handler.event_name
+            )
+            return
+        task = asyncio.create_task(self._run_background(handler, payload_json))
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
+    async def _run_background(self, handler: Handler, payload_json: str) -> None:
+        """Run one fire-and-forget hook; failures are logged, never raised."""
+        try:
+            result = await run_command(handler, payload_json, self._cwd)
+            if result.error or result.exit_code != 0:
+                logger.warning(
+                    "async {} hook failed (exit {})",
+                    handler.event_name,
+                    result.exit_code,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a hook must not crash the session
+            logger.warning("async {} hook raised an exception", handler.event_name)
+
+    async def wait_for_background(self, timeout: float | None = None) -> None:
+        """Wait for in-flight async hooks (clean shutdown and tests).
+
+        Best-effort: with ``timeout`` set, remaining tasks are cancelled and their subprocesses
+        are reaped by the command runner.
+        """
+        if not self._background_tasks:
+            return
+        pending = asyncio.gather(*self._background_tasks, return_exceptions=True)
+        if timeout is None:
+            await pending
+            return
+        try:
+            await asyncio.wait_for(pending, timeout)
+        except TimeoutError:
+            pass
 
     async def _dispatch(
         self, event_name: str, matcher_input: str | None, payload_fields: dict

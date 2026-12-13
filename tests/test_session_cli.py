@@ -72,3 +72,44 @@ def test_session_delete_cli_requires_yes_when_piped(
 
     assert run(["delete", session_id]) == 2
     assert "requires --yes" in capsys.readouterr().err
+
+
+def test_session_search_cli_prints_json(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    _store, session_id = _seed(tmp_path, monkeypatch)
+
+    assert run(["search", "temporary", "--json"]) == 0
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["query"] == "temporary"
+    assert [hit["session_id"] for hit in payload["results"]] == [session_id]
+    assert payload["results"][0]["snippet"]
+
+
+def test_session_search_cli_prints_text(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    _store, session_id = _seed(tmp_path, monkeypatch)
+
+    assert run(["search", "temporary"]) == 0
+
+    output = capsys.readouterr().out
+    assert session_id in output
+    assert "temporary" in output
+
+
+def test_session_search_cli_reports_no_matches(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    _seed(tmp_path, monkeypatch)
+
+    assert run(["search", "does-not-exist", "--json"]) == 0
+
+    assert json.loads(capsys.readouterr().out)["results"] == []

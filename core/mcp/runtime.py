@@ -12,8 +12,18 @@ from loguru import logger
 from core.agent_runtime.tools.base import Tool, ToolResult
 from core.agent_runtime.tools.registry import ToolRegistry
 from core.mcp.connection import CredentialResolver, McpConnection, OAuthProviderFactory
-from core.mcp.models import McpRuntimePlan, McpStartupError, ResolvedMcpServer
-from core.mcp.naming import visible_tool_name
+from core.mcp.models import (
+    McpRuntimePlan,
+    McpServerSource,
+    McpStartupError,
+    ResolvedMcpServer,
+)
+from core.mcp.naming import (
+    IdentityCollision,
+    find_identity_collisions,
+    visible_tool_name,
+)
+from core.mcp.tool_baseline import McpServerRef, McpToolBaselines, one_line
 from core.mcp.tools import McpToolAdapter
 
 # Servers whose startup timed out in this process. Every new session would
@@ -130,12 +140,17 @@ class McpSessionRuntime:
         oauth_provider_factory: OAuthProviderFactory | None = None,
         status_observer: Callable[[tuple[McpServerRuntimeStatus, ...]], None]
         | None = None,
+        tool_baselines: McpToolBaselines | None = None,
     ) -> None:
         self.plan = plan
         self.registry = registry
         self._credential_resolver = credential_resolver
         self._oauth_provider_factory = oauth_provider_factory
         self._status_observer = status_observer
+        # Where each server's tools are compared with what it first advertised
+        # (see core.mcp.tool_baseline). ``None`` leaves the comparison out.
+        self._tool_baselines = tool_baselines
+        self._tool_observers: set[asyncio.Task[None]] = set()
         self._connections: dict[str, McpConnection] = {}
         self._registered_tools: tuple[str, ...] = ()
         self._capabilities: dict[str, tuple[str, ...]] = {}
@@ -152,6 +167,14 @@ class McpSessionRuntime:
         self._lock = asyncio.Lock()
         self._started = False
         self._closed = False
+        # Provider-binding bookkeeping (arXiv:2611.21577). Two servers may
+        # advertise tools a model cannot tell apart; recording that here turns
+        # an invisible selection hazard into a warning. It never blocks a tool:
+        # the paper shows there is no client-side identity to compare, so the
+        # only honest first step is to make the overlap observable.
+        self._identity_entries: list[tuple[str, str, str]] = []
+        self._identity_collisions: tuple[IdentityCollision, ...] = ()
+        self._logged_collision_keys: set[tuple[str, str, tuple[str, ...]]] = set()
 
     @property
     def started(self) -> bool:
@@ -291,6 +314,7 @@ class McpSessionRuntime:
                 registered.extend(
                     self._register_server_tools(connection, definitions, used=used)
                 )
+                self._report_tool_changes(connection, definitions)
             if deferred_ids:
                 activation_name = visible_tool_name(
                     "deepcode_runtime",
@@ -392,6 +416,7 @@ class McpSessionRuntime:
                 used=set(self.registry.tool_names),
             )
             self._registered_tools = (*self._registered_tools, *registered)
+            self._report_tool_changes(connection, definitions)
             self._publish_statuses()
             return True
 
@@ -428,6 +453,14 @@ class McpSessionRuntime:
             self.registry.register(adapter)
             server_tools.append(name)
             exposed_count += 1
+            self._identity_entries.append(
+                (
+                    adapter.identity.server_id,
+                    adapter.identity.raw_name,
+                    adapter.identity.schema_digest,
+                )
+            )
+        self._publish_identity_collisions()
         self._warn_unmatched_filters(server, seen_raw)
         tools = tuple(server_tools)
         self._capabilities[server.server_id] = tools
@@ -445,6 +478,37 @@ class McpSessionRuntime:
             exposed_count,
         )
         return server_tools
+
+    def _publish_identity_collisions(self) -> None:
+        """Recompute provider-binding overlaps and warn once per new overlap.
+
+        A collision means two different servers advertised a tool that a model
+        cannot distinguish by name or by input shape (arXiv:2611.21577: metadata
+        helps recognition but does not prove origin). This is deliberately a
+        warning only -- there is no client-side provider identity to reject on,
+        and refusing to register a legitimate duplicate tool would break
+        deployments that expose the same capability twice. Downstream readers
+        can inspect :attr:`identity_collisions` instead of parsing logs.
+        """
+        collisions = tuple(find_identity_collisions(self._identity_entries))
+        self._identity_collisions = collisions
+        for collision in collisions:
+            if collision.key in self._logged_collision_keys:
+                continue
+            self._logged_collision_keys.add(collision.key)
+            what = "tool name" if collision.kind == "name" else "input schema"
+            logger.warning(
+                "MCP provider-binding overlap: {} {!r} is advertised by {} — "
+                "the metadata does not prove which provider a call reaches.",
+                what,
+                collision.value,
+                ", ".join(collision.server_ids),
+            )
+
+    @property
+    def identity_collisions(self) -> tuple[IdentityCollision, ...]:
+        """Tools two providers advertise indistinguishably (advisory only)."""
+        return self._identity_collisions
 
     async def aclose(self) -> None:
         async with self._lock:
@@ -465,6 +529,11 @@ class McpSessionRuntime:
                     0,
                 )
             self._publish_statuses()
+            if self._tool_observers:
+                # Let a comparison that is under way finish writing: a short
+                # run would otherwise end before its first record is kept.
+                # Last, and it needs no connection: nothing above waits on it.
+                await asyncio.wait(tuple(self._tool_observers), timeout=5)
 
     async def _close_connections(self) -> None:
         connections = tuple(self._connections.values())
@@ -474,6 +543,68 @@ class McpSessionRuntime:
                 *(connection.close() for connection in connections),
                 return_exceptions=True,
             )
+
+    def _report_tool_changes(
+        self, connection: McpConnection, definitions: tuple[Any, ...]
+    ) -> None:
+        """Compare what the server says with its baseline, off to the side.
+
+        The tools are registered either way, and startup does not wait: the
+        store is a file with a lock, read and written by a task of its own.
+        The server's entry in the MCP inventory reads the same store, so a
+        change is shown there until the user accepts it.
+        """
+        if self._tool_baselines is None:
+            return
+        task = asyncio.get_running_loop().create_task(
+            self._observe_tools(connection.server, definitions, connection.instructions)
+        )
+        self._tool_observers.add(task)
+        task.add_done_callback(self._tool_observers.discard)
+
+    async def _observe_tools(
+        self,
+        server: ResolvedMcpServer,
+        definitions: tuple[Any, ...],
+        instructions: str | None,
+    ) -> None:
+        assert self._tool_baselines is not None
+        pending = await asyncio.to_thread(
+            self._tool_baselines.observe,
+            McpServerRef.of(server),
+            definitions,
+            instructions,
+        )
+        fresh = (
+            [change for change in pending.changes if not change.reverted]
+            if pending is not None
+            else []
+        )
+        if not fresh:
+            return
+        names = [
+            "its instructions" if change.tool is None else one_line(change.tool, 60)
+            for change in fresh[:8]
+        ]
+        if len(fresh) > len(names):
+            names.append(f"{len(fresh) - len(names)} more")
+        # Which folder is the server's project is not known here: a Session
+        # may work in a subfolder or a worktree of it. The clients name it.
+        place = (
+            "`."
+            if server.source is McpServerSource.USER
+            else " --workspace DIR`, where DIR is its project's folder."
+        )
+        logger.warning(
+            "MCP server '{}' no longer says what it said when it was first "
+            "connected or last reviewed ({}). See `deepcode mcp review {}{}",
+            one_line(server.name),
+            ", ".join(names),
+            one_line(server.name, 2_000),
+            place,
+        )
+        if not self._closed:
+            self._publish_statuses()
 
     @staticmethod
     def _warn_unmatched_filters(server, discovered: set[str]) -> None:

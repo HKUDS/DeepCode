@@ -51,6 +51,10 @@
 .composer textarea {
   display: block;
   width: 100%;
+  /* Grows with the draft without reading scrollHeight in an effect. Baseline
+     since June 2026; before that the control stays at min-height and scrolls,
+     which is the graceful fallback rather than a broken layout. */
+  field-sizing: content;
   min-height: 64px;
   max-height: 190px;
   resize: none;

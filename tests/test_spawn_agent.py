@@ -240,6 +240,58 @@ def test_spawn_tool_reports_limit(tmp_path):
     assert "Error:" in second and "wait_agent" in second
 
 
+def test_spawn_tool_defaults_to_the_parent_tool_face(tmp_path):
+    async def scenario():
+        ctrl = _HeldControl(str(tmp_path))
+        tool = SpawnAgentTool(ctrl, known_tools=("read", "grep"))
+        out = await tool.execute(name="child", task="look around", isolate=False)
+        sub = ctrl.get("child")
+        names = sub.tool_names if sub is not None else None
+        await ctrl.close()
+        return out, names
+
+    out, names = asyncio.run(scenario())
+    assert "Spawned child" in out
+    assert names == ("grep", "read")
+
+
+def test_spawn_tool_intersects_an_explicit_allowlist(tmp_path):
+    async def scenario():
+        ctrl = _HeldControl(str(tmp_path))
+        tool = SpawnAgentTool(ctrl, known_tools=("read", "grep", "bash"))
+        out = await tool.execute(
+            name="child",
+            task="read only",
+            isolate=False,
+            tools=["read"],
+        )
+        sub = ctrl.get("child")
+        names = sub.tool_names if sub is not None else None
+        await ctrl.close()
+        return out, names
+
+    out, names = asyncio.run(scenario())
+    assert "Spawned child" in out
+    assert names == ("read",)
+
+
+def test_spawn_tool_rejects_a_tool_outside_the_parent_face(tmp_path):
+    async def scenario():
+        ctrl = _HeldControl(str(tmp_path))
+        tool = SpawnAgentTool(ctrl, known_tools=("read", "grep"))
+        out = await tool.execute(
+            name="child",
+            task="run a command",
+            isolate=False,
+            tools=["bash"],
+        )
+        await ctrl.close()
+        return out
+
+    out = asyncio.run(scenario())
+    assert "Error: unknown tool name(s) bash" in out
+
+
 def test_wait_tool_returns_outcome(tmp_path):
     ctrl = _HeldControl(str(tmp_path))
     out = asyncio.run(WaitAgentTool(ctrl).execute(timeout_ms=2000))
@@ -399,6 +451,58 @@ def test_build_wires_callable_history_provider(tmp_path, monkeypatch):
     assert callable(ctrl._history_provider)
     assert ctrl._history_provider() == session.history
     assert isinstance(ctrl._fork_history("all"), list)  # would raise before the fix
+
+
+@pytest.mark.parametrize(
+    ("requested", "expected"),
+    [(None, {"read", "code"}), (["read"], {"read"}), (["glob"], None)],
+)
+def test_spawn_respects_the_parent_preset_and_late_registered_tools(
+    tmp_path, monkeypatch, requested, expected
+):
+    from types import SimpleNamespace
+
+    from core import agent_setup
+    from core.agent_presets import AgentPresetSnapshot
+    from core.events import AgentSession, Event, TaskComplete
+
+    profile = SimpleNamespace(model="test-model")
+    monkeypatch.setattr(
+        agent_setup, "get_workflow_provider", lambda **_: (object(), profile)
+    )
+    child_tools = []
+
+    async def record_tools(child, _op):
+        child_tools.append(set(child.visible_tool_names()))
+        yield Event("1", TaskComplete("done", "completed"))
+
+    monkeypatch.setattr(AgentSession, "run_stream", record_tools)
+
+    async def scenario():
+        preset = AgentPresetSnapshot(id="reader", tools=("read", "code", "spawn_agent"))
+        session, _, _ = agent_setup.build_agent_session(
+            workspace=str(tmp_path),
+            runtime=SimpleNamespace(config=object()),
+            allow_spawn=True,
+            tool_filter=preset.tool_filter(),
+        )
+        try:
+            args = {"name": "child", "task": "summarize", "isolate": False}
+            if requested is not None:
+                args["tools"] = requested
+            result = await session._tools.execute("spawn_agent", args)
+            child = session._agent_control.get("child")
+            if expected is None:
+                assert child is None
+                assert "unknown tool name(s) glob" in result
+            else:
+                assert child is not None, result
+                await asyncio.wait_for(child.settled.wait(), timeout=5)
+                assert child_tools == [expected], child.result
+        finally:
+            await session.aclose()
+
+    asyncio.run(scenario())
 
 
 def test_build_wires_one_atomic_profile_into_engine_tools_and_control(

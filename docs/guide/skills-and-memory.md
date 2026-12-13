@@ -92,7 +92,9 @@ local time only when displaying them. Save this in the project memory.
 Check the saved note after DeepCode writes it. Project memory lives in
 `<workspace>/.deepcode/memory/`; `MEMORY.md` is the index loaded into new Sessions,
 and other files can hold longer notes. You can edit these files to correct or
-remove information as your project changes.
+remove information as your project changes. The folder has to be a real folder
+of the project: DeepCode does not read or write memory through a link to
+another folder, and does not write a note that is a link out of it.
 
 For a rule every contributor should follow, put it in `AGENTS.md`. For a
 repeatable task, create a Skill. Use memory for the project decisions and context

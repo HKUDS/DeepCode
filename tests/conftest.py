@@ -5,6 +5,33 @@ from __future__ import annotations
 import pytest
 
 
+# The longest a test's id may be. Ids are printed by ``pytest -v``, which is
+# how CI runs the tests.
+MAX_TEST_ID_CHARS = 1_000
+
+
+def pytest_collection_modifyitems(items):
+    """Refuse a test whose id is too long to print.
+
+    A parametrised test takes its id from its values unless it is given one.
+    A value of a million characters once made a single log line of two
+    million: the CI runner never got past it, the job ran into its time
+    limit with every test passing, and no log was kept. Such a test is named
+    here instead, before anything runs.
+    """
+    too_long = [item.nodeid for item in items if len(item.nodeid) > MAX_TEST_ID_CHARS]
+    if too_long:
+        shown = "\n".join(
+            f"  {nodeid[:160]}… ({len(nodeid):,} characters)"
+            for nodeid in too_long[:10]
+        )
+        raise pytest.UsageError(
+            f"These test ids are longer than {MAX_TEST_ID_CHARS:,} characters, "
+            "which the CI log cannot take. Give the parameters short names with "
+            f"`ids=` or `pytest.param(..., id=...)`:\n{shown}"
+        )
+
+
 @pytest.fixture(autouse=True)
 def _isolate_session_store(tmp_path, monkeypatch):
     home = tmp_path / "deepcode-home"
@@ -25,6 +52,8 @@ def _isolate_session_store(tmp_path, monkeypatch):
     }
     for name in credential_environment_names:
         monkeypatch.delenv(name, raising=False)
+    # A developer's own command policy would decide commands in tests.
+    monkeypatch.delenv("DEEPCODE_EXEC_POLICY", raising=False)
     import core.compat.runtime as runtime_module
     import core.sessions.store as store_module
 
