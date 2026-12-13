@@ -128,6 +128,10 @@ Automations. Use `deepcode`, `deepcode desktop`, or `deepcode web`; see
 
 ## What's new
 
+- **2026-12-14** — An optional prompt cue (`DEEPCODE_PROMPT_CUE=1`) asks the
+  model to work step by step and to check before it claims, and
+  `deepcode loop-spec` checks a declarative workflow file and shows the order
+  its steps would run in (a preview: nothing is run yet).
 - **2026-12-10** — A project's settings can now only tighten your
   permissions, the agent's file tools cannot rewrite your settings file,
   DeepCode tells you when an MCP server changes what it tells the model, and
@@ -137,13 +141,10 @@ Automations. Use `deepcode`, `deepcode desktop`, or `deepcode web`; see
   command or ask you instead of pointing to a waiver that does not exist, the
   Python package ships only DeepCode's own modules, and the README shows where
   DeepCode's stargazers work and study.
-- **2026-11-17** — Long sessions keep your own words through compaction, a
-  malformed tool call no longer stalls a session, commands that reach a
-  protected file through a link are caught, and new README figures show what
-  DeepCode adds.
 <details>
 <summary><strong>Earlier updates</strong></summary>
 
+- **2026-11-17** — Your own words survive compaction, a malformed tool call no longer stalls a session, links to protected files are caught, and new README figures
 - **2026-11-16** — DeepCode v2.4.0, with community fixes: GPT-5 and o-series models work with the default settings, `file:` URLs are checked against protected paths, and memory tidy-up keeps every topic link
 - **2026-11-02** — Goals you can trust to finish: confirmed checks DeepCode runs itself, an optional independent reviewer, time limits and automatic stops
 - **2026-10-31** — Long tasks read better on the Web, a calmer Web and Desktop interface, and a terminal UI that wraps Chinese text

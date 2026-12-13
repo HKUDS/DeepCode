@@ -5,6 +5,22 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-14 · An optional prompt cue, and workflow files you can check
+
+- **An optional prompt cue.** `DEEPCODE_PROMPT_CUE=1` adds a short section on
+  stepwise work to the system prompt of every Session: name each step before
+  taking it, check a claim with a tool before making it, keep the final
+  answer short. It is off unless you switch it on, and sub-agents, the Goal
+  reviewer and the workflow pipeline never get it. (#323)
+- **Preview: workflow files.** A LOOP file describes a delivery as agent,
+  script, human-gate and sub-loop steps and the order between them.
+  `deepcode loop-spec validate` says whether a file is sound, and
+  `deepcode loop-spec plan` shows which steps would run in which wave.
+  Nothing in the file is run yet. The file is read strictly: an unknown key,
+  a field a step's kind does not use, a key written twice, and YAML tags,
+  aliases and merges are errors, and a plain YAML value is always text.
+  (#347)
+
 ## 2026-12-10 · Permissions that hold, and MCP servers that change their story
 
 - **A project's settings can only tighten yours.** A repository's
