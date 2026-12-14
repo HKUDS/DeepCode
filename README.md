@@ -128,23 +128,17 @@ Automations. Use `deepcode`, `deepcode desktop`, or `deepcode web`; see
 
 ## What's new
 
-- **2026-12-14** — An optional prompt cue (`DEEPCODE_PROMPT_CUE=1`) asks the
-  model to work step by step and to check before it claims,
-  `deepcode loop-spec` checks a declarative workflow file and shows the order
-  its steps would run in (a preview: nothing is run yet), and memory notes can
-  say what kind they are (a preference, a fact, a task and so on).
-- **2026-12-10** — A project's settings can now only tighten your
-  permissions, the agent's file tools cannot rewrite your settings file,
-  DeepCode tells you when an MCP server changes what it tells the model, and
-  a command policy's `prompt` rules ask before a command runs.
-- **2026-11-23** — `deepcode mcp test --all` checks every enabled MCP server in
-  one run, a blocked shell command now tells the agent to use a narrower
-  command or ask you instead of pointing to a waiver that does not exist, the
-  Python package ships only DeepCode's own modules, and the README shows where
-  DeepCode's stargazers work and study.
+- **2026-12-14** 🧠 **Memory notes can say what kind they are, a preview command checks workflow files, and an optional step-by-step prompt cue**
+- **2026-12-10** 🔐 **A project's settings can only tighten your permissions, and DeepCode tells you when an MCP server changes what it says**
+- **2026-12-05** 🧰 **New tools: web search, notebook editing, background commands and a richer `grep`, plus Session search and approvals from the CLI**
 <details>
 <summary><strong>Earlier updates</strong></summary>
 
+- **2026-12-03** 🛡️ **Command policy files that test their own rules, and sub-agents kept to their parent's tools**
+- **2026-12-01** 🖥️ **A Desktop composer that no longer measures itself on every keystroke**
+- **2026-11-29** 🔌 **MCP tool schemas are fingerprinted, and hook output can no longer flood the context**
+- **2026-11-26** 🛠️ **Slow model calls no longer abort Paper2Code**
+- **2026-11-23** 🛠️ **`deepcode mcp test --all`, clearer guidance when a command is blocked, and a leaner Python package**
 - **2026-11-17** — Your own words survive compaction, a malformed tool call no longer stalls a session, links to protected files are caught, and new README figures
 - **2026-11-16** — DeepCode v2.4.0, with community fixes: GPT-5 and o-series models work with the default settings, `file:` URLs are checked against protected paths, and memory tidy-up keeps every topic link
 - **2026-11-02** — Goals you can trust to finish: confirmed checks DeepCode runs itself, an optional independent reviewer, time limits and automatic stops
