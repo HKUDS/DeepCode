@@ -5,7 +5,7 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
-## 2026-12-14 · An optional prompt cue, and workflow files you can check
+## 2026-12-14 · An optional prompt cue, workflow files you can check, and notes with a kind
 
 - **An optional prompt cue.** `DEEPCODE_PROMPT_CUE=1` adds a short section on
   stepwise work to the system prompt of every Session: name each step before
@@ -20,6 +20,12 @@ Released versions are named in the entry title; the version on PyPI is
   a field a step's kind does not use, a key written twice, and YAML tags,
   aliases and merges are errors, and a plain YAML value is always text.
   (#347)
+- **Memory notes can say what kind they are.** The memory tool can tag a note
+  as `profile`, `preference`, `fact`, `task` or `interest`. The kind is the
+  note's first line, `<!-- memory-kind: fact -->`, so the note stays plain
+  Markdown, and it shows next to the note's name when DeepCode lists its
+  memory. A note keeps its kind when it is rewritten, `MEMORY.md` has none,
+  and notes without a kind work as before. (#348)
 
 ## 2026-12-10 · Permissions that hold, and MCP servers that change their story
 

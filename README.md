@@ -129,9 +129,10 @@ Automations. Use `deepcode`, `deepcode desktop`, or `deepcode web`; see
 ## What's new
 
 - **2026-12-14** — An optional prompt cue (`DEEPCODE_PROMPT_CUE=1`) asks the
-  model to work step by step and to check before it claims, and
+  model to work step by step and to check before it claims,
   `deepcode loop-spec` checks a declarative workflow file and shows the order
-  its steps would run in (a preview: nothing is run yet).
+  its steps would run in (a preview: nothing is run yet), and memory notes can
+  say what kind they are (a preference, a fact, a task and so on).
 - **2026-12-10** — A project's settings can now only tighten your
   permissions, the agent's file tools cannot rewrite your settings file,
   DeepCode tells you when an MCP server changes what it tells the model, and

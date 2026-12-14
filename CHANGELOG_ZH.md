@@ -4,7 +4,7 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
-## 2026-12-14 · 可选的分步提示，和可以检查的流程文件
+## 2026-12-14 · 可选的分步提示、可以检查的流程文件，和带分类的记忆笔记
 
 - **可选的分步提示。** 设置 `DEEPCODE_PROMPT_CUE=1` 后，每个会话的系统提示词
   末尾会多一小节：先说清每一步要做什么再动手，下结论前先用工具验证，最后的
@@ -14,6 +14,10 @@ English: [CHANGELOG.md](CHANGELOG.md).
   `deepcode loop-spec plan` 显示各步骤分几批执行。目前只检查、不执行。文件按
   严格规则读取：不认识的键、该类步骤用不到的字段、重复的键，以及 YAML 的标签、
   别名和合并都会报错；YAML 里的普通值一律当作文本。(#347)
+- **记忆笔记可以标明分类。** 记忆工具可以把一条笔记标为 `profile`、`preference`、
+  `fact`、`task` 或 `interest`。分类写在笔记第一行 `<!-- memory-kind: fact -->`，
+  笔记仍是普通 Markdown；DeepCode 列出记忆时，分类显示在文件名后面。改写笔记时
+  分类保留，`MEMORY.md` 没有分类，不带分类的笔记和以前一样。(#348)
 
 ## 2026-12-10 · 权限规则守得住，MCP 服务器改口会提醒
 
