@@ -128,23 +128,24 @@ Automations. Use `deepcode`, `deepcode desktop`, or `deepcode web`; see
 
 ## What's new
 
+- **2026-12-14** — An optional prompt cue (`DEEPCODE_PROMPT_CUE=1`) asks the
+  model to work step by step and to check before it claims, and
+  `deepcode loop-spec` checks a declarative workflow file and shows the order
+  its steps would run in (a preview: nothing is run yet).
+- **2026-12-10** — A project's settings can now only tighten your
+  permissions, the agent's file tools cannot rewrite your settings file,
+  DeepCode tells you when an MCP server changes what it tells the model, and
+  a command policy's `prompt` rules ask before a command runs.
 - **2026-11-23** — `deepcode mcp test --all` checks every enabled MCP server in
   one run, a blocked shell command now tells the agent to use a narrower
   command or ask you instead of pointing to a waiver that does not exist, the
   Python package ships only DeepCode's own modules, and the README shows where
   DeepCode's stargazers work and study.
-- **2026-11-17** — Long sessions keep your own words through compaction, a
-  malformed tool call no longer stalls a session, commands that reach a
-  protected file through a link are caught, and new README figures show what
-  DeepCode adds.
-- **2026-11-16** — DeepCode v2.4.0 is out, with community fixes: GPT-5 and
-  o-series models work with the default settings, `file:` URLs are checked
-  against protected paths, memory tidy-up keeps every topic link, and
-  Paper2Code no longer mistakes reading several files for a loop or splits
-  sections at a comment in a code block.
 <details>
 <summary><strong>Earlier updates</strong></summary>
 
+- **2026-11-17** — Your own words survive compaction, a malformed tool call no longer stalls a session, links to protected files are caught, and new README figures
+- **2026-11-16** — DeepCode v2.4.0, with community fixes: GPT-5 and o-series models work with the default settings, `file:` URLs are checked against protected paths, and memory tidy-up keeps every topic link
 - **2026-11-02** — Goals you can trust to finish: confirmed checks DeepCode runs itself, an optional independent reviewer, time limits and automatic stops
 - **2026-10-31** — Long tasks read better on the Web, a calmer Web and Desktop interface, and a terminal UI that wraps Chinese text
 - **2026-10-29** — Lighter compaction, checked Goal completion, folder browsing on the Web, and clearer approvals
@@ -428,7 +429,8 @@ Chat Completions, OpenAI Responses or Anthropic Messages API.
   private token; the Web client signs in with a one-time link.
 - **Project trust.** The agent does not run in a folder you have not trusted.
   A project's own config cannot select Full access, turn off the sandbox or
-  redirect model requests.
+  redirect model requests, and it can make your permission rules stricter,
+  never looser.
 - **Access presets and approvals.** **Ask** asks before edits and commands and
   runs shell commands in an OS sandbox; **Read only** denies changes; **Full
   access** removes approvals and the sandbox. Your `deny` rules apply under

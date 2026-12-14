@@ -314,6 +314,7 @@ def verdict_from_result(result: dict[str, Any]) -> GoalVerdict:
         confirmed=False,
         justification=text,
         impossible=verdict == "impossible",
+        conflict=any(entry.get("finding") == "contradicted" for entry in requirements),
         **report,
     )
 

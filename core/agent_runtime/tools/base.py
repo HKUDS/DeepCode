@@ -198,6 +198,34 @@ class Schema(ABC):
         return Schema.validate_json_schema_value(value, self.to_json_schema(), path)
 
 
+def format_invalid_input(tool_name: str, errors: list[str]) -> str:
+    """The one message a rejected tool call produces.
+
+    Shape ported from the Rotifer Protocol CLI (measured 2026-11-27): error
+    code first, then which contract was violated, then one line per offending
+    field, then an explicit statement that nothing ran plus what to do next.
+
+    The "nothing was run" line is the load-bearing one. A rejected call never
+    reaches ``execute``, but a model reading a bare field list cannot tell a
+    pre-flight rejection from a partial execution and guesses the wrong
+    recovery.
+
+    Two deliberate departures from the original. The leading ``Error:`` stays
+    because the runner, the session reducer and the evidence ledger all key
+    off it. And each line keeps the accepted values where the schema declares
+    them: the original says "must be equal to one of the allowed values" and
+    then withholds them, which costs the caller another round trip to find
+    out what it should have passed.
+    """
+
+    detail = "\n".join(f"  - {error}" for error in errors)
+    return (
+        f"Error: INVALID_INPUT — the input does not match `{tool_name}`'s "
+        f"inputSchema\n{detail}\n"
+        f"Nothing was run. Fix the field(s) above and call `{tool_name}` again."
+    )
+
+
 class Tool(ABC):
     """Agent capability: read files, run commands, etc."""
 
@@ -337,6 +365,22 @@ class Tool(ABC):
         return Schema.validate_json_schema_value(
             params, {**schema, "type": "object"}, ""
         )
+
+    def unknown_param_names(self, params: dict[str, Any]) -> list[str]:
+        """Report extra top-level names on a tool with a closed parameter set.
+
+        Native tools with named parameters default to a closed set. An open
+        schema or a schema that validates names by pattern owns its own extras.
+        """
+        if not isinstance(params, dict):
+            return []
+        schema = self.parameters or {}
+        props = schema.get("properties", {})
+        if schema.get("additionalProperties", not props) is not False:
+            return []
+        if schema.get("patternProperties"):
+            return []
+        return [key for key in params if key not in props]
 
     def to_schema(self) -> dict[str, Any]:
         return {
