@@ -293,6 +293,58 @@ def test_anthropic_summary_is_safe_while_signed_block_is_replayable() -> None:
     )
 
 
+def test_anthropic_redacted_thinking_is_replayed_before_tool_use() -> None:
+    provider = _anthropic_provider()
+    response = AnthropicProvider._parse_response(
+        SimpleNamespace(
+            content=[
+                SimpleNamespace(type="redacted_thinking", data="encrypted-1"),
+                SimpleNamespace(type="thinking", thinking="Plan", signature="sig"),
+                SimpleNamespace(
+                    type="tool_use",
+                    id="toolu_1",
+                    name="read_file",
+                    input={"path": "a.py"},
+                ),
+            ],
+            stop_reason="tool_use",
+            usage=None,
+        ),
+        expose_reasoning_summary=True,
+    )
+
+    expected = [
+        {"type": "redacted_thinking", "data": "encrypted-1"},
+        {"type": "thinking", "thinking": "Plan", "signature": "sig"},
+    ]
+    assert response.provider_state == {ANTHROPIC_THINKING_BLOCKS: expected}
+    assert response.reasoning_summary == "Plan"
+
+    kwargs = provider._build_kwargs(
+        [
+            {"role": "user", "content": "fix a.py"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [tc.to_openai_tool_call() for tc in response.tool_calls],
+                "provider_state": response.provider_state,
+            },
+            {"role": "tool", "tool_call_id": "toolu_1", "content": "print(1)"},
+        ],
+        [{"type": "function", "function": {"name": "read_file"}}],
+        "claude-opus-4-6",
+        4096,
+        0.1,
+        "high",
+        None,
+        supports_caching=False,
+    )
+
+    assistant = kwargs["messages"][1]["content"]
+    assert assistant[:2] == expected
+    assert assistant[2]["type"] == "tool_use"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("model", "expected_channel"),
