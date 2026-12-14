@@ -96,6 +96,12 @@ remove information as your project changes. The folder has to be a real folder
 of the project: DeepCode does not read or write memory through a link to
 another folder, and does not write a note that is a link out of it.
 
+A note can say what kind it is: `profile`, `preference`, `fact`, `task` or
+`interest`. DeepCode keeps the kind as the note's first line,
+`<!-- memory-kind: fact -->`, and shows it next to the note's name when it lists
+its memory. The line is optional; to add or change it by hand, write it in
+exactly that form. `MEMORY.md` is the index and has no kind.
+
 For a rule every contributor should follow, put it in `AGENTS.md`. For a
 repeatable task, create a Skill. Use memory for the project decisions and context
 you want to carry into later work.
