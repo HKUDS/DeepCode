@@ -683,3 +683,57 @@ async def test_auto_reasoning_temperature_compatibility(
         assert ("temperature" in bodies[0]) is has_temperature
     finally:
         await provider._client.close()
+
+
+def _request_text(message):
+    content = message["content"]
+    if isinstance(content, str):
+        return content
+    return "\n".join(block.get("text", "") for block in content)
+
+
+def test_cache_marked_gateway_request_keeps_every_user_message():
+    # The runner places Turn context (a selected Skill) right before the user's
+    # request, so the last two messages are both user messages. On a gateway
+    # with prompt caching, messages[-2] becomes a cache_control block list, and
+    # merging the two user messages must keep both of them.
+    provider = object.__new__(OpenAICompatProvider)
+    provider.default_model = "anthropic/claude-sonnet-4.5"
+    provider._spec = find_by_name("openrouter")
+    provider.compat = ProviderCompat()
+    history = [
+        {"role": "system", "content": "instructions"},
+        {"role": "user", "content": "<skill>\nAlways add type hints.\n</skill>"},
+        {"role": "user", "content": "Refactor utils.py"},
+    ]
+
+    body = provider._build_kwargs(history, None, None, 128, 0.2, None, None)
+
+    users = [m for m in body["messages"] if m["role"] == "user"]
+    assert len(users) == 1
+    text = _request_text(users[0])
+    assert "Always add type hints." in text
+    assert "Refactor utils.py" in text
+    assert users[0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("look at this", [{"type": "image_url", "image_url": {"url": "data:x"}}]),
+        ([{"type": "text", "text": "look at this"}], "and this"),
+    ],
+)
+def test_role_alternation_merges_block_content_instead_of_dropping(first, second):
+    merged = OpenAICompatProvider._enforce_role_alternation(
+        [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": first},
+            {"role": "user", "content": second},
+        ]
+    )
+
+    assert [m["role"] for m in merged] == ["system", "user"]
+    content = merged[1]["content"]
+    assert isinstance(content, list) and len(content) == 2
+    assert content[0] == {"type": "text", "text": "look at this"}
