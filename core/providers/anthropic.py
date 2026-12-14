@@ -285,7 +285,9 @@ class AnthropicProvider(LLMProvider):
             else msg.get("thinking_blocks")
         )
         for tb in thinking_blocks or []:
-            if isinstance(tb, dict) and tb.get("type") == "thinking":
+            if not isinstance(tb, dict):
+                continue
+            if tb.get("type") == "thinking":
                 blocks.append(
                     {
                         "type": "thinking",
@@ -293,6 +295,11 @@ class AnthropicProvider(LLMProvider):
                         "signature": tb.get("signature", ""),
                     }
                 )
+            elif tb.get("type") == "redacted_thinking" and tb.get("data"):
+                # Encrypted reasoning must go back verbatim: with thinking on,
+                # the assistant turn before a tool_result has to start with a
+                # thinking or redacted_thinking block.
+                blocks.append({"type": "redacted_thinking", "data": tb["data"]})
 
         if isinstance(content, str) and content:
             blocks.append({"type": "text", "text": content})
@@ -655,6 +662,12 @@ class AnthropicProvider(LLMProvider):
                         "thinking": block.thinking,
                         "signature": getattr(block, "signature", ""),
                     }
+                )
+            elif block.type == "redacted_thinking":
+                # Safety-flagged reasoning arrives encrypted. It has no text to
+                # show, but it is part of the signed turn and must be replayed.
+                thinking_blocks.append(
+                    {"type": "redacted_thinking", "data": getattr(block, "data", "")}
                 )
 
         stop_map = {
