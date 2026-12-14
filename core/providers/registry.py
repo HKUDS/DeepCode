@@ -240,6 +240,20 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         # route, so the prefix must survive rather than be stripped.
     ),
     ProviderSpec(
+        name="hopscotch",
+        keywords=("hopscotch",),
+        env_key="HOPSCOTCH_API_KEY",
+        display_name="Hopscotch",
+        backend="openai_compat",
+        is_gateway=True,
+        endpoint_class="gateway",
+        detect_by_base_keyword="hopscotchlabs.ai",
+        default_api_base="https://api.hopscotchlabs.ai/v1",
+        # Ids name the serving provider, such as ``google-aistudio/gemini-4-neon``.
+        # A bare id is rejected, so the prefix must survive rather than be
+        # stripped.
+    ),
+    ProviderSpec(
         name="forge",
         keywords=("forge",),
         env_key="FORGE_API_KEY",

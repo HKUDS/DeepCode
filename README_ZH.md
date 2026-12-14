@@ -253,7 +253,7 @@ deepcode --trust --connection my-openrouter --model MODEL_ID
 - **长任务**　在终端用 `/goal`，或在桌面端和网页端使用 Goal 面板。[设置验收条件](docs/guide/zh.md#任务验收)、[定时运行](docs/guide/goals-and-headless.md#persistent-interval-automations)，或[恢复会话和压缩上下文](docs/guide/sessions.md)。
 - **项目知识**　在 `AGENTS.md` 或 `CLAUDE.md` 中写下项目规范，用[技能和记忆](docs/guide/skills-and-memory.md)复用经验。内置 8 个技能，包括技能创建器。
 - **工具和智能体**　接入 [MCP 服务器](docs/integrations/MCP.md)、安装[本地插件](docs/LOCAL_PLUGINS.md)，用[智能体预设](docs/guide/configuration.md#agent-presets)限制工具。子代理可在独立的 Git 工作树中工作。
-- **模型与输入**　可选 14 个[服务商模板](docs/guide/zh.md#模型连接)、自定义端点或本地模型。每个会话可单独调节推理强度，桌面端和网页端还支持[语音输入](docs/guide/dictation.md)。
+- **模型与输入**　可选 15 个[服务商模板](docs/guide/zh.md#模型连接)、自定义端点或本地模型。每个会话可单独调节推理强度，桌面端和网页端还支持[语音输入](docs/guide/dictation.md)。
 
 ### 安全与数据
 
