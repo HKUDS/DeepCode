@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from core.agent_runtime.tools.base import Tool, tool_parameters
+from core.harness.permissions import is_user_settings_path
 from core.harness.tools.diagnostics import format_diagnostics, run_diagnostics
 from core.harness.tools.replace import ReplaceError, replace
 
@@ -31,6 +32,23 @@ def _resolve(workspace: str, file_path: str) -> Path:
     base = Path(workspace)
     p = Path(os.path.expanduser(file_path))
     return (p if p.is_absolute() else base / p).resolve()
+
+
+def _settings_refusal(target: Path, shown: str) -> str | None:
+    """Why ``target`` may not be changed, when it is the user's settings file.
+
+    That file holds the user's permission rules, so no file tool writes it
+    under any access preset (see ``permissions.is_user_settings_path``). The
+    question is asked here, of the resolved path a tool is about to open, so
+    no spelling of the path gets around it.
+    """
+    if not is_user_settings_path(str(target)):
+        return None
+    return (
+        f"Error: refusing to change {shown}: it is the user's DeepCode settings "
+        "file, which holds their permission rules. Only the user changes it, in "
+        "Settings or with the deepcode commands."
+    )
 
 
 def _read_window(
@@ -287,6 +305,8 @@ class WriteTool(Tool):
                 f"Error: refusing to write outside the workspace: {file_path}. "
                 "Writes are fenced to the workspace directory."
             )
+        if refusal := _settings_refusal(target, file_path):
+            return refusal
         try:
             if self._allow_outside_workspace:
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -370,6 +390,8 @@ class EditTool(Tool):
                 f"Error: refusing to edit outside the workspace: {file_path}. "
                 "Edits are fenced to the workspace directory."
             )
+        if refusal := _settings_refusal(target, file_path):
+            return refusal
         try:
             opened = (
                 target.open("r+", encoding="utf-8")

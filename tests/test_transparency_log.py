@@ -403,6 +403,52 @@ def test_concurrent_threads_do_not_fork_the_chain(tmp_path):
     assert VERIFIER.verify_file(path).ok
 
 
+@pytest.mark.parametrize(
+    ("resolved", "expected"),
+    [
+        ("\\\\?\\C:\\logs\\llm.jsonl", "C:\\logs\\llm.jsonl"),
+        ("\\\\?\\UNC\\server\\share\\llm.jsonl", "\\\\server\\share\\llm.jsonl"),
+    ],
+)
+def test_chain_key_folds_extended_length_spelling(
+    tmp_path, monkeypatch, resolved, expected
+):
+    """One file, one chain tail — even when ``resolve()`` changes spelling.
+
+    Windows ``resolve()`` can answer ``\\\\?\\C:\\...`` for a file another
+    thread still sees as ``C:\\...``; a second cache key would let two entries
+    chain onto the same predecessor and fork the log.
+    """
+    monkeypatch.setattr(Path, "resolve", lambda _self: Path(resolved))
+    assert bus._chain_key(tmp_path / "llm.jsonl") == expected
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows extended-length paths")
+def test_windows_file_keeps_one_tail_across_namespaces(tmp_path):
+    path = tmp_path / "MixedCase.jsonl"
+    path.touch()
+    alternate_case = tmp_path / "mixedcase.jsonl"
+    if alternate_case.exists():
+        assert bus._chain_key(alternate_case) == bus._chain_key(path)
+    from pathlib import PureWindowsPath
+
+    extended = PureWindowsPath(path).as_posix()
+    if extended.startswith("//"):
+        extended = "//?/UNC/" + extended[2:]
+    else:
+        extended = "//?/" + extended
+    assert bus._chain_key(Path(extended)) == bus._chain_key(path)
+
+
+def test_different_case_sensitive_files_keep_independent_chain_tails(tmp_path):
+    upper, lower = tmp_path / "Log", tmp_path / "log"
+    upper.touch()
+    if lower.exists():
+        pytest.skip("case-insensitive filesystem")
+    lower.touch()
+    assert bus._chain_key(upper) != bus._chain_key(lower)
+
+
 def test_corrupt_tail_is_skipped_without_breaking_logging(tmp_path):
     _emit(tmp_path, "t1", response="one")
     _emit(tmp_path, "t1", response="two")

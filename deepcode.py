@@ -151,6 +151,10 @@ def main():
             from cli.session_cli import run as session_run
 
             raise SystemExit(session_run(sys.argv[2:]))
+        elif sys.argv[1] in {"schema", "exit-codes", "doctor"}:
+            from cli.agent_cli import run as agent_run
+
+            raise SystemExit(agent_run(sys.argv[1:]))
         elif sys.argv[1] in {"chat", "tui"}:
             from cli.tui.app import main as tui_main
 
@@ -167,10 +171,18 @@ def main():
             from cli.schedule_cli import main as schedule_main
 
             raise SystemExit(schedule_main(sys.argv[2:]))
+        elif sys.argv[1] in {"loop-spec", "loop_spec"}:
+            from cli.loop_spec_cli import run as loop_spec_run
+
+            raise SystemExit(loop_spec_run(sys.argv[2:]))
         elif sys.argv[1] in {"automation", "automations"}:
             from cli.automation_cli import run as automation_run
 
             raise SystemExit(automation_run(sys.argv[2:]))
+        elif sys.argv[1] in {"approval", "approvals"}:
+            from cli.approvals_cli import run as approvals_run
+
+            raise SystemExit(approvals_run(sys.argv[2:]))
         elif sys.argv[1] in ["--help", "-h", "help"]:
             print_banner()
 
@@ -220,6 +232,22 @@ def main():
                             "Permanently delete a conversation Session",
                         ),
                         row(
+                            "deepcode session search <query>",
+                            "Search Session titles and transcripts",
+                        ),
+                        row(
+                            "deepcode schema [command]",
+                            "Print the machine-readable CLI contract",
+                        ),
+                        row(
+                            "deepcode exit-codes",
+                            "Show the CLI exit-code matrix",
+                        ),
+                        row(
+                            "deepcode doctor [--json]",
+                            "Run local configuration and runtime self-checks",
+                        ),
+                        row(
                             "deepcode exec <task>",
                             "Run one headless coding task",
                         ),
@@ -232,12 +260,24 @@ def main():
                             "Continue the same durable Goal and Session",
                         ),
                         row(
+                            "deepcode loop-spec validate|plan <file>",
+                            "Preview: check a LOOP workflow file (runs nothing)",
+                        ),
+                        row(
                             "deepcode schedule ...",
                             "Run loop or memory maintenance on a schedule",
                         ),
                         row(
                             "deepcode automation <command>",
                             "Manage durable Agent Automations",
+                        ),
+                        row(
+                            "deepcode approvals list",
+                            "List pending approval requests",
+                        ),
+                        row(
+                            "deepcode approvals approve|deny <id>",
+                            "Resolve a pending approval request",
                         ),
                         "",
                         "Examples:",

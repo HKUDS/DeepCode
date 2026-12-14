@@ -249,6 +249,80 @@ Exit code 0 with `"changed": true` means "act now"; feed `context_block` to
 as the web tools, scripts pass the destructive-command screen, and state lives
 in `<deepcode home>/state/monitor.sqlite3`.
 
+## Preview: workflow files
+
+A workflow file describes a delivery as steps and the order between them, so
+the same stages and gates can be reviewed and reused. This is a preview:
+DeepCode checks such a file and shows the order its steps would run in.
+**Nothing in the file is run.**
+
+```yaml
+name: delivery
+nodes:
+  - id: implement
+    kind: agent
+    role: implementer
+    prompt: Implement the change
+    artifacts: [patch]
+  - id: test
+    kind: script
+    command: pytest -q
+  - id: accept
+    kind: human_gate
+    prompt: Accept the delivery
+edges:
+  - {source: implement, target: test}
+  - {source: test, target: accept}
+```
+
+```bash
+deepcode loop-spec validate loop.yaml            # is the file sound?
+deepcode loop-spec plan loop.yaml --format text  # which steps come in which wave?
+```
+
+A node has an `id`, a `kind` and what that kind runs on: `agent` a `prompt`
+or a `role` (or both), `script` a `command`, `human_gate` a `prompt`,
+`sub_loop` the `spec` it refers to. Any node may list the `artifacts` it
+produces. An edge has a `source` and a `target`, and may carry a `label` or
+`default: true` to tell the routes out of one node apart. The document may
+also set `name` and `join_policy` (`all_success` or
+`none_failed_min_one_success`).
+
+The file is read strictly, so that what a reviewer sees is what is there.
+Each of these is an error:
+
+- a key that is not listed above, or a value in a field the node's kind does
+  not use (a `command` on an `agent` node);
+- a value of the wrong type (a list as a `command`);
+- the same key written twice;
+- an edge to a node that does not exist, the same edge twice, an edge from a
+  node to itself, or a cycle.
+
+In a YAML file a plain value is text, whatever it looks like: `id: 1` names a
+node `1`, and a route may be labelled `yes`. Only `true` and `false` (also
+written `True` or `TRUE`, `False` or `FALSE`) and an empty value, `~` or
+`null` (also `Null` or `NULL`) are read as anything else, and a quoted value
+is always text. YAML's tags (`!!str`), aliases (`*name`) and `<<` merges are
+not accepted, nor is nesting deeper than the format has.
+
+Characters that make a file display differently from what it holds are
+refused when written raw: the Unicode controls that reorder the text around
+them, characters nothing draws (a byte order mark after the start, "tag"
+characters), a carriage return without a line feed, and in YAML the line
+breaks an editor may not draw (U+0085, U+2028, U+2029).
+
+Names and commands must be text a reader can see, however they are written:
+an `id`, `role`, `spec`, artifact name, edge `source`, `target` or `label`,
+and the workflow's `name`, may not hold control characters, zero-width or
+other formatting characters, or a space other than the ordinary one. The same
+holds for a `command`, which may span lines and use tabs. A `prompt` is prose
+and is not held to this.
+
+A file whose name ends in `.json` is read as JSON; any other is read as YAML.
+A file may be at most 128 KiB. Both commands print JSON by default
+(`--format text` for people) and exit with 1 when the file is not sound or
+cannot be read.
+
 ## DeepCode as an MCP server
 
 Expose DeepCode task tools to another agent or editor with:

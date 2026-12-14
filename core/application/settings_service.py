@@ -97,15 +97,32 @@ class SettingsService:
                 "provider connections and credentials are user-scoped only"
             )
         security = patch.get("security") or {}
-        if scope == "project" and (
-            security.get("accessPreset") == "full_access"
-            or security.get("sandbox", True) is not True
-        ):
-            # The project layer ignores both (see split_project_security).
-            raise InvalidArgumentError(
-                "Full access and turning the sandbox off are user-scoped only: "
-                "a project's config file belongs to its repository"
+        if scope == "project" and security:
+            # The project layer leaves these out (see split_project_security),
+            # so saving them would change nothing: say so now.
+            kept, ignored = split_project_security(
+                {"security": security}, _raw_security(self.store.read())
             )
+            if "accessPreset" in ignored or "sandbox" in ignored:
+                raise InvalidArgumentError(
+                    "Full access and turning the sandbox off are user-scoped only: "
+                    "a project's config file belongs to its repository"
+                )
+            unused = [
+                key
+                for key, value in security.items()
+                if key not in kept and key != "permissions" and value is not None
+            ]
+            if ignored:
+                raise InvalidArgumentError(
+                    "a project's default access cannot be less strict than your "
+                    "own: change the default in your user settings"
+                )
+            if unused:
+                raise InvalidArgumentError(
+                    f"a project's settings file cannot set {', '.join(unused)} "
+                    "here: set the project's default access with accessPreset"
+                )
         store = self._store(scope, project_id)
         try:
             store.mutate(
@@ -201,7 +218,9 @@ class SettingsService:
         )
         # What the project file asks for but cannot set is reported as such,
         # never as the source of the effective default.
-        project_security, ignored_project_security = split_project_security(project_raw)
+        project_security, ignored_project_security = split_project_security(
+            project_raw, _raw_security(user_raw)
+        )
         project_raw = {**project_raw, "security": project_security}
         user_access_preset = _raw_access_preset(user_raw)
         project_access_preset = _raw_access_preset(project_raw)

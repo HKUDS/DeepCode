@@ -20,6 +20,12 @@ from core.application.views import (
 )
 from core.domain.project import TrustState
 from core.mcp.probe import McpProbeResult
+from core.mcp.tool_baseline import (
+    describe_change,
+    one_line,
+    shell_word,
+    visible_text,
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -48,6 +54,20 @@ def _parser() -> argparse.ArgumentParser:
         help="Test every enabled MCP server instead of one named server.",
     )
     probe.add_argument("--json", action="store_true")
+
+    review = commands.add_parser(
+        "review",
+        help="Show what a server says differently from when it was first "
+        "connected or last reviewed.",
+    )
+    review.add_argument("name")
+    review.add_argument(
+        "--accept",
+        metavar="TOKEN",
+        help="Accept the changes a review printed; TOKEN is on its last line.",
+    )
+    _workspace_arguments(review, allow_trust=False)
+    review.add_argument("--json", action="store_true")
 
     login = commands.add_parser("login", help="Authorize an OAuth MCP server.")
     login.add_argument("name")
@@ -185,6 +205,9 @@ def run(argv: list[str] | None = None) -> int:
                     project_id=project_id,
                 )
             )
+        elif args.command == "review":
+            result = _review(application, args.name, project_id, accept=args.accept)
+            exit_code = 1 if result["accepted"] is False else 0
         elif args.command == "test":
             if args.all == bool(args.name):
                 raise ValueError("pass exactly one of a server name or --all")
@@ -252,6 +275,8 @@ def run(argv: list[str] | None = None) -> int:
             print(json.dumps(result, ensure_ascii=False, indent=2))
         elif args.command == "presets":
             _print_presets(result)
+        elif args.command == "review":
+            _print_review(result, _workspace_option(args))
         elif args.command == "test":
             _print_probe_all(result) if args.all else _print_probe(result)
         elif args.command == "login":
@@ -263,7 +288,7 @@ def run(argv: list[str] | None = None) -> int:
                 else "No OAuth credentials were stored."
             )
         else:
-            _print_inventory(result)
+            _print_inventory(result, _workspace_option(args))
         return exit_code
     except (ApplicationError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -273,6 +298,12 @@ def run(argv: list[str] | None = None) -> int:
         return 130
     finally:
         application.close()
+
+
+def _workspace_option(args: argparse.Namespace) -> str:
+    """The ``--workspace`` to repeat in a suggested command, if one was given."""
+    workspace = getattr(args, "workspace", None)
+    return f" --workspace {shell_word(str(workspace))}" if workspace else ""
 
 
 def _project_id(
@@ -357,6 +388,7 @@ _MCP_CONCERN_LABELS = {
     "env": "missing-env",
     "cred": "sends-credential",
     "pin": "unpinned-package",
+    "changed": "tools-changed",
 }
 
 #: Launchers whose argument names a registry package resolved at start time.
@@ -473,6 +505,10 @@ def _mcp_concerns(server: dict[str, Any]) -> tuple[str, ...]:
     every row. Only key *names* are ever read, never credential values (see
     ``core.config._resolve_env_refs``).
 
+    A server that no longer says what it said when it was first connected or
+    last reviewed is marked until the change is accepted (``deepcode mcp
+    review``).
+
     The package spec a stdio launcher runs is explicit configuration too:
     ``npx``/``uvx`` given no version (or a floating tag such as
     ``@latest``) fetch whatever the registry serves at each start, so that
@@ -496,6 +532,8 @@ def _mcp_concerns(server: dict[str, Any]) -> tuple[str, ...]:
             spec = _launcher_package_spec(server["args"], program)
             if spec is not None and _package_spec_is_unpinned(spec, program):
                 concerns.append("pin")
+    if server["toolChangeCount"]:
+        concerns.append("changed")
     return tuple(concerns)
 
 
@@ -530,7 +568,7 @@ def _posture_summary(servers: list[dict[str, Any]]) -> str | None:
     )
 
 
-def _print_inventory(result: dict[str, Any]) -> None:
+def _print_inventory(result: dict[str, Any], workspace_option: str = "") -> None:
     servers = result["servers"]
     if not servers:
         print("No MCP client servers configured for this workspace.")
@@ -552,6 +590,134 @@ def _print_inventory(result: dict[str, Any]) -> None:
     summary = _posture_summary(servers)
     if summary is not None:
         print(summary)
+    for server in servers:
+        if server["toolChangeCount"]:
+            print(
+                f"{one_line(server['name'])}: "
+                f"{_changed_things(server['toolChangeCount'])} from when it was "
+                "first connected or last reviewed. "
+                f"See `deepcode mcp review {server['name']}{workspace_option}`."
+            )
+
+
+def _changed_things(count: int) -> str:
+    return "1 thing differs" if count == 1 else f"{count} things differ"
+
+
+def _review(
+    application: DeepCodeApplication,
+    name: str,
+    project_id: str | None,
+    *,
+    accept: str | None,
+) -> dict[str, Any]:
+    """One server's unaccepted changes in full, after accepting if asked.
+
+    Read from the service directly: over RPC long texts are cut, and this
+    command is where they can be read whole. ``accepted`` is ``None`` when
+    accepting was not asked for, else whether ``accept`` named what the
+    server says now. When it did not, the changes returned are the ones to
+    read next.
+    """
+
+    def find(inventory) -> Any:
+        servers = [
+            server
+            for server in inventory.servers
+            if name in (server.id, server.name)
+            and server.configuration_state != "blocked"
+        ]
+        if not servers:
+            raise ValueError(f"unknown MCP server: {name}")
+        if len(servers) > 1:
+            raise ValueError(f"MCP server name is ambiguous; use its ID: {name}")
+        return servers[0]
+
+    server = find(application.mcp.list(project_id))
+    accepted: bool | None = None
+    if accept is not None:
+        after = find(
+            application.mcp.accept_tool_changes(
+                server.id, accept, project_id=project_id
+            )
+        )
+        accepted = server.tool_changes_token == accept and not after.tool_changes
+        if not accepted:
+            server = after
+    return {
+        "name": server.name,
+        "accepted": accepted,
+        "token": server.tool_changes_token,
+        "toolChanges": [
+            {
+                "tool": None if change.tool is None else one_line(change.tool),
+                "what": describe_change(change),
+                "changes": list(change.changes),
+                "reverted": change.reverted,
+                "description": visible_text(change.description),
+                "previousDescription": _visible(change.previous_description),
+                "schema": _visible(change.schema),
+                "previousSchema": _visible(change.previous_schema),
+                "hints": change.hints,
+            }
+            for change in server.tool_changes
+        ],
+    }
+
+
+def _visible(text: str | None) -> str | None:
+    return None if text is None else visible_text(text)
+
+
+def _print_review(result: dict[str, Any], workspace_option: str = "") -> None:
+    """Print a review. What a server wrote arrives with hidden characters
+    already spelled out (see :func:`_review`)."""
+    name, changes = one_line(result["name"]), result["toolChanges"]
+    command = f"deepcode mcp review {result['name']}{workspace_option}"
+    if result["accepted"]:
+        print(
+            f"Accepted {_things(len(changes))}. {name} is compared with what "
+            "it says now from here on."
+        )
+        return
+    if result["accepted"] is False:
+        print(
+            "Not accepted: that token does not name what the server says "
+            "now. This is what there is to read:\n"
+            if changes
+            else "Not accepted: nothing is waiting for review."
+        )
+    if not changes:
+        if result["accepted"] is None:
+            print(f"{name}: no changes are waiting for review.")
+        return
+    print(
+        f"{name}: {_changed_things(len(changes))} from when it was first "
+        "connected or last reviewed."
+    )
+
+    def text(label: str, value: str | None) -> None:
+        if value is not None:
+            print(f"  {label} " + value.replace("\n", "\n      "))
+
+    for change in changes:
+        subject = (
+            "the server's instructions" if change["tool"] is None else change["tool"]
+        )
+        print(f"\n{subject} — {change['what']}")
+        text("before:", change["previousDescription"])
+        if "added" in change["changes"] or change["previousDescription"] is not None:
+            text("now:   ", change["description"])
+        text("schema before:", change["previousSchema"])
+        text("schema now:   ", change["schema"])
+    print(
+        "\nThe tools work as they are. Once you have read the changes, run "
+        f"`{command} --accept {result['token']}`."
+    )
+
+
+def _things(count: int) -> str:
+    return "1 change" if count == 1 else f"{count} changes"
 
 
 def _print_presets(result: dict[str, Any]) -> None:

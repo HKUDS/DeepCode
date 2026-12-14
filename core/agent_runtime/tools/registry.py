@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import Any
 
@@ -145,6 +146,10 @@ class ToolRegistry:
 
     def __contains__(self, name: str) -> bool:
         return name in self._tools
+
+    def on_close(self, cleanup: Callable[[], Awaitable[None]]) -> None:
+        """Release a session-owned resource when this registry closes."""
+        self._exit_stack.push_async_callback(cleanup)
 
     def attach_server_stack(self, server_name: str, stack: AsyncExitStack) -> None:
         """Track a per-MCP-server :class:`AsyncExitStack` so :meth:`aclose` can drain it."""
