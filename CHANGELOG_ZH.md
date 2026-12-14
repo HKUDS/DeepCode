@@ -4,6 +4,13 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-15 · 通过社区包在飞书里处理审批
+
+- **新增社区飞书审批包的说明页。** 贡献者做了一个独立的包，把审批请求以卡片形式
+  转发到飞书。它不属于 DeepCode。新的
+  [飞书审批](docs/integrations/FEISHU_APPROVALS.md)页写明了它在你的机器上能做什么、
+  卡片显示什么和不显示什么，以及我们看过的是哪个版本。(#353)
+
 ## 2026-12-14 · 可选的分步提示、可以检查的流程文件，和带分类的记忆笔记
 
 - **可选的分步提示。** 设置 `DEEPCODE_PROMPT_CUE=1` 后，每个会话的系统提示词

@@ -5,6 +5,15 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-15 · Approvals from Feishu, through a community package
+
+- **A page for the community Feishu approval package.** A standalone package
+  by a contributor forwards approval prompts to Feishu as cards. It is not
+  part of DeepCode. The new
+  [Feishu approvals](docs/integrations/FEISHU_APPROVALS.md) page says what it
+  can do on your machine, what a card shows and leaves out, and which version
+  we read. (#353)
+
 ## 2026-12-14 · An optional prompt cue, workflow files you can check, and notes with a kind
 
 - **An optional prompt cue.** `DEEPCODE_PROMPT_CUE=1` adds a short section on

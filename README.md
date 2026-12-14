@@ -128,12 +128,13 @@ Automations. Use `deepcode`, `deepcode desktop`, or `deepcode web`; see
 
 ## What's new
 
+- **2026-12-15** 🔗 **Approve tool calls from Feishu with a community package: the docs say what it can do and what we checked**
 - **2026-12-14** 🧠 **Memory notes can say what kind they are, a preview command checks workflow files, and an optional step-by-step prompt cue**
 - **2026-12-10** 🔐 **A project's settings can only tighten your permissions, and DeepCode tells you when an MCP server changes what it says**
-- **2026-12-05** 🧰 **New tools: web search, notebook editing, background commands and a richer `grep`, plus Session search and approvals from the CLI**
 <details>
 <summary><strong>Earlier updates</strong></summary>
 
+- **2026-12-05** 🧰 **New tools: web search, notebook editing, background commands and a richer `grep`, plus Session search and approvals from the CLI**
 - **2026-12-03** 🛡️ **Command policy files that test their own rules, and sub-agents kept to their parent's tools**
 - **2026-12-01** 🖥️ **A Desktop composer that no longer measures itself on every keystroke**
 - **2026-11-29** 🔌 **MCP tool schemas are fingerprinted, and hook output can no longer flood the context**
