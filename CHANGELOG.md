@@ -5,8 +5,18 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
-## 2026-12-15 · Approvals from Feishu, through a community package
+## 2026-12-15 · DeepCode v2.5.0: no `code` without `bash`, and approvals from Feishu
 
+- **No `code` tool without `bash`.** A preset that removed `read`
+  and `bash` took them out of the model's tools, but a `code` program could
+  still call them, and could open files and start commands on its own. A
+  `code` program now reaches only the tools the Session offers, and `code`,
+  `bash_output` and `bash_kill` are offered only where `bash` is. That holds
+  for a preset's tool lists, a Skill's `allowed-tools` and a sub-agent's
+  tools, and a Session without `bash` cannot start an external agent
+  either. (#355, reported in #326)
+- **Desktop dependencies updated.** The `cookie`, `serde_json` and `url`
+  crates move to versions without known security advisories.
 - **A page for the community Feishu approval package.** A standalone package
   by a contributor forwards approval prompts to Feishu as cards. It is not
   part of DeepCode. The new

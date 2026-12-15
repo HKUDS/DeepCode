@@ -4,8 +4,16 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
-## 2026-12-15 · 通过社区包在飞书里处理审批
+## 2026-12-15 · DeepCode v2.5.0：没有 `bash` 就没有 `code`，以及飞书审批
 
+- **没有 `bash` 的预设不再提供 `code`。** 预设去掉 `read` 和 `bash` 之后，模型的工具
+  列表里确实没有它们了，但 `code` 程序仍然可以调用它们，还能自己打开文件、启动命令。
+  现在 `code` 程序只能调用当前会话提供的工具，并且只有提供 `bash` 时才提供 `code`、
+  `bash_output` 和 `bash_kill`。预设的工具列表、技能的 `allowed-tools` 和子智能体的
+  工具列表都按这条规则处理；没有 `bash` 的会话也不能启动外部智能体。
+  (#355，由 #326 报告)
+- **更新了 Desktop 的依赖。** `cookie`、`serde_json` 和 `url` 升级到没有已知安全公告
+  的版本。
 - **新增社区飞书审批包的说明页。** 贡献者做了一个独立的包，把审批请求以卡片形式
   转发到飞书。它不属于 DeepCode。新的
   [飞书审批](docs/integrations/FEISHU_APPROVALS.md)页写明了它在你的机器上能做什么、

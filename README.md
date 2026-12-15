@@ -128,7 +128,7 @@ Automations. Use `deepcode`, `deepcode desktop`, or `deepcode web`; see
 
 ## What's new
 
-- **2026-12-15** 🔗 **Approve tool calls from Feishu with a community package: the docs say what it can do and what we checked**
+- **2026-12-15** 🚀 **DeepCode v2.5.0: a preset without `bash` can no longer run programs through `code`, and you can approve tool calls from Feishu with a community package**
 - **2026-12-14** 🧠 **Memory notes can say what kind they are, a preview command checks workflow files, and an optional step-by-step prompt cue**
 - **2026-12-10** 🔐 **A project's settings can only tighten your permissions, and DeepCode tells you when an MCP server changes what it says**
 <details>
