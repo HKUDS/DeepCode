@@ -121,8 +121,8 @@ presets in these folders, nearest first:
 ```markdown
 ---
 name: Reviewer
-description: Reads and comments; never edits.
-disallowed-tools: write, edit, multi_edit
+description: Reads and comments; no editing tools and no shell.
+disallowed-tools: write, edit, multi_edit, notebook_edit, bash
 allow-spawn: false
 ---
 Review the change for correctness and explain each finding.
@@ -131,8 +131,8 @@ Review the change for correctness and explain each finding.
 | Key | Meaning |
 |---|---|
 | `name`, `description` | Shown in the preset picker. |
-| `tools` | Allow list of tools. Absent or `*` means all tools. |
-| `disallowed-tools` | Tools to remove. Also accepted as `disallowedTools`. Removing `write`, `edit` or `multi_edit` also removes `apply_patch`. `*` and rules such as `Bash(rm:*)` are rejected. |
+| `tools` | Allow list of tools. Absent or `*` means all tools. A list without `bash` also leaves out `code`, `bash_output` and `bash_kill`. |
+| `disallowed-tools` | Tools to remove. Also accepted as `disallowedTools`. Removing `write`, `edit` or `multi_edit` also removes `apply_patch`. Removing `bash` also removes `code`, `bash_output` and `bash_kill`: a `code` program can run commands and open files itself, and the other two only work on commands `bash` started. `*` and rules such as `Bash(rm:*)` are rejected. |
 | `prompt-mode` | `append` (default) or `replace` the base system prompt. |
 | `allow-spawn` | Whether the Session may start sub-agents. |
 | `model` | Suggested model. |
@@ -142,6 +142,12 @@ Pick a preset with `/preset` in the TUI or the preset picker in Desktop and
 Web. A preset is fixed when the Session is created; editing the file later
 does not change existing Sessions. Presets do not change the access preset or
 the model route.
+
+A preset is a tool list, not a sandbox. A Session without `bash` cannot start
+an external agent with `spawn_agent` either. Under Full access, though, an
+agent that still has a file-writing tool can change files DeepCode acts on
+later, such as a project's MCP servers or your hooks file. Where a limit must
+hold, use Ask or Read only, or remove the file-writing tools as well.
 
 ## Environment variables
 

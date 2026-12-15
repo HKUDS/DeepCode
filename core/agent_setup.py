@@ -38,6 +38,7 @@ from core.harness.policy import (
 )
 from core.harness.sandbox import sandbox_backend
 from core.harness.tools import default_coding_tools
+from core.harness.tools.shell import follow_bash
 from core.llm_runtime import get_workflow_provider
 from core.providers.catalog import resolve_model_info
 
@@ -181,6 +182,12 @@ def _wire_code_mode(
     async def _execute(
         tool_name: str, arguments: dict[str, Any], *, foreground_only: bool = False
     ) -> str:
+        # The program may call only tools the session offers this turn. An
+        # agent preset's disallowed-tools (or a Skill's tool list) removes a
+        # tool from the model's tools, and code mode must not hand it back.
+        # (Without ``bash`` there is no ``code`` at all: see follow_bash.)
+        if visible_tool_names is not None and tool_name not in visible_tool_names():
+            return f"Error: {tool_name} is not available in this turn."
         args = dict(arguments)
         if hooks_engine is not None and hooks_engine.has_event("PreToolUse"):
             pre = await hooks_engine.run_pre_tool_use(tool_name, args)
@@ -742,6 +749,7 @@ def build_agent_session(
         tool_filter=_compose_tool_filters(
             tool_filter,
             goal_runtime.visible_tool_names if goal_runtime is not None else None,
+            follow_bash,
         ),
         closure_callback=(
             goal_runtime.closure_prompt if goal_runtime is not None else None

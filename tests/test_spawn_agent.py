@@ -455,7 +455,7 @@ def test_build_wires_callable_history_provider(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     ("requested", "expected"),
-    [(None, {"read", "code"}), (["read"], {"read"}), (["glob"], None)],
+    [(None, {"read", "bash", "code"}), (["read"], {"read"}), (["glob"], None)],
 )
 def test_spawn_respects_the_parent_preset_and_late_registered_tools(
     tmp_path, monkeypatch, requested, expected
@@ -479,7 +479,9 @@ def test_spawn_respects_the_parent_preset_and_late_registered_tools(
     monkeypatch.setattr(AgentSession, "run_stream", record_tools)
 
     async def scenario():
-        preset = AgentPresetSnapshot(id="reader", tools=("read", "code", "spawn_agent"))
+        preset = AgentPresetSnapshot(
+            id="reader", tools=("read", "bash", "code", "spawn_agent")
+        )
         session, _, _ = agent_setup.build_agent_session(
             workspace=str(tmp_path),
             runtime=SimpleNamespace(config=object()),
@@ -703,3 +705,54 @@ def test_wiring_and_depth_cap():
     # with a control -> all five delegation tools present
     reg = default_coding_tools("/tmp", agent_control=AgentControl("/tmp"))
     assert delegation <= set(reg.tool_names)
+
+
+@pytest.mark.parametrize(
+    ("preset", "args", "refusal"),
+    [
+        pytest.param(
+            {},
+            {"tools": ["read", "code", "bash_kill"]},
+            "'tools' lists bash_kill, code without bash",
+            id="code-without-bash",
+        ),
+        pytest.param(
+            {"disallowed_tools": ("bash",)},
+            {"backend": "codex"},
+            "this Session has no bash tool",
+            id="external-agent-without-bash",
+        ),
+    ],
+)
+def test_spawn_does_not_hand_out_a_shell_the_parent_or_list_lacks(
+    tmp_path, monkeypatch, preset, args, refusal
+):
+    """A ``code`` program and an external agent both run commands of their own."""
+    from types import SimpleNamespace
+
+    from core import agent_setup
+    from core.agent_presets import AgentPresetSnapshot
+
+    monkeypatch.setattr(
+        agent_setup,
+        "get_workflow_provider",
+        lambda **_: (object(), SimpleNamespace(model="test-model")),
+    )
+
+    async def scenario():
+        session, _, _ = agent_setup.build_agent_session(
+            workspace=str(tmp_path),
+            runtime=SimpleNamespace(config=object()),
+            allow_spawn=True,
+            tool_filter=AgentPresetSnapshot(id="p", **preset).tool_filter(),
+        )
+        try:
+            result = await session._tools.execute(
+                "spawn_agent", {"name": "child", "task": "do it", **args}
+            )
+            assert refusal in str(result)
+            assert session._agent_control.get("child") is None
+        finally:
+            await session.aclose()
+
+    asyncio.run(scenario())
