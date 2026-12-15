@@ -390,10 +390,13 @@ const ZH_CN: Record<string, string> = {
   "settings.permissions.cancel": "取消",
   "settings.permissions.inherit": "继承用户默认值",
   "settings.permissions.fullAccessUserOnly": "{{label}} · 仅限用户设置或单个会话",
+  "settings.permissions.looserThanUser": "{{label}} · 比你的用户默认值宽松",
   "settings.permissions.ignored":
     "此项目的 deepcode_config.json 要求{{what}}。DeepCode 会忽略它：项目设置文件随仓库而来。请在用户设置中或为单个会话选择完全访问。",
   "settings.permissions.ignored.accessPreset": "完全访问",
   "settings.permissions.ignored.sandbox": "关闭沙箱",
+  "settings.permissions.ignoredLooserAccess":
+    "此项目的 deepcode_config.json 要求比你的默认值更宽松的访问权限。DeepCode 会忽略它：项目设置文件只能让你的设置更严格，不能更宽松。请在用户设置中修改默认值。",
   "settings.permissions.ignored.and": "并",
   "settings.permissions.fallback": "使用解析后的默认值 · {{label}}",
   "settings.permissions.effective":
@@ -679,6 +682,30 @@ const ZH_CN: Record<string, string> = {
   "mcp.capabilitySummary":
     "{{tools}} 个工具 · {{resources}} 个资源 · {{prompts}} 个提示词",
   "mcp.testConnection": "测试连接",
+  "mcp.toolChanges.title": "这个服务器现在说的，和首次连接或上次确认时不一样了",
+  "mcp.toolChanges.explain":
+    "模型会把工具说明当作使用该工具的指示；自称只读的工具会不经询问直接运行。这些工具仍可使用。请先看清改了什么，再确认。",
+  "mcp.toolChanges.serverInstructions": "服务器的使用说明",
+  "mcp.toolChanges.before": "之前：",
+  "mcp.toolChanges.now": "现在：",
+  "mcp.toolChanges.schemaBefore": "之前的参数格式：",
+  "mcp.toolChanges.schemaNow": "现在的参数格式：",
+  "mcp.toolChanges.added": "新增工具",
+  "mcp.toolChanges.instructions": "使用说明有变化",
+  "mcp.toolChanges.description": "说明",
+  "mcp.toolChanges.schema": "参数格式",
+  "mcp.toolChanges.hints": "自述属性",
+  "mcp.toolChanges.changed": "{{parts}}有变化",
+  "mcp.toolChanges.and": "和",
+  "mcp.toolChanges.undone": "服务器后来又改回去了",
+  "mcp.toolChanges.listLabel": "{{name}} 现在说的不同之处",
+  "mcp.toolChanges.incomplete":
+    "这里显示不下全部内容（{{total}} 处变化只显示了 {{shown}} 处，过长的文字被截断）。请在终端运行 `{{command}}` 查看全部并确认。",
+  "mcp.feedback.toolChangesMoved":
+    "在你阅读期间，{{name}} 又说了别的内容，所以没有确认任何变化。提示里现在显示的是它最新的内容。",
+  "mcp.toolChanges.accept": "我已看过这些变化",
+  "mcp.toolChanges.acceptFor": "我已看过 {{name}} 的变化",
+  "mcp.feedback.toolChangesAccepted": "之后会以 {{name}} 现在的内容为准进行比较。",
   "mcp.authenticate": "认证",
   "mcp.logout": "退出登录",
   "mcp.enable": "启用",

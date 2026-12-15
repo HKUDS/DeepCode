@@ -5,6 +5,66 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-15 · Approvals from Feishu, through a community package
+
+- **A page for the community Feishu approval package.** A standalone package
+  by a contributor forwards approval prompts to Feishu as cards. It is not
+  part of DeepCode. The new
+  [Feishu approvals](docs/integrations/FEISHU_APPROVALS.md) page says what it
+  can do on your machine, what a card shows and leaves out, and which version
+  we read. (#353)
+
+## 2026-12-14 · An optional prompt cue, workflow files you can check, and notes with a kind
+
+- **An optional prompt cue.** `DEEPCODE_PROMPT_CUE=1` adds a short section on
+  stepwise work to the system prompt of every Session: name each step before
+  taking it, check a claim with a tool before making it, keep the final
+  answer short. It is off unless you switch it on, and sub-agents, the Goal
+  reviewer and the workflow pipeline never get it. (#323)
+- **Preview: workflow files.** A LOOP file describes a delivery as agent,
+  script, human-gate and sub-loop steps and the order between them.
+  `deepcode loop-spec validate` says whether a file is sound, and
+  `deepcode loop-spec plan` shows which steps would run in which wave.
+  Nothing in the file is run yet. The file is read strictly: an unknown key,
+  a field a step's kind does not use, a key written twice, and YAML tags,
+  aliases and merges are errors, and a plain YAML value is always text.
+  (#347)
+- **Memory notes can say what kind they are.** The memory tool can tag a note
+  as `profile`, `preference`, `fact`, `task` or `interest`. The kind is the
+  note's first line, `<!-- memory-kind: fact -->`, so the note stays plain
+  Markdown, and it shows next to the note's name when DeepCode lists its
+  memory. A note keeps its kind when it is rewritten, `MEMORY.md` has none,
+  and notes without a kind work as before. (#348)
+
+## 2026-12-10 · Permissions that hold, and MCP servers that change their story
+
+- **A project's settings can only tighten yours.** A repository's
+  `deepcode_config.json` could turn your `deny` or `ask` rule into an `allow`
+  and switch to a looser access preset. Its permission rules now apply only
+  where they are stricter than your own, a looser preset is left out, and
+  Settings says what was left out. (reported in #326)
+- **The agent's file tools cannot rewrite your settings.** `write`, `edit`,
+  `apply_patch` and `notebook_edit` refuse `~/.deepcode/deepcode_config.json`
+  under every access preset, however the path is spelled, so a rule cannot be
+  removed with the tool it restricts. (reported in #326)
+- **Memory stays in the project.** The memory tool and the automatic memory
+  steps no longer read or write through a link a repository ships in
+  `.deepcode/memory`.
+- **Know when an MCP server changes what it says.** DeepCode records each
+  server's tool descriptions, input schemas, hints and instructions the first
+  time it connects, and tells you when they differ later: `deepcode mcp list`
+  marks the server, `deepcode mcp review <name>` and `/mcp review <name>`
+  show the text before and now, and so does the server's card under MCP in
+  Desktop and Web. The tools keep working; you accept the change once you
+  have read it. (#324, design from #350)
+- **Command policy rules can ask.** In a `DEEPCODE_EXEC_POLICY` file, `prompt`
+  rules now ask before the command runs, rules apply to every command of a
+  line (`cd infra && terraform apply`), and a file that cannot be loaded asks
+  about every command instead of being ignored. The security guide has a
+  section on the file. (follow-up to #319)
+- **Design note.** A proposal for suspending a Turn while it waits for an
+  approval and resuming it later is in `docs/HITL_SUSPEND_RESUME.md`. (#346)
+
 ## 2026-11-26 · Fixes
 
 - **Slow model calls no longer abort Paper2Code.** The implementation phase

@@ -131,6 +131,14 @@
             "ask",
             "deny"
           ]
+        },
+        "source": {
+          "description": "Present for a rule from the project's config file. Such a rule can only make a call stricter than the user's own rules decide; one that allows only makes an exception to the project's other rules.",
+          "type": "string",
+          "enum": [
+            "user",
+            "project"
+          ]
         }
       },
       "required": [
@@ -1417,12 +1425,13 @@
           ]
         },
         "ignoredProjectSecurity": {
-          "description": "Security settings the project's config file asks for but cannot set: Full access, or the sandbox off.",
+          "description": "Security settings the project's config file asks for but cannot set: Full access (accessPreset), the sandbox off, or a default access less strict than the user's own (looserAccess).",
           "type": "array",
           "items": {
             "enum": [
               "accessPreset",
-              "sandbox"
+              "sandbox",
+              "looserAccess"
             ]
           }
         },
@@ -2364,6 +2373,29 @@
       },
       "required": [
         "name"
+      ]
+    },
+    "McpToolChangesAcceptParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "pattern": "^proj_"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "token": {
+          "description": "The toolChangesToken of the changes the user was shown.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "name",
+        "token"
       ]
     },
     "McpPresetAddParams": {
@@ -3444,6 +3476,29 @@
         "promptCount": {
           "type": "integer",
           "minimum": 0
+        },
+        "toolChanges": {
+          "description": "What the server says differently from when it was first connected or last reviewed, as far as it fits the response. Kept until accepted with mcp/tool-changes/accept.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/McpToolChange"
+          }
+        },
+        "toolChangeCount": {
+          "description": "How many changes there are, shown or not.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "toolChangesComplete": {
+          "description": "Whether toolChanges holds every change and every text in full. When false a client cannot show everything and should not offer to accept; `deepcode mcp review` prints all of it.",
+          "type": "boolean"
+        },
+        "toolChangesToken": {
+          "description": "Names exactly the changes that would be shown. Passed to mcp/tool-changes/accept so that what is accepted is what was shown. Null when there are none.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -3482,7 +3537,85 @@
         "runtimeMessage",
         "toolCount",
         "resourceCount",
-        "promptCount"
+        "promptCount",
+        "toolChanges",
+        "toolChangeCount",
+        "toolChangesComplete",
+        "toolChangesToken"
+      ]
+    },
+    "McpToolChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One thing an MCP server says differently from when it was first connected or last reviewed. Texts are bounded and written with hidden characters spelled out; when a text was cut it ends with an ellipsis and the server's toolChangesComplete is false.",
+      "properties": {
+        "tool": {
+          "description": "The tool's name, or null for the server's instructions.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changes": {
+          "description": "added: the server did not offer the tool before. Otherwise the parts that changed; hints are what the tool says about itself, such as being read-only, which decides whether a call asks first.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "added",
+              "description",
+              "schema",
+              "hints",
+              "instructions"
+            ]
+          }
+        },
+        "description": {
+          "description": "What the model is told now.",
+          "type": "string"
+        },
+        "previousDescription": {
+          "description": "What the model was told before, when that changed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schema": {
+          "description": "The input schema now, when it changed or the tool is new.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "previousSchema": {
+          "description": "The input schema before, when it changed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hints": {
+          "description": "The hints that changed, or the ones a new tool states, in words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reverted": {
+          "description": "The server has since gone back to what it said before for this item; the change is still shown until accepted.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "tool",
+        "changes",
+        "description",
+        "previousDescription",
+        "schema",
+        "previousSchema",
+        "hints",
+        "reverted"
       ]
     },
     "McpInventory": {
@@ -6532,6 +6665,9 @@
         "mcp/probe": {
           "$ref": "#/$defs/McpIdentityParams"
         },
+        "mcp/tool-changes/accept": {
+          "$ref": "#/$defs/McpToolChangesAcceptParams"
+        },
         "mcp/oauth/start": {
           "$ref": "#/$defs/McpOAuthStartParams"
         },
@@ -6791,6 +6927,7 @@
         "mcp/preset/add",
         "mcp/set-enabled",
         "mcp/probe",
+        "mcp/tool-changes/accept",
         "mcp/oauth/start",
         "mcp/oauth/cancel",
         "mcp/oauth/logout",
@@ -7142,6 +7279,9 @@
         },
         "mcp/probe": {
           "$ref": "#/$defs/McpProbeResult"
+        },
+        "mcp/tool-changes/accept": {
+          "$ref": "#/$defs/McpInventory"
         },
         "mcp/oauth/start": {
           "$ref": "#/$defs/McpOAuthFlow"
@@ -7929,6 +8069,7 @@
         "mcp/preset/add",
         "mcp/set-enabled",
         "mcp/probe",
+        "mcp/tool-changes/accept",
         "mcp/oauth/start",
         "mcp/oauth/cancel",
         "mcp/oauth/logout",

@@ -60,7 +60,17 @@ access.
 
 A project's own `deepcode_config.json` cannot point model requests at another
 host, change the dictation endpoint, select Full access, or turn the sandbox
-off.
+off. It can make your access and permission rules stricter, never looser:
+
+- Its `ask` and `deny` rules apply on top of your own. Its `allow` rules only
+  make exceptions to its own rules; none of its rules replaces or loosens one
+  of yours.
+- Its default access is used only when it is at least as strict as yours. A
+  project cannot turn Read only into Ask, or remove the approvals Ask gives
+  you.
+
+Settings shows when a project file asked for Full access, the sandbox off or
+a looser default access, and DeepCode left it out.
 
 ## Access presets
 
@@ -78,6 +88,15 @@ with `/permissions` in the TUI, or with `--access` on the command line.
   is frozen into each Turn when it is accepted; changing it affects later Turns.
 - Your own rules in `security.permissions` can `allow`, `ask` or `deny` a tool
   or a command pattern. A `deny` rule applies under every preset.
+- DeepCode's file tools (`write`, `edit`, `apply_patch`, `notebook_edit`)
+  cannot change your own settings file (`~/.deepcode/deepcode_config.json`)
+  under any preset; other tools, such as an MCP server's, are refused when
+  they name it in a path argument. That keeps a rule from being rewritten by
+  the tool it restricts. It does not make Full access a boundary: there shell
+  commands, code mode and agents run through another tool work outside the
+  sandbox and can change any file you can, that one and your hooks included.
+  Under Full access your rules guard against mistakes. Use Ask or Read only
+  when a rule must hold.
 - Under Ask and Read only, file tools cannot read or write credential
   locations such as `~/.ssh` private keys, `~/.aws`, `~/.config/gcloud`,
   `.env` files, `*.pem` and `*.key` files, `deepcode_config.json` and
@@ -108,6 +127,64 @@ Network access stays available inside the sandbox, because builds and package
 installs need it. Shell commands do not see the model keys DeepCode uses
 (`DEEPCODE_BASH_FULL_ENV=1` restores them; `DEEPCODE_BASH_SCRUB_ENV=1` removes
 all credential-like variables).
+
+### A command policy file
+
+`DEEPCODE_EXEC_POLICY` names a file of command rules that apply to every
+Session started with it, whatever each user's own rules allow. Give the
+file's full path. A rule matches the start of a command and either refuses it
+or asks first:
+
+```toml
+[[rule]]
+pattern = ["terraform", "apply"]
+decision = "prompt"
+justification = "changes live infrastructure"
+match = [["terraform", "apply", "-auto-approve"]]
+not_match = [["terraform", "plan"]]
+
+[[rule]]
+pattern = ["kubectl", "delete"]
+decision = "forbid"
+justification = "deletions go through the release pipeline"
+match = [["kubectl", "delete", "pod", "web-1"]]
+```
+
+- `forbid` refuses the command. `prompt` asks you before it runs; the prompt
+  names the rule and its justification, unless one of your own rules or
+  another check asks about the same line, whose reason is shown instead.
+  Where nobody can be asked (Full access, an unattended run), a `prompt` rule
+  refuses the command.
+- Answering **Always allow this Session** to such a prompt covers that exact
+  command line only, and an earlier answer for the same program does not
+  cover a command the policy asks about.
+- Each command of a line is checked, so `cd infra && terraform apply` and
+  `/usr/local/bin/terraform apply` are both seen as `terraform apply`.
+- A rule matches the words a command starts with. `["kubectl", "delete"]`
+  does not match `kubectl -n prod delete …`; write the rule for the forms you
+  mean, or for `["kubectl"]` alone. A word is read without what the shell
+  would put into it, so `delete$X` counts as `delete`, and a word that is
+  only a variable (`$SUDO kubectl delete …`) counts as nothing. Each element of `pattern` is one plain
+  word (no spaces, quotes, backslashes, or shell expansions such as `$VAR`
+  and `*`), or a list of alternatives (`["git", ["push", "pull"]]`). When
+  several rules match, the strictest decides. A rule can add a refusal or an
+  approval, never remove one.
+- A rule has `pattern`, `decision` (`allow`, `prompt` or `forbid`; `allow`
+  when left out), `justification`, and the examples `match` and `not_match`,
+  at least one of which is required: the rule is tested against them when
+  the file loads.
+- If the file is named but cannot be loaded (it is missing or unreadable, is
+  not valid TOML, has a key that is not one of these, or a rule fails its own
+  examples), the policy is not treated as absent: every command asks first,
+  with the problem as the reason, and is refused where nobody can be asked.
+  The problem is also logged. An empty file is a policy with no rules.
+
+Like your own rules, this is a guard on the commands the agent writes, not a
+boundary. A command can reach a program in ways a rule on its first words
+does not see (a script, `sudo`, `xargs`, a line the shell reads differently
+from DeepCode), and the sandbox is what confines a command. Keep the file
+outside the project, where the agent cannot write to it; under Full access
+the agent can change any file you can.
 
 ## Hooks
 
