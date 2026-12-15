@@ -140,8 +140,11 @@ const guides = `${base}guide/`;
   .term .dot{width:.62rem;height:.62rem;border-radius:50%;background:var(--rule-strong)}
   .term .bar span{margin-left:auto;font-size:.72rem;color:var(--ink-faint)}
   .term .screen{padding:1rem 1.2rem 1.2rem;min-height:23.5rem}
-  .term .row{white-space:pre-wrap;word-break:break-word;opacity:0;transform:translateY(2px)}
-  .term .row.on{opacity:1;transform:none;transition:opacity .18s ease,transform .18s ease}
+  .term .row{white-space:pre-wrap;word-break:break-word}
+  @media (prefers-reduced-motion:no-preference){
+    .term .row{transition:opacity .18s ease,transform .18s ease}
+    .term .row.pending{opacity:0;transform:translateY(2px);transition:none}
+  }
   .t-logo{color:var(--cyan);font-weight:600}
   .t-logo .tr{color:var(--ink-faint);font-weight:400}
   .t-dim{color:var(--ink-faint)}
@@ -159,7 +162,6 @@ const guides = `${base}guide/`;
   .caret{display:inline-block;width:.55em;height:1.05em;vertical-align:-.16em;background:var(--cyan);animation:blink 1.1s steps(1) infinite}
   @keyframes blink{50%{opacity:0}}
   @media (prefers-reduced-motion:reduce){
-    .term .row{opacity:1;transform:none;transition:none}
     .caret{animation:none}
   }
 
@@ -230,9 +232,10 @@ const guides = `${base}guide/`;
   footer nav a{color:var(--ink-soft)}
 
   /* scroll reveal */
-  .rv{opacity:0;transform:translateY(14px);transition:opacity .5s ease,transform .5s ease}
-  .rv.in{opacity:1;transform:none}
-  @media (prefers-reduced-motion:reduce){.rv{opacity:1;transform:none;transition:none}}
+  @media (prefers-reduced-motion:no-preference){
+    .rv{transition:opacity .5s ease,transform .5s ease}
+    .rv.pending{opacity:0;transform:translateY(14px);transition:none}
+  }
 </style>
   </head>
   <body>
@@ -463,9 +466,8 @@ const guides = `${base}guide/`;
 <script is:inline>
   // Terminal replay: rows appear on a schedule, then loop.
   (function(){
-    var reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     var rows = Array.prototype.slice.call(document.querySelectorAll("#replay .row"));
-    if (reduce){ rows.forEach(function(r){ r.classList.add("on"); }); return; }
     var delays = rows.map(function(r){
       if (r.classList.contains("t-logo") || r.classList.contains("t-dim")) return 120;
       if (r.classList.contains("t-user")) return 700;
@@ -476,11 +478,11 @@ const guides = `${base}guide/`;
       return 200;
     });
     function play(){
-      rows.forEach(function(r){ r.classList.remove("on"); });
+      rows.forEach(function(r){ r.classList.add("pending"); });
       var t = 300;
       rows.forEach(function(r,i){
         t += delays[i];
-        setTimeout(function(){ r.classList.add("on"); }, t);
+        setTimeout(function(){ r.classList.remove("pending"); }, t);
       });
       setTimeout(play, t + 7000);
     }
@@ -489,12 +491,16 @@ const guides = `${base}guide/`;
 
   // Scroll reveal.
   (function(){
+    if (typeof IntersectionObserver !== "function") return;
     var io = new IntersectionObserver(function(entries){
       entries.forEach(function(e){
-        if (e.isIntersecting){ e.target.classList.add("in"); io.unobserve(e.target); }
+        if (e.isIntersecting){ e.target.classList.remove("pending"); io.unobserve(e.target); }
       });
     }, {rootMargin:"0px 0px -8% 0px"});
-    document.querySelectorAll(".rv").forEach(function(el){ io.observe(el); });
+    document.querySelectorAll(".rv").forEach(function(el){
+      io.observe(el);
+      el.classList.add("pending");
+    });
   })();
 
   // Copy button.

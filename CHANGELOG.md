@@ -46,6 +46,11 @@ Released versions are named in the entry title; the version on PyPI is
   memory. A note keeps its kind when it is rewritten, `MEMORY.md` has none,
   and notes without a kind work as before. (#348)
 
+## 2026-12-12 · Website
+
+- The landing page now shows the terminal transcript and Quickstart commands
+  even when the browser blocks JavaScript.
+
 ## 2026-12-10 · Permissions that hold, and MCP servers that change their story
 
 - **A project's settings can only tighten yours.** A repository's

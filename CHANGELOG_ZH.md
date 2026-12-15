@@ -34,6 +34,10 @@ English: [CHANGELOG.md](CHANGELOG.md).
   笔记仍是普通 Markdown；DeepCode 列出记忆时，分类显示在文件名后面。改写笔记时
   分类保留，`MEMORY.md` 没有分类，不带分类的笔记和以前一样。(#348)
 
+## 2026-12-12 · 项目网站
+
+- 浏览器禁用 JavaScript 时，官网首页也能显示终端示例和快速入门命令。
+
 ## 2026-12-10 · 权限规则守得住，MCP 服务器改口会提醒
 
 - **项目配置只能把权限收紧。** 以前仓库里的 `deepcode_config.json` 能把你的
