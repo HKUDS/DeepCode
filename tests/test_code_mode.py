@@ -399,9 +399,7 @@ async def test_code_mode_cannot_call_tools_the_agent_preset_removed(
         lambda **_: (object(), SimpleNamespace(model="test-model")),
     )
     (tmp_path / "secret.txt").write_text("TOP-SECRET-LINE\n")
-    preset = AgentPresetSnapshot(
-        id="limits", disallowed_tools=("read", "bash", "grep", "glob")
-    )
+    preset = AgentPresetSnapshot(id="limits", disallowed_tools=("read", "grep", "glob"))
     session, _, _ = agent_setup.build_agent_session(
         workspace=str(tmp_path),
         runtime=SimpleNamespace(config=object()),
@@ -412,22 +410,142 @@ async def test_code_mode_cannot_call_tools_the_agent_preset_removed(
     )
     try:
         visible = session.visible_tool_names()
-        assert "code" in visible and "read" not in visible and "bash" not in visible
+        assert "code" in visible and "read" not in visible and "grep" not in visible
         code = session._tools.get("code")
 
         out = await code.execute(
             code=(
                 "print(read('secret.txt'))\n"
-                "print(bash('echo ran > bash.txt'))\n"
+                "print(grep('TOP', '.'))\n"
                 "print(write('note.txt', 'hi'))\n"
             )
         )
 
         assert "TOP-SECRET-LINE" not in out
         assert "read is not available" in out
-        assert "bash is not available" in out
-        assert not (tmp_path / "bash.txt").exists()
+        assert "grep is not available" in out
         # A tool the preset leaves still works from code mode.
         assert (tmp_path / "note.txt").read_text() == "hi"
     finally:
         await session.aclose()
+
+
+@pytest.mark.parametrize(
+    ("preset", "offered"),
+    [
+        pytest.param({}, True, id="nothing-removed"),
+        pytest.param({"disallowed_tools": ("read",)}, True, id="read-removed"),
+        pytest.param({"disallowed_tools": ("bash",)}, False, id="bash-removed"),
+        pytest.param(
+            {"tools": ("read", "write", "code", "bash_kill")},
+            False,
+            id="list-without-bash",
+        ),
+        pytest.param({"tools": ("bash", "code")}, True, id="list-with-bash"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_code_is_offered_only_where_bash_is(
+    tmp_path, monkeypatch, preset, offered
+):
+    """A ``code`` program can start commands and open files itself, so a tool
+    list that leaves ``bash`` out must not offer ``code`` (nor the tools that
+    only work on commands ``bash`` started)."""
+    from types import SimpleNamespace
+
+    from core import agent_setup
+    from core.agent_presets import AgentPresetSnapshot
+
+    needs_bash = {"code", "run_steps", "bash_output", "bash_kill"}
+    monkeypatch.setattr(
+        agent_setup,
+        "get_workflow_provider",
+        lambda **_: (object(), SimpleNamespace(model="test-model")),
+    )
+    monkeypatch.setenv("DEEPCODE_RUN_STEPS", "1")
+    session, _, _ = agent_setup.build_agent_session(
+        workspace=str(tmp_path),
+        runtime=SimpleNamespace(config=object()),
+        execution_security_profile=ExecutionSecurityProfile.for_preset(
+            ExecutionAccessPreset.FULL_ACCESS
+        ),
+        tool_filter=AgentPresetSnapshot(id="limits", **preset).tool_filter(),
+    )
+    try:
+        registered = set(session._tools.tool_names)
+        assert needs_bash <= registered
+        visible = set(session.visible_tool_names())
+        assert ("code" in visible) is offered
+        if not offered:
+            assert visible.isdisjoint(needs_bash)
+        if not preset:
+            # The rule takes nothing away from a Session that has bash.
+            assert visible == registered
+    finally:
+        await session.aclose()
+
+
+def test_a_skill_without_bash_does_not_offer_code(tmp_path, monkeypatch):
+    """A Skill's allowed-tools narrows the list before the Session's own
+    filters, so the rule must still see (and act on) what the Skill left."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from core import agent_setup
+    from core.events import UserInput
+    from core.providers.base import LLMResponse
+    from core.skills import SkillSelection
+    from core.skills.runtime import SkillRuntime
+
+    skill = tmp_path / ".deepcode" / "skills" / "narrow"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: narrow\ndescription: A workflow\n"
+        "allowed-tools: Read, Code\n---\nFollow it.\n"
+    )
+    offered: list[set[str]] = []
+
+    class Provider:
+        def get_default_model(self):
+            return "test-model"
+
+        async def chat_with_retry(self, **kwargs):
+            offered.append(
+                {(tool.get("function") or tool)["name"] for tool in kwargs["tools"]}
+            )
+            return LLMResponse(content="done")
+
+    monkeypatch.setattr(
+        agent_setup,
+        "get_workflow_provider",
+        lambda **_: (Provider(), SimpleNamespace(model="test-model")),
+    )
+
+    async def scenario():
+        runtime = SkillRuntime(str(tmp_path), include_user=False)
+        selected = SkillSelection(runtime.catalog().get_active("narrow").id)
+        session, _, _ = agent_setup.build_agent_session(
+            workspace=str(tmp_path),
+            runtime=SimpleNamespace(config=object()),
+            execution_security_profile=ExecutionSecurityProfile.for_preset(
+                ExecutionAccessPreset.FULL_ACCESS
+            ),
+            skill_runtime=runtime,
+        )
+        try:
+            async for _ in session.run_stream(UserInput(text="go", skills=(selected,))):
+                pass
+        finally:
+            await session.aclose()
+
+    asyncio.run(scenario())
+    assert offered and "read" in offered[0]
+    assert "code" not in offered[0] and "bash" not in offered[0]
+
+
+def test_follow_bash_leaves_other_lists_alone():
+    from core.harness.tools.shell import follow_bash
+
+    assert follow_bash(("read", "code", "bash_output")) == ("read",)
+    assert follow_bash(("bash", "code")) is None
+    assert follow_bash(("read", "write")) is None

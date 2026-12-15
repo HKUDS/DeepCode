@@ -87,7 +87,10 @@ with `/permissions` in the TUI, or with `--access` on the command line.
 - An approval resumes the exact tool call that was waiting. A Session's access
   is frozen into each Turn when it is accepted; changing it affects later Turns.
 - Your own rules in `security.permissions` can `allow`, `ask` or `deny` a tool
-  or a command pattern. A `deny` rule applies under every preset.
+  or a command pattern. A `deny` rule applies under every preset. A rule on
+  `bash` does not cover `code` or an external agent started with
+  `spawn_agent`: both run commands of their own, so deny those tools as well
+  where commands must not run.
 - DeepCode's file tools (`write`, `edit`, `apply_patch`, `notebook_edit`)
   cannot change your own settings file (`~/.deepcode/deepcode_config.json`)
   under any preset; other tools, such as an MCP server's, are refused when
