@@ -65,6 +65,70 @@ Released versions are named in the entry title; the version on PyPI is
 - **Design note.** A proposal for suspending a Turn while it waits for an
   approval and resuming it later is in `docs/HITL_SUSPEND_RESUME.md`. (#346)
 
+## 2026-12-05 · New tools, Session search, and approvals from the command line
+
+- **Web search.** `web_search` finds pages without a URL to start from. It
+  asks DeepSeek's search API when a DeepSeek key is configured, and a public
+  search page otherwise, and returns titles, links and snippets. (#336)
+- **Notebook editing.** `notebook_edit` adds, replaces or removes one cell of
+  a `.ipynb` file, by cell id or index, so a notebook is no longer edited as
+  raw JSON. (#337)
+- **Commands in the background.** `bash` with `run_in_background` starts a
+  dev server, a watcher or a long build and returns at once. `bash_output`
+  reads what the command has printed since, and `bash_kill` stops it. (#338)
+- **A richer `grep`.** It can list only the files that match or count the
+  matches per file, show lines of context around a match, and ignore case.
+  (#328)
+- **Search your Sessions.** `deepcode session search <query>` searches the
+  titles and transcripts of saved Sessions. (#339)
+- **Approvals from the command line.** `deepcode approvals list` shows the
+  approval requests that are waiting, and `approve` or `deny` settles one
+  from any terminal. (#344)
+- **For scripts.** `deepcode exec --json-result` prints one result object
+  when a run ends. `deepcode schema` describes every command and option,
+  `deepcode exit-codes` says what each exit code means, and `deepcode doctor`
+  checks the local setup. (#341, #343)
+- **Fixes.** Permission rules match a path after `..` and links are resolved,
+  and file writes are held inside the workspace (#345). The database stays
+  off SQLite's WAL mode on network drives (#340). On Windows, start-up no
+  longer re-checks the permissions of every Session folder each time (#333).
+  Usage now says how many prompt tokens came from the provider's cache
+  (#332), and a hook marked `async` no longer holds up the tool call it
+  watches (#329).
+
+## 2026-12-03 · Command policy files, and sub-agents kept to their parent's tools
+
+- **A command policy file.** `DEEPCODE_EXEC_POLICY` names a file of rules
+  that refuse a command or ask before it runs. Each rule carries examples of
+  what it must and must not match, and a file whose rule fails its own
+  examples is rejected when it loads. (#319, #349)
+- **Sub-agents stay within the parent's tools.** A sub-agent started without
+  a tool list of its own now gets the tools its parent has, no longer the
+  full set, so a preset that removes a tool removes it for sub-agents too.
+  (#342, reported in #326)
+- **An unknown argument is reported.** An argument a tool does not declare
+  used to be dropped without a word; the model is now told which argument
+  was not used. (#330)
+- **Goal reviews record how faithful the report was.** A completion review
+  now notes, apart from its verdict, whether the agent's report lacked
+  evidence or was contradicted by it. (#316)
+
+## 2026-12-01 · A lighter Desktop composer
+
+- **Typing in the Desktop app no longer forces a layout on every key.** The
+  message box used to be measured and resized in script on each keystroke;
+  it now grows through CSS. (#335)
+- **Desktop tests run on Node 25 and 26.** (#334)
+
+## 2026-11-29 · MCP tool fingerprints, and a limit on hook output
+
+- **MCP tool schemas are fingerprinted.** DeepCode records a fingerprint of
+  every tool an MCP server offers, and reports when two servers offer a tool
+  the model could not tell apart. (#315)
+- **A hook can no longer fill the context.** Text a hook adds to the
+  conversation is capped, and the part over the cap is saved to a file the
+  model can read. (#320)
+
 ## 2026-11-26 · Fixes
 
 - **Slow model calls no longer abort Paper2Code.** The implementation phase
