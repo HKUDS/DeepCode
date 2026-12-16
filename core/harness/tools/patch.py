@@ -46,6 +46,7 @@ Paths are fenced to the workspace exactly like ``write``/``edit``.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -66,6 +67,7 @@ _MOVE = "*** Move to: "
 _EOF = "*** End of File"
 
 _LINE_ENDING_RE = re.compile(r"\r\n|\r|\n")
+_TOOL_TIMEOUT_S = 120.0
 
 
 class PatchError(ValueError):
@@ -393,10 +395,16 @@ class ApplyPatchTool(Tool):
             f"spans files or must land all-or-nothing.{scope}"
         )
 
-    async def execute(self, **kwargs: Any) -> Any:
-        patch_text = kwargs.get("patch", "")
-        if not isinstance(patch_text, str) or not patch_text.strip():
-            return "Error: patch is empty."
+    @property
+    def timeout_s(self) -> float:
+        return _TOOL_TIMEOUT_S
+
+    def _plan_and_commit(
+        self, patch_text: str
+    ) -> str | tuple[dict[Path, str | None], dict[Path, str], list[str]]:
+        # Parsing, planning and committing are file IO (plus the pure-Python
+        # fuzzy match in ``replace``): run off the event loop the service
+        # shares with every session. Diagnostics stay async in ``execute``.
         try:
             ops = parse_patch(patch_text)
         except PatchError as exc:
@@ -507,6 +515,17 @@ class ApplyPatchTool(Tool):
                     f"could not be restored: {names}"
                 )
             return f"Error: patch not applied, nothing was changed: {exc}"
+
+        return planned, displays, touched
+
+    async def execute(self, **kwargs: Any) -> Any:
+        patch_text = kwargs.get("patch", "")
+        if not isinstance(patch_text, str) or not patch_text.strip():
+            return "Error: patch is empty."
+        outcome = await asyncio.to_thread(self._plan_and_commit, patch_text)
+        if isinstance(outcome, str):
+            return outcome
+        planned, displays, touched = outcome
 
         # -- Phase 3: diagnostics on every file we wrote. --
         reports: list[str] = []
