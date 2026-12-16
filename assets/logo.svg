@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240" role="img" aria-labelledby="title">
+  <title id="title">DeepCode</title>
+  <defs>
+    <linearGradient id="blue" gradientUnits="userSpaceOnUse" x1="36" y1="16" x2="72" y2="98">
+      <stop stop-color="#00b7cc"/>
+      <stop offset=".52" stop-color="#007fb9"/>
+      <stop offset="1" stop-color="#064f9d"/>
+    </linearGradient>
+    <style>
+      @media (prefers-color-scheme: dark) {
+        #blue stop:first-child { stop-color: #16e2ee; }
+        #blue stop:nth-child(2) { stop-color: #00bfff; }
+        #blue stop:last-child { stop-color: #3695ff; }
+      }
+    </style>
+  </defs>
+  <g fill="none" stroke="url(#blue)" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5">
+    <!-- Traces -->
+    <path d="M43 27.25H49L57 19.25V12"/>
+    <path d="M43 33H54L69 18H76"/>
+    <path d="M43 38.75H60L71 27.75H86L92 33.75H98"/>
+    <path d="M44 27V21L38 15H34"/>
+    <path d="M65.75 33H77L84 40H91"/>
+    <path d="M51 47H62L68 41H73"/>
+    <path d="M55 55H70L78 47H99L105 53H110"/>
+    <path d="M62 64H80L89 55H94"/>
+    <path d="M51 73H68L74 79H78"/>
+    <path d="M80 64L86 70H92L99 63H108"/>
+    <path d="M90 88.25V82L99 73H107"/>
+    <path d="M43 92.75H50L60 102.75V109"/>
+    <path d="M43 87H55L71 103H77"/>
+    <path d="M43 81.25H61L72 92.25H86L92 86.25H98"/>
+    <path d="M44 93V99L38 105H34"/>
+
+    <!-- Open terminals -->
+    <circle cx="57" cy="9" r="3.15"/>
+    <circle cx="79" cy="18" r="3.15"/>
+    <circle cx="101" cy="33.75" r="3.15"/>
+    <circle cx="60" cy="112" r="3.15"/>
+    <circle cx="80" cy="103" r="3.15"/>
+    <circle cx="101" cy="86.25" r="3.15"/>
+    <circle cx="48" cy="47" r="3.15"/>
+    <circle cx="111" cy="63" r="3.15"/>
+    <circle cx="97" cy="55" r="3.15"/>
+    <circle cx="48" cy="73" r="3.15"/>
+    <circle cx="81" cy="79" r="3.15"/>
+  </g>
+
+  <!-- Solid terminals -->
+  <g fill="url(#blue)">
+    <circle cx="34" cy="15" r="2.55"/>
+    <circle cx="91" cy="40" r="2.55"/>
+    <circle cx="34" cy="105" r="2.55"/>
+    <circle cx="73" cy="41" r="2.55"/>
+    <circle cx="110" cy="53" r="2.55"/>
+    <circle cx="62" cy="64" r="2.55"/>
+    <circle cx="55" cy="55" r="2.55"/>
+    <circle cx="107" cy="73" r="2.55"/>
+  </g>
+
+  <path fill="url(#blue)" d="M44 26H12Q8 26 8 30V90Q8 94 12 94H44V80H22V40H44Z"/>
+</svg>

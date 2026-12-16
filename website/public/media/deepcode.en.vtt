@@ -1,0 +1,45 @@
+WEBVTT
+
+00:00.000 --> 00:03.950
+[Electronic music] A drone passes the castle,
+the wooded hillside and the river.
+
+00:04.000 --> 00:09.950
+The shot becomes a 3D point cloud.
+A mouse drag takes us beyond the flight path.
+
+00:10.000 --> 00:14.950
+The brief for DeepCode is to reconstruct the castle
+from one video and let us explore it in a browser.
+
+00:15.000 --> 00:17.600
+[DeepCode recording] Qwen4-Max plans
+the reconstruction and browser viewer.
+
+00:17.650 --> 00:19.950
+The operator approves a file edit.
+
+00:20.000 --> 00:25.950
+Cyan trails connect matching features across frames.
+These matches help recover the camera positions.
+
+00:26.000 --> 00:29.950
+[DeepCode recording] The WebGL viewer takes shape.
+The pipeline and viewer were refined after the run.
+
+00:30.000 --> 00:35.900
+Drag to orbit the tower.
+
+00:35.900 --> 00:39.000
+Zoom in on the stonework and trees.
+
+00:39.000 --> 00:45.000
+Gold markers reveal where the drone flew.
+
+00:45.000 --> 00:55.950
+Replay the recovered camera path in 3D
+and look down at the riverbank.
+
+00:56.000 --> 01:00.000
+[Music fades] What will you build?
+github.com/HKUDS/DeepCode

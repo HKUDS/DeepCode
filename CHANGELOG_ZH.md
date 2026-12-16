@@ -4,6 +4,15 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-16 · 官网与文档更新
+
+- **中英文首页。** [新版官网](website/README.md)提供可逐条复制的安装命令、
+  真实任务的验收报告和四种客户端入口，版本号直接从仓库读取。
+- **可验证的入门练习。** [中文指南](docs/guide/zh.md)和[英文教程](docs/guide/getting-started.md)
+  使用同一个 Python 小项目，演示操作审批、运行测试和恢复会话。
+- **文档导航。** README 保留主要入口，详细配置和操作步骤归入[使用指南](docs/guide/README.md)
+  和专题文档。官网构建时会检查站内链接、标题锚点和静态资源。
+
 ## 2026-12-15 · DeepCode v2.5.0：没有 `bash` 就没有 `code`，以及飞书审批
 
 - **没有 `bash` 的预设不再提供 `code`。** 预设去掉 `read` 和 `bash` 之后，模型的工具

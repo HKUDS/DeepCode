@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hals Castle — 3D Reconstruction</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="sky"></div>
+<canvas id="view"></canvas>
+<div id="vignette"></div>
+
+<header id="hud-title">
+  <h1>Hals Castle</h1>
+  <p>Passau, Germany</p>
+</header>
+
+<div id="hud-controls">
+  <button id="flight" aria-pressed="false">Replay flight</button>
+  <button id="btn-reset" title="Reset view (R)">Reset</button>
+  <button id="btn-path" title="Toggle camera path (P)" aria-pressed="false">Camera path</button>
+</div>
+  <label id="splat-label" title="Point size">
+    <span>Point size</span>
+    <input id="splat" type="range" min="0.25" max="2" step="0.05" value="1">
+  </label>
+
+<div id="hud-stats">
+  <span id="stat-points">— points</span>
+  <span id="stat-cams">— cameras</span>
+  <span id="stat-err"></span>
+  <span class="dim">drag&nbsp;orbit · right-drag&nbsp;pan · scroll&nbsp;zoom</span>
+</div>
+
+<footer id="credit">“Castle ruins in Germany” by Ingo Zahlheimer, Wikimedia Commons, CC BY 3.0, trimmed and reconstructed.</footer>
+
+<div id="loader">
+  <div class="panel">
+    <h2>Loading the point cloud</h2>
+    <div id="bar"><div id="bar-fill"></div></div>
+    <p id="load-msg">Loading scene…</p>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+{
+  "format": "castle-scene-v1",
+  "num_points": 989255,
+  "num_cameras": 143,
+  "offsets": {
+    "positions": 0,
+    "colors": 5935530,
+    "normals": 8903295,
+    "path": 11871060,
+    "path_dirs": 11872776
+  },
+  "bbox_min": [
+    -18.597326602011943,
+    -12.768041751365288,
+    -20.34552400507202
+  ],
+  "bbox_scale": [
+    0.0005587681396626031,
+    0.0003186017433572779,
+    0.0004047046904580639
+  ],
+  "splat_radius": 0.12320092533471481,
+  "initial_view": {
+    "eye": [
+      2.7947691298965602,
+      2.9792444081676575,
+      18.064078749638412
+    ],
+    "target": [
+      -1.568590667744719,
+      -0.7201410897509049,
+      -0.9137452979576506
+    ],
+    "fov_deg": 50.0
+  },
+  "stats": {
+    "registered_images": 143,
+    "sparse_points": 6859,
+    "dense_points": 989255,
+    "mean_reprojection_error_px": 0.768,
+    "source": "castle.mp4 (143 frames @ 12 fps, 1920x1080)"
+  },
+  "credit": "\u201cCastle ruins in Germany\u201d by Ingo Zahlheimer, Wikimedia Commons, CC BY 3.0, trimmed and reconstructed."
+}

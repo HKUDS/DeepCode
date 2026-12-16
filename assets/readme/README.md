@@ -3,21 +3,23 @@
 | File | Used by | Content |
 | --- | --- | --- |
 | `overview.png` | `README.md`, `README_ZH.md` | The DeepCode framework, with what DeepCode adds highlighted: verified completion, staying on track, persistent Goals, and self-evolution (planned) |
-| `goal-loop.png` | `README.md`, `README_ZH.md` | How a Goal reaches complete: the checklist, Turns of work, the stops and the completion check |
-| `web-ui.png`, `web-ui.zh.png` | `README.md`, `README_ZH.md` | The Web client after a real Goal, with the Goal card open on its completion check |
-| `settings-models.png`, `settings-models.zh.png` | `README.md`, `README_ZH.md` | Settings → Models: model connections and the agent model |
+| `goal-loop.png` | `docs/guide/goals-and-headless.md`, `docs/guide/zh.md` | How a Goal reaches complete: the checklist, Turns of work, the stops and the completion check |
+| `deepcode-2.5.jpg` | `README.md`, `README_ZH.md` | The [DeepCode 2.5 release film](https://youtu.be/TQ77G5EGuGs) on YouTube (1:34) |
+| `deepcode-demo.jpg`, `deepcode-demo.zh.jpg` | Website video pages | The Hals castle drone shot beside the reconstructed point cloud |
+| `web-ui.png`, `web-ui.zh.png` | README Goal example and website | The Web client after a real Goal, with the Goal card open on its completion check |
+| `settings-models.png`, `settings-models.zh.png` | `docs/guide/models.md`, `docs/guide/zh.md` | Settings → Models: model connections and the agent model |
 | `stargazer-orgs.png` | `README.md`, `README_ZH.md` | Companies, universities and research institutes that people who starred DeepCode list on their GitHub profiles |
 | `framework2.png` | `docs/paper2code.md` | The Paper2Code architecture: blueprint generation, iterative coding, verification and repair |
 
-The READMEs load these images through absolute
-`raw.githubusercontent.com/HKUDS/DeepCode/main/...` URLs so they also render
-on PyPI. A new image therefore appears only after it reaches `main`.
+The release film cover uses a relative Markdown image path for local previews.
+`setup.py` converts that path to a raw GitHub URL for PyPI. Other shared
+figures already use raw GitHub URLs. Those URLs work once the files reach `main`.
 
 ## Diagrams
 
 `overview` and `goal-loop` are abstract framework figures in the style of
 `framework2.png`, drawn as SVG by `src/overview.py` and `src/goal.py` with the
-shared kit in `src/kit.py`. Both READMEs use the same English images.
+shared kit in `src/kit.py`. Both languages use the same English diagrams.
 
 ```bash
 python3 assets/readme/src/overview.py overview.html
@@ -38,6 +40,28 @@ self-reported. Names were merged and checked by hand. Every organization shown
 appears in that data, and the "2,000+ more" stays below the reviewed count. The
 counts and the script that draws the card are kept outside the repository.
 Replace the image when the numbers are refreshed.
+
+## Product demo
+
+The [English film](../../website/public/media/deepcode.mp4) and
+[Chinese film](../../website/public/media/deepcode.zh.mp4) use
+[Castle ruins in Germany](https://commons.wikimedia.org/wiki/File:Castle_ruins_in_Germany.webm)
+by Ingo Zahlheimer, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+The source was trimmed, muted, transcoded, reconstructed in 3D and edited
+with overlays and original music. The covers show the source and the
+reconstruction side by side.
+
+The development footage comes from a DeepCode 2.5.0 session using
+Qwen4-Max via DashScope. The session produced the reconstruction scripts,
+the WebGL viewer and camera poses. It reached its token budget before
+dense reconstruction completed. The published project includes follow-up
+work on rectification, filtering, presentation, mobile controls and playback.
+The 3D scene only covers the surfaces observed by the camera.
+
+The [project archive](../../website/public/media/Video-to-3D.zip) includes
+the pipeline, attribution, reproduction steps, data and viewer.
+Keep [chapter positions](../../website/src/components/Watch.astro), captions
+and the covers in sync with both one-minute edits.
 
 ## Screenshots
 

@@ -1,0 +1,211 @@
+---
+import Icon from "./Icon.astro";
+import "../styles/brand.css";
+
+interface Props { lang: "en" | "zh-CN" }
+const { lang } = Astro.props;
+const zh = lang === "zh-CN";
+const t = (en: string, cn: string) => zh ? cn : en;
+const root = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const home = root + (zh ? "zh/" : "");
+const poster = root + t("deepcode/deepcode-demo.jpg", "deepcode/deepcode-demo.zh.jpg");
+const film = root + t("media/deepcode.mp4", "media/deepcode.zh.mp4");
+const experience = root + "world/viewer/" + (zh ? "?lang=zh" : "");
+const title = t("Video to 3D World", "从一段航拍到三维世界");
+const description = t("Watch DeepCode and Qwen4-Max reconstruct a castle from one drone shot. Explore the point cloud and follow the recovered camera path.", "看 DeepCode 与 Qwen4-Max 如何从一段航拍重建古堡，亲手旋转三维点云，查看还原的相机轨迹。");
+const chapters = [
+  [0, t("One drone shot", "一段航拍")],
+  [4, t("Leave the flight path", "跳出原来的机位")],
+  [10, t("Give DeepCode a Goal", "交给 DeepCode 的任务")],
+  [15, t("Plan the reconstruction", "规划重建流程")],
+  [20, t("Recover the cameras", "还原相机轨迹")],
+  [26, t("Build the viewer", "编写三维查看器")],
+  [30, t("Explore in 3D", "自由探索三维场景")],
+  [45, t("Replay the flight", "回放原始航线")],
+] as const;
+---
+<!doctype html>
+<html lang={lang} data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title} · DeepCode</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title + " · DeepCode"} />
+    <meta property="og:image" content={new URL(poster, Astro.site)} />
+    <link rel="icon" href={root + "deepcode/logo.svg"} type="image/svg+xml" />
+    <link rel="alternate" hreflang="en" href={new URL(root + "watch/", Astro.site)} />
+    <link rel="alternate" hreflang="zh-CN" href={new URL(root + "zh/watch/", Astro.site)} />
+  </head>
+  <body>
+    <header>
+      <a href={home} class="brand"><img src={root + "deepcode/logo.svg"} alt="" width="38" height="38" />DeepCode</a>
+      <a id="language" href={root + t("zh/watch/", "watch/")} lang={zh ? "en" : "zh-CN"}>{t("中文", "English")}</a>
+      <a href={home + "#start"} class="start">{t("Get started", "快速开始")} <Icon name="arrow" /></a>
+    </header>
+    <main>
+      <div class="heading">
+        <h1>{title}</h1>
+        <div class="modes" role="group" aria-label={t("View", "展示方式")} hidden>
+          <button id="try" aria-controls="interactive">{t("Explore in 3D", "探索 3D")}</button>
+          <button id="watch" aria-controls="movie"><Icon name="play" />{t("Watch film", "观看短片")} <span>1:00</span></button>
+        </div>
+      </div>
+      <div id="interactive" hidden>
+        <iframe title={t("Hals Castle in 3D", "哈尔斯古堡三维点云")} data-src={experience} allowfullscreen></iframe>
+        <p>{t("Drag to orbit, right-drag to pan, and scroll or pinch to zoom. Turn on the camera path to see where the drone flew.", "拖动旋转，右键拖动平移，滚轮或双指缩放。打开相机轨迹，看看原来的航拍路线。")}</p>
+      </div>
+      <div class="cinema" id="movie">
+        <div class="stage">
+          <video controls playsinline preload="metadata" width="1920" height="1080" src={film} poster={poster} aria-label={title}>
+            <track kind="captions" srclang="en" label="English" src={root + "media/deepcode.en.vtt"} />
+            <track kind="captions" srclang="zh-CN" label="中文" src={root + "media/deepcode.zh.vtt"} />
+          </video>
+          <button hidden class="cover" aria-label={t("Play video", "播放视频")}><img src={poster} alt="" /></button>
+        </div>
+        <aside>
+          <h2>{t("Chapters", "章节")}</h2>
+          <ol>
+            {chapters.map(([time, label]) => (
+              <li><button data-time={time} disabled><span>{Math.floor(time / 60)}:{String(time % 60).padStart(2, "0")}</span>{label}</button></li>
+            ))}
+          </ol>
+        </aside>
+      </div>
+      <div class="resources">
+        <a class="launch" href={experience}>{t("Open 3D viewer", "单独打开三维场景")} <Icon name="external" /></a>
+        <a href={root + "media/Video-to-3D.zip"} download><Icon name="download" />{t("Project & 3D data", "下载项目和三维数据")}</a>
+        <a href={film} download><Icon name="download" />{t("Download MP4", "下载 MP4")}</a>
+      </div>
+      <p class="note">{t("DeepCode 2.5.0 and Qwen4-Max wrote the pipeline and viewer and recovered the camera poses. After the recorded run reached its token limit, we refined the stereo reconstruction and viewer. Surfaces hidden from the drone may have gaps.", "实录中，DeepCode 2.5.0 与 Qwen4-Max 编写了重建程序和查看器，并解算出相机位姿。任务达到用量上限后，我们继续优化了立体重建和查看器。镜头没拍到的地方可能有空缺。")}</p>
+      <p class="note credit"><a href="https://commons.wikimedia.org/wiki/File:Castle_ruins_in_Germany.webm">Castle ruins in Germany</a> · Ingo Zahlheimer · <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a> · {t("Trimmed and reconstructed in 3D", "素材经剪辑和三维重建")}</p>
+    </main>
+    <script>
+      const video = document.querySelector("video")!;
+      const cover = document.querySelector<HTMLButtonElement>(".cover")!;
+      const filmPanel = document.querySelector<HTMLElement>("#movie")!;
+      const livePanel = document.querySelector<HTMLElement>("#interactive")!;
+      const exhibit = livePanel.querySelector("iframe")!;
+      const watch = document.querySelector<HTMLButtonElement>("#watch")!;
+      const tryApp = document.querySelector<HTMLButtonElement>("#try")!;
+      const language = document.querySelector<HTMLAnchorElement>("#language")!;
+      const languageURL = language.href;
+      function viewFilm(film: boolean) {
+        watch.setAttribute("aria-pressed", String(film));
+        tryApp.setAttribute("aria-pressed", String(!film));
+        filmPanel.hidden = !film;
+        livePanel.hidden = film;
+        if (!film) {
+          video.pause();
+          if (!exhibit.hasAttribute("src")) exhibit.src = exhibit.dataset.src!;
+        }
+        language.href = languageURL + (film ? "?film" : "");
+      }
+      function switchView(film: boolean) {
+        viewFilm(film);
+        history.replaceState(null, "", location.pathname + (film ? "?film" : ""));
+      }
+      watch.addEventListener("click", () => {
+        switchView(true);
+        play(video.currentTime);
+      });
+      tryApp.addEventListener("click", () => switchView(false));
+      document.querySelector<HTMLElement>(".modes")!.hidden = false;
+      viewFilm(new URLSearchParams(location.search).has("film"));
+      const chapters = [...document.querySelectorAll<HTMLButtonElement>("[data-time]")];
+      function update() {
+        for (const [i, button] of chapters.entries()) {
+          const next = chapters[i + 1];
+          const current = video.currentTime >= Number(button.dataset.time) &&
+            (!next || video.currentTime < Number(next.dataset.time));
+          if (current) button.setAttribute("aria-current", "time");
+          else button.removeAttribute("aria-current");
+        }
+      }
+      function play(at: number) {
+        cover.hidden = true;
+        video.controls = true;
+        video.currentTime = at;
+        video.play().catch(() => { /* Native controls remain available. */ });
+      }
+      if (video.canPlayType("video/mp4")) {
+        cover.hidden = false;
+        video.controls = false;
+        cover.addEventListener("click", () => { play(0); video.focus(); });
+        chapters.forEach(button => {
+          button.disabled = false;
+          button.addEventListener("click", () => play(Number(button.dataset.time)));
+        });
+        video.addEventListener("timeupdate", update);
+        video.addEventListener("ended", () => {
+          cover.hidden = false;
+          video.controls = false;
+          video.currentTime = 0;
+        });
+        update();
+      }
+    </script>
+  </body>
+</html>
+
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; width: min(90%, 1230px); background: radial-gradient(ellipse at 28% 45%, #102644, transparent 64%), #060e1b; color: var(--ink); font: 1rem/1.55 var(--sans); min-height: 100vh; }
+  header, a, .resources, .heading, .modes, .modes button { display: flex; align-items: center; }
+  header { gap: 1.8rem; min-height: 80px; border-bottom: 1px solid #afcbec26; font-size: .94rem; }
+  a { color: inherit; gap: .55rem; text-decoration: none; }
+  .brand { margin-right: auto; font: 740 1.45rem var(--display); letter-spacing: -.05em; }
+  .start, a:hover, .eyebrow { color: var(--accent); }
+  a :global(svg) { width: 1.15em; height: 1.15em; }
+  [hidden] { display: none !important; }
+  main { padding-block: clamp(1.4rem,3.8vh,3rem); }
+  .heading { justify-content: space-between; flex-wrap: wrap; gap: 1.1rem; margin-bottom: 1.5rem; }
+  .modes { padding: .27rem; border: 1px solid #304763; background: #0a1628; border-radius: 3rem; }
+  .modes button { padding: .72rem 1.15rem; gap: .5rem; border-radius: 3rem; font-weight: 630; font-size: .95rem; }
+  .modes button[aria-pressed=true] { background: #adf1ff; color: #051931; }
+  .modes button[aria-pressed=false]:hover { background: #1b3352; }
+  .modes :global(svg) { width: 1rem; height: 1rem; }
+  .modes span { font: .82rem var(--mono); opacity: .85; }
+  #interactive iframe { display: block; width: 100%; height: clamp(465px, 64vh, 760px); background: #020817; border: 1px solid #2a4669; border-radius: 18px; }
+  #interactive p { font-size: .96rem; color: var(--secondary); margin: .9rem 0; }
+  h1 { margin: 0; font: 715 clamp(1.63rem,3.1vw,2.56rem)/1.2 var(--display); letter-spacing: -.038em; text-wrap: balance; }
+  .cinema { display: grid; grid-template-columns: minmax(0, 1fr) 16rem; gap: 3vw; }
+  .stage { position: relative; align-self: start; border-radius: 16px; box-shadow: 0 0 0 1px #a4d5ff38,0 16px 60px #0003; background: #050f24; }
+  video, .cover, .cover img { display: block; width: 100%; border-radius: inherit; aspect-ratio: 16/9; height: auto; }
+  button { border: none; background: none; padding: 0; font: inherit; color: inherit; }
+  button:enabled { cursor: pointer; }
+  .cover { position: absolute; inset: 0; }
+  .cover[hidden] { display: none; }
+  .cover:hover { filter: brightness(1.08); }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+  h2 { margin: 0 0 1rem; font: 680 1.23rem var(--display); letter-spacing: -.025em; }
+  ol { margin: 0; padding: 0; list-style: none; }
+  li button { display: flex; align-items: center; gap: 1.15rem; width: 100%; padding: clamp(.65rem,1.15vw,1.1rem) .85rem; border-radius: 8px; text-align: left; font-size: .96rem; }
+  li span { font: .84rem var(--mono); color: var(--secondary); }
+  li button:hover { background: #ffffff0b; }
+  [aria-current] { background: #143451; }
+  [aria-current], [aria-current] span { color: var(--accent); }
+  .resources { flex-wrap: wrap; gap: 1.5rem; margin-top: 1.65rem; font-size: .94rem; }
+  .launch { color: var(--accent); font-weight: 650; }
+  .launch:hover { text-decoration: underline; }
+  p.note { margin: 1rem 0 0; font-size: .9rem; color: var(--secondary); max-width: 58rem; }
+  p.credit { margin-top: .45rem; font-size: .84rem; }
+  p.credit a { display: inline; color: var(--accent); }
+  @media (max-width: 1040px) {
+    .cinema { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+    ol { display: grid; grid-template-columns: repeat(auto-fit,minmax(14rem,1fr)); }
+  }
+  @media (max-width: 620px) {
+    header { min-height: 64px; gap: 1rem; font-size: .86rem; }
+    .brand { font-size: 1.12rem; gap: .4rem; }
+    .brand img { width: 29px; height: 29px; }
+    .start :global(svg) { display: none; }
+    .resources { gap: 1rem; font-size: .84rem; }
+    .modes { width: 100%; }
+    .modes button { flex: 1 1 auto; justify-content: center; font-size: .85rem; padding: .6rem .38rem; gap: .32rem; }
+    .modes span { font-size: .76rem; }
+    .heading { margin-bottom: 1rem; }
+    #interactive iframe { height: clamp(365px, 57svh, 530px); border-radius: 12px; }
+    .stage { border-radius: 9px; }
+  }
+</style>

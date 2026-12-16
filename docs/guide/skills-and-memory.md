@@ -1,8 +1,16 @@
 # Teach DeepCode how you work
 
-Use project instructions for conventions DeepCode should follow every time,
-Skills for reusable task instructions, and memory for project notes you want to
-keep. You can read and edit all three as ordinary files.
+Choose where to keep information based on when DeepCode needs it. All three
+options use files you can review and edit.
+
+| What you want to keep | Where it belongs | Example |
+|---|---|---|
+| A shared convention | `AGENTS.md` in the repository | Run the test suite before submitting changes. |
+| A reusable procedure | `.agents/skills/<name>/SKILL.md` | Prepare release notes from a list of commits. |
+| A decision from a previous session | `.deepcode/memory/` in the project | Store timestamps in UTC. |
+
+Project instructions and memory can be sent to your selected model. Keep
+secrets out of these files. See [what the provider receives](security.md#what-is-sent-to-model-providers).
 
 ## Project instructions — `AGENTS.md`
 
