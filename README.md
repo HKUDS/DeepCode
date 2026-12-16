@@ -36,15 +36,6 @@ An open-source coding agent that edits code, runs tests and resumes interrupted 
 
 [![Watch DeepCode 2.5 on YouTube — Expanding the Boundaries of Creation (1:34)](assets/readme/deepcode-2.5.jpg)](https://youtu.be/TQ77G5EGuGs)
 
-[0:10 3D castle](https://youtu.be/TQ77G5EGuGs?t=10) · [0:37 Planet search](https://youtu.be/TQ77G5EGuGs?t=37) · [1:04 Drawing machine](https://youtu.be/TQ77G5EGuGs?t=64)
-
-<p>
-  <sub>Original overview</sub> &nbsp;
-  <a href="https://youtu.be/TxwBHRQoaBw" target="_blank">
-    <img src="https://img.shields.io/badge/▶️_Watch_Video-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch Video"/>
-  </a>
-</p>
-
 </div>
 
 <a id="whats-new"></a>

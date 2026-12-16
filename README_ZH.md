@@ -36,15 +36,6 @@
 
 [![在 YouTube 观看 DeepCode 2.5 发布短片（1 分 34 秒，英文字幕）](assets/readme/deepcode-2.5.jpg)](https://youtu.be/TQ77G5EGuGs)
 
-[0:10 三维古堡](https://youtu.be/TQ77G5EGuGs?t=10) · [0:37 行星搜索](https://youtu.be/TQ77G5EGuGs?t=37) · [1:04 绘图机](https://youtu.be/TQ77G5EGuGs?t=64)
-
-<p>
-  <sub>原版介绍视频</sub> &nbsp;
-  <a href="https://youtu.be/TxwBHRQoaBw" target="_blank">
-    <img src="https://img.shields.io/badge/▶️_观看视频-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch Video"/>
-  </a>
-</p>
-
 </div>
 
 <a id="最近更新"></a>
