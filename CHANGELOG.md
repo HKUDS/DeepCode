@@ -5,6 +5,18 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-16 · Website and documentation
+
+- **English and Chinese homepages.** The [website](website/README.md) includes
+  copyable setup commands, a real Goal verification report and links to all
+  four clients. It reads the version from the repository.
+- **A first task you can verify.** The [English](docs/guide/getting-started.md)
+  and [Chinese](docs/guide/zh.md) tutorials use the same Python exercise to
+  teach testing, approvals and session recovery.
+- **Easier navigation.** The READMEs link to the [guide index](docs/guide/README.md)
+  and detailed references. The site build checks local links, headings and
+  assets before deployment.
+
 ## 2026-12-15 · DeepCode v2.5.0: no `code` without `bash`, and approvals from Feishu
 
 - **No `code` tool without `bash`.** A preset that removed `read`

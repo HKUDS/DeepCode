@@ -5,6 +5,15 @@ describes where its data lives, what runs in the background, how tool access is
 controlled, and what is sent to model providers. To report a vulnerability, see
 [SECURITY.md](../../SECURITY.md).
 
+## Before your first task
+
+1. Read the [project trust rules](#project-trust) and inspect the repository's
+   [hooks](#hooks) before granting trust.
+2. Choose [Read only or Ask](#access-presets) for the work you intend to do.
+   Check the scope on each approval card.
+3. Check [what your model receives](#what-is-sent-to-model-providers).
+   Local storage and the destination of model requests are separate choices.
+
 ## Where your data lives
 
 Everything DeepCode stores is under `~/.deepcode` (or `$DEEPCODE_HOME`),
@@ -82,7 +91,7 @@ with `/permissions` in the TUI, or with `--access` on the command line.
 |---|---|
 | **Ask** | Read freely. Asks before edits, shell commands and other actions with side effects. Shell commands run in the OS sandbox, and credential files stay out of reach. |
 | **Read only** | Read and search only. Edits, shell commands and other tools with side effects are denied. |
-| **Full access** | Everything, without approvals, outside the sandbox. Use it only for work you would run yourself. |
+| **Full access** | Normal approvals and sandboxing are off. Explicit deny rules still apply. Use it only for work you would run yourself. |
 
 - An approval resumes the exact tool call that was waiting. A Session's access
   is frozen into each Turn when it is accepted; changing it affects later Turns.
@@ -231,5 +240,7 @@ Your API key is sent only to the endpoint of the connection it belongs to.
 policy applies to what it receives. With a local model (Ollama, vLLM), requests
 stay on your machine.
 
-Other network traffic happens only when you or the agent ask for it: fetching
-a model list, `web_fetch`, MCP servers, and commands the agent runs.
+Other features can make their own network requests, including model discovery,
+`web_fetch`, MCP servers and commands. If you enable [voice dictation](dictation.md)
+with a remote endpoint, that endpoint receives your recording even if you
+choose a local chat model.

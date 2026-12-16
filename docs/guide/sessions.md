@@ -25,6 +25,17 @@ deepcode --resume SESSION_ID
 Replace `SESSION_ID` with the ID shown for your conversation. Read the latest
 messages, then tell DeepCode what you want to do next.
 
+If you remember a phrase but have lost the session ID, search from a shell.
+Use a phrase from the title or transcript.
+
+```console
+deepcode session search "Greeting exercise"
+```
+
+Use the title and matching text to identify the right session, then copy
+the ID at the start of the line. Add `--limit 5` for a shorter list or
+`--json` for scripts.
+
 If the conversation is still working on a Turn, for example one you started in
 another terminal, the TUI shows what that Turn is doing now (the answer so far,
 the thinking, a tool that is running or waiting for your approval) and follows

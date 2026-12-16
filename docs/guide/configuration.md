@@ -2,8 +2,13 @@
 
 Most settings can be changed in **Settings** in Desktop and Web, with `/model`,
 `/permissions` and other commands in the TUI, or with `deepcode provider` on
-the command line. This page lists the settings that live only in the
-configuration file or in environment variables.
+the command line. Use this reference when you need to edit JSON, define a
+preset or set an environment variable.
+
+Before editing your user file, keep a backup. Merge the fields shown below
+into the existing JSON object. Replacing the entire file with one example
+can remove your other settings. After editing, run `deepcode doctor` and
+check the settings in a new session.
 
 ## Where settings live
 
@@ -12,7 +17,7 @@ DeepCode reads two JSON files and merges them:
 | Layer | File | Notes |
 |---|---|---|
 | User | `~/.deepcode/deepcode_config.json` | Created by `deepcode init`. Set `DEEPCODE_HOME` to move the whole directory. |
-| Project | `deepcode_config.json` in the project, or the nearest parent folder that has one | Overrides the user file key by key. |
+| Project | `deepcode_config.json` in the project, or the nearest parent folder that has one | Overrides allowed settings only. |
 
 A project file cannot change what belongs to you: it cannot set provider
 endpoints, headers or named connections, the `dictation` endpoint, Full
@@ -37,7 +42,7 @@ stricter of your rules and the project's decides.
 ```
 
 Model connections and their keys are managed with `deepcode provider` or in
-**Settings → AI providers**; see [Models and providers](models.md). Keys are
+**Settings → Models → AI providers**. See [Models and providers](models.md). Keys are
 kept in `~/.deepcode/credentials.json`, not in `deepcode_config.json`.
 
 ## Settings reference

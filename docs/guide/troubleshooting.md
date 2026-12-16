@@ -2,7 +2,19 @@
 
 Find the problem that matches what you are seeing below. When asking for help,
 include your DeepCode version, operating system, the command you ran, and the
-error message. Remove API keys and access links from anything you share.
+error message. Remove API keys, access links, private paths and workspace
+content from anything you share.
+
+For an initial check, run `deepcode --version` and `deepcode doctor` in
+your shell. The next step depends on which part failed.
+
+| Symptom | First check |
+|---|---|
+| The shell cannot find DeepCode | [Check the installation](#my-terminal-cannot-find-deepcode). |
+| The model cannot respond or use tools | [Test the connection](#the-wrong-model-is-selected-or-the-model-fails). |
+| The Web sign-in link expired | [Get a new link](#the-browser-will-not-connect). |
+| A task stopped making progress | [Check for an approval or a paused Goal](#a-task-is-waiting). |
+| A source build opens an old client | [Rebuild the assets](#i-updated-the-source-but-deepcode-still-uses-the-previous-version). |
 
 ## My terminal cannot find `deepcode`
 
@@ -87,6 +99,17 @@ If startup fails, read the recent logs:
 deepcode service logs --lines 100
 ```
 
+## A task is waiting
+
+Look at the latest message in the original session. If an approval is
+pending, review the requested action in that session. From another terminal,
+`deepcode approvals list` shows pending requests. Use
+`deepcode session search "part of the title"` to find a conversation.
+
+For a Goal, enter `/goal show` in the terminal UI. A restart can pause the
+Goal. If a check failed, read the output and address the cause before using
+`/goal resume`. See [limits and restarts](goals-and-headless.md#limits-interruptions-and-restarts).
+
 ## I lost the connection while DeepCode was working
 
 In the TUI, enter `/reconnect`. In Desktop/Web, use **Reconnect**; if the browser
@@ -102,8 +125,9 @@ in your conversation. For details, see [connection recovery](../WEB_CLIENT.md#re
 
 ## Desktop will not open
 
-Make sure you have installed the [Desktop app or its source dependencies](../../desktop/README.md).
-For an app installed in a custom location, run:
+The Python installation alone does not build the native app.
+Follow the [Desktop source setup](../../desktop/README.md#run-from-source).
+If you built an app in a custom location, specify its path.
 
 ```console
 deepcode desktop --app /path/to/app
