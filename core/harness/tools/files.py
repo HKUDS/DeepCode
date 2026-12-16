@@ -12,6 +12,7 @@ matching the kernel contract so a bad edit never aborts the loop.
 from __future__ import annotations
 
 import asyncio
+import heapq
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -26,6 +27,8 @@ from core.harness.tools.replace import ReplaceError, replace
 _DEFAULT_READ_LIMIT = 2000
 _MAX_LINE_CHARS = 2000
 _MAX_READ_BYTES = 256 * 1024
+_MAX_DIR_ENTRIES = 200
+_TOOL_TIMEOUT_S = 120.0
 
 
 def _resolve(workspace: str, file_path: str) -> Path:
@@ -209,6 +212,10 @@ class ReadTool(Tool):
     def read_only(self) -> bool:
         return True
 
+    @property
+    def timeout_s(self) -> float:
+        return _TOOL_TIMEOUT_S
+
     async def execute(self, **kwargs: Any) -> Any:
         file_path = kwargs.get("file_path", "")
         offset = max(1, int(kwargs.get("offset") or 1))
@@ -222,10 +229,22 @@ class ReadTool(Tool):
         if not target.exists():
             return f"Error: file not found: {file_path}"
         if target.is_dir():
-            entries = sorted(
-                p.name + ("/" if p.is_dir() else "") for p in target.iterdir()
-            )
-            return f"Directory {file_path}:\n" + "\n".join(entries)
+            total = 0
+
+            def names():
+                nonlocal total
+                for p in target.iterdir():
+                    total += 1
+                    yield p.name + ("/" if p.is_dir() else "")
+
+            entries = heapq.nsmallest(_MAX_DIR_ENTRIES, names())
+            listing = f"Directory {file_path}:\n" + "\n".join(entries)
+            if total > len(entries):
+                listing += (
+                    f"\n… ({total - len(entries)} more entries not shown; "
+                    "list a narrower path)"
+                )
+            return listing
         try:
             out, lines_seen, more, capped = _read_window(target, offset, limit)
         except OSError as exc:
@@ -296,17 +315,12 @@ class WriteTool(Tool):
             f"Overwrites an existing file. Use edit for targeted changes.{scope}"
         )
 
-    async def execute(self, **kwargs: Any) -> Any:
-        file_path = kwargs.get("file_path", "")
-        content = kwargs.get("content", "")
-        target = _resolve(self._workspace, file_path)
-        if not self._allow_outside_workspace and not _within(self._workspace, target):
-            return (
-                f"Error: refusing to write outside the workspace: {file_path}. "
-                "Writes are fenced to the workspace directory."
-            )
-        if refusal := _settings_refusal(target, file_path):
-            return refusal
+    @property
+    def timeout_s(self) -> float:
+        return _TOOL_TIMEOUT_S
+
+    def _write(self, target: Path, file_path: str, content: str) -> str | None:
+        # Disk work runs in a worker thread, not on the shared event loop.
         try:
             if self._allow_outside_workspace:
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -318,6 +332,22 @@ class WriteTool(Tool):
                     output.write(content)
         except OSError as exc:
             return f"Error: could not write {file_path}: {exc}"
+        return None
+
+    async def execute(self, **kwargs: Any) -> Any:
+        file_path = kwargs.get("file_path", "")
+        content = kwargs.get("content", "")
+        target = _resolve(self._workspace, file_path)
+        if not self._allow_outside_workspace and not _within(self._workspace, target):
+            return (
+                f"Error: refusing to write outside the workspace: {file_path}. "
+                "Writes are fenced to the workspace directory."
+            )
+        if refusal := _settings_refusal(target, file_path):
+            return refusal
+        error = await asyncio.to_thread(self._write, target, file_path, content)
+        if error is not None:
+            return error
         result = f"Wrote {len(content)} bytes to {file_path}"
         report = format_diagnostics(await self._diagnostics(str(target)))
         return f"{result}\n\n{report}" if report else result
@@ -378,20 +408,20 @@ class EditTool(Tool):
             f"for old_string to be unique, or set replace_all.{scope}"
         )
 
-    async def execute(self, **kwargs: Any) -> Any:
-        file_path = kwargs.get("file_path", "")
-        old_string = kwargs.get("old_string", "")
-        new_string = kwargs.get("new_string", "")
-        replace_all = bool(kwargs.get("replace_all", False))
+    @property
+    def timeout_s(self) -> float:
+        return _TOOL_TIMEOUT_S
 
-        target = _resolve(self._workspace, file_path)
-        if not self._allow_outside_workspace and not _within(self._workspace, target):
-            return (
-                f"Error: refusing to edit outside the workspace: {file_path}. "
-                "Edits are fenced to the workspace directory."
-            )
-        if refusal := _settings_refusal(target, file_path):
-            return refusal
+    def _apply(
+        self,
+        target: Path,
+        file_path: str,
+        old_string: str,
+        new_string: str,
+        replace_all: bool,
+    ) -> tuple[str | None, int | str]:
+        # Read + fuzzy match + write in a worker thread: a big file on a slow
+        # disk must not stall the event loop every other session shares.
         try:
             opened = (
                 target.open("r+", encoding="utf-8")
@@ -406,19 +436,42 @@ class EditTool(Tool):
                 opened.truncate()
         except FileNotFoundError:
             return (
-                f"Error: file not found: {file_path}. Use write to create a new file."
+                f"Error: file not found: {file_path}. Use write to create a new file.",
+                0,
             )
         except ReplaceError as exc:
-            return f"Error: {exc}"
+            return f"Error: {exc}", 0
         except ValueError as exc:
-            return f"Error: {exc}"
+            return f"Error: {exc}", 0
         except OSError as exc:
-            return f"Error: could not write {file_path}: {exc}"
+            return f"Error: could not write {file_path}: {exc}", 0
 
-        occurrences = 1
+        occurrences: int | str = 1
         if replace_all:
             # Report how many were changed for transparency.
             occurrences = content.count(old_string) or "multiple"
+        return None, occurrences
+
+    async def execute(self, **kwargs: Any) -> Any:
+        file_path = kwargs.get("file_path", "")
+        old_string = kwargs.get("old_string", "")
+        new_string = kwargs.get("new_string", "")
+        replace_all = bool(kwargs.get("replace_all", False))
+
+        target = _resolve(self._workspace, file_path)
+        if not self._allow_outside_workspace and not _within(self._workspace, target):
+            return (
+                f"Error: refusing to edit outside the workspace: {file_path}. "
+                "Edits are fenced to the workspace directory."
+            )
+        if refusal := _settings_refusal(target, file_path):
+            return refusal
+        error, occurrences = await asyncio.to_thread(
+            self._apply, target, file_path, old_string, new_string, replace_all
+        )
+        if error is not None:
+            return error
+
         result = f"Edited {file_path} ({occurrences} replacement(s))."
         report = format_diagnostics(await self._diagnostics(str(target)))
         return f"{result}\n\n{report}" if report else result
