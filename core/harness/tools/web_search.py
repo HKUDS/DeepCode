@@ -52,6 +52,7 @@ _USER_AGENT = (
 _MAX_RESULTS = 10
 _MAX_QUERY_CHARS = 400
 _SNIPPET_CHARS = 320
+_TOOL_TIMEOUT_S = 120.0
 
 
 class _HttpClient(Protocol):
@@ -463,6 +464,10 @@ class WebSearchTool(Tool):
     @property
     def read_only(self) -> bool:
         return True
+
+    @property
+    def timeout_s(self) -> float:
+        return _TOOL_TIMEOUT_S
 
     async def execute(self, **kwargs: Any) -> Any:
         query = " ".join(str(kwargs.get("query") or "").split())
