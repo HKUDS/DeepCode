@@ -74,6 +74,11 @@ deepcode exec "Review this change" \
 ```
 
 - `--json` emits newline-delimited JSON events for another process to consume.
+- `--json-result` alone writes one result to stdout. With `--json`, the result
+  follows the events. Look for `"type": "result"` at the top level and read
+  `status` and `exitCode`. A completed Turn also includes `finalText`,
+  `sessionId` and `turnId`. `finalText` can be null if there was no answer.
+  An error before the Turn starts can omit these fields.
 - `--transcript normal|verbose|summary` controls human-readable output only.
 - `--skill` is repeatable and selects Skills for this Turn.
 - `--resume` keeps the original Session and stored workspace unless an explicit
@@ -303,7 +308,12 @@ files are never deleted by Session deletion.
 
 ### Scripting contract
 
-- `deepcode exec` exits successfully only when its Turn settles successfully.
+- By default, `deepcode exec` waits for the Turn and exits 0 only if it completes
+  successfully.
+- With `--detach`, exit 0 means the service accepted the task. The Turn can
+  still be running. Save `threadId` and `turnId` from the JSON receipt to
+  identify it later. Even with `--json-result`, a successful submission returns
+  this receipt without waiting for a final result.
 - `deepcode loop` exits successfully only when the Goal is complete.
 - JSON output is intended for machines; human transcripts are presentation,
   not a stable parsing format.
@@ -370,6 +380,11 @@ deepcode exec "检查本次修改" \
 ```
 
 - `--json` 输出供其他程序消费的 NDJSON 事件。
+- 单独使用 `--json-result` 时，标准输出只有一个结果对象。与 `--json` 同用时，
+  结果排在事件流的最后。查找顶层带有 `"type": "result"` 的对象，读取
+  `status` 和 `exitCode`。成功完成的 Turn 还会返回 `finalText`、`sessionId`
+  和 `turnId`。没有答复时，`finalText` 可能为 null。如果在 Turn 开始前出错，
+  这些字段可能缺失。
 - `--transcript normal|verbose|summary` 只控制人类可读展示。
 - `--skill` 可以重复传入，为本 Turn 选择多个 Skills。
 - `--resume` 保留原 Session 与记录的 workspace；只有显式传入
@@ -577,7 +592,10 @@ DeepCode 会拒绝删除。删除 Session 永远不会删除项目文件。
 
 ### 脚本契约
 
-- `deepcode exec` 仅在 Turn 成功收敛时返回成功退出码。
+- 默认情况下，`deepcode exec` 等待 Turn 结束，只有成功完成才返回退出码 0。
+- 使用 `--detach` 时，退出码 0 只表示服务已接收任务，Turn 可能仍在运行。
+  保存 JSON 回执中的 `threadId` 和 `turnId`，方便之后查找任务。
+  即使同时指定 `--json-result`，提交成功后也会直接返回回执，无需等待最终结果。
 - `deepcode loop` 仅在 Goal 完成时返回成功退出码。
 - JSON 输出供程序解析；人类可读 transcript 不是稳定的机器协议。
 - Project trust 与权限档位相互独立，`--trust` 不代表
