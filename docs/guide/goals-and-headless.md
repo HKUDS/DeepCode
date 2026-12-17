@@ -179,19 +179,24 @@ From an already trusted project, select the connection/model explicitly. As in
 the first-task guide, replace `MODEL_ID` with the verified model ID:
 
 ```console
-deepcode exec "Summarize this repository's test structure without changing files" --workspace . --connection my-openrouter --model MODEL_ID --access read-only
-deepcode exec "Summarize this repository's test structure without changing files" --workspace . --connection my-openrouter --model MODEL_ID --access read-only --json | jq -r '.msg.type'
+deepcode exec "Summarize this repository's test structure without changing files" --workspace . --connection my-openrouter --model MODEL_ID --access read-only --json-result
 ```
 
-The second example requires `jq` and starts a separate task; choose one format.
-`--json` emits one JSON event per line, with the event payload under `msg` and
-its type under **`msg.type`**. Useful options include `--resume`, `--model`,
+This waits for the Turn and prints one JSON result to stdout. Check the
+command's exit code before using `finalText`. A pipeline such as
+`deepcode exec … | jq …` can hide a failed Turn if the shell reports only
+the exit code of `jq`.
+
+For live progress, add `--json`. Each event has its type under `msg.type`.
+The last line has `"type": "result"` at the top level. Use `--json` alone
+for just the events. Other options include `--resume`, `--model`,
 `--connection`, `--preset`, and repeatable `--skill`.
 
 For unattended scripts, choose permissions that let the task run without asking
 you for input. In `ask` mode, tools needing interactive approval can be denied.
-To leave a task running in the background, add `--detach` and save the returned
-IDs so you can check its progress later.
+To submit a task in the background, use `--detach`. Exit code 0 then means
+the service accepted the task. Save `threadId` and `turnId` from the
+receipt and check the Session later to see how the Turn finished.
 
 ## Persistent interval Automations
 
