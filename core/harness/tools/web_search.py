@@ -8,7 +8,8 @@ HTML engines reuse :class:`core.network.safe_http.SafeHttpClient`, so the same
 SSRF, redirect, size, and content-type protections as ``web_fetch`` apply.
 
 Engines are tried in order: DeepSeek Search (only when a key resolves),
-DuckDuckGo's HTML endpoint, then Bing's. A network that reaches one but not
+Context.dev (when ``CONTEXT_DEV_API_KEY`` is set), DuckDuckGo's HTML
+endpoint, then Bing's. A network that reaches one but not
 the other still searches (DuckDuckGo's endpoint is unreachable from some
 networks where Bing answers). Setting ``DEEPCODE_WEB_SEARCH_URL`` to a
 self-hosted page with DuckDuckGo's result markup replaces the engine list.
@@ -43,6 +44,7 @@ from core.network.safe_http import (
 _DUCKDUCKGO = "https://html.duckduckgo.com/html/"
 _BING = "https://www.bing.com/search"
 _DEEPSEEK_SEARCH = "https://api.deepseek.com/v1/tools/search"
+_CONTEXT_SEARCH = "https://api.context.dev/v1/search"
 _DEEPSEEK_QUERY_CHARS = 128
 _DEEPSEEK_TIMEOUT_SECONDS = 15.0
 _USER_AGENT = (
@@ -415,6 +417,37 @@ async def _deepseek_search(
     return _clean(parsed, limit)
 
 
+async def _context_search(
+    poster: _JsonPoster, api_key: str, query: str, limit: int
+) -> list[dict[str, str]]:
+    """Retrieve query-relevant passages from Context.dev."""
+    response = await poster.post_json(
+        _CONTEXT_SEARCH,
+        headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+        body={"query": query, "index": {"id": "web", "highlights": {}}, "limit": limit},
+    )
+    rows = response.get("results")
+    if not isinstance(rows, list):
+        raise SafeHttpError("search API returned invalid results")
+    parsed: list[dict[str, str]] = []
+    for row in rows[:limit]:
+        if not isinstance(row, dict) or not all(
+            isinstance(row.get(field), str) for field in ("title", "url")
+        ):
+            raise SafeHttpError("search API returned invalid results")
+        highlights = row.get("highlights", [])
+        if not isinstance(highlights, list) or not all(
+            isinstance(passage, str) for passage in highlights
+        ):
+            raise SafeHttpError("search API returned invalid Highlights")
+        snippet = " ".join(" ".join(highlights).split())
+        if not snippet:
+            description = row.get("description")
+            snippet = description if isinstance(description, str) else ""
+        parsed.append({"title": row["title"], "url": row["url"], "snippet": snippet})
+    return _clean(parsed, limit)
+
+
 @tool_parameters(
     {
         "type": "object",
@@ -497,6 +530,17 @@ class WebSearchTool(Tool):
                         ),
                     )
                 )
+            context_key = os.environ.get("CONTEXT_DEV_API_KEY", "").strip()
+            if context_key:
+                poster = self._search_api or _AiohttpJsonPoster()
+                engines.append(
+                    (
+                        "Context",
+                        lambda poster=poster, key=context_key: _context_search(
+                            poster, key, query, limit
+                        ),
+                    )
+                )
             engines.append(("DuckDuckGo", lambda: _duckduckgo(client, query, limit)))
             engines.append(("Bing", lambda: _bing(client, query, limit)))
         errors: list[str] = []
@@ -506,7 +550,7 @@ class WebSearchTool(Tool):
             except SafeHttpError as exc:
                 errors.append(
                     f"{name}: request failed"
-                    if name == "DeepSeek"
+                    if name in {"DeepSeek", "Context"}
                     else f"{name}: {exc}"
                 )
                 continue

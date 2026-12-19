@@ -5,6 +5,12 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-19 · Optional Context.dev search
+
+- `CONTEXT_DEV_API_KEY` adds Context.dev with Highlights to `web_search`, after
+  DeepSeek and before the HTML engines. Existing defaults and explicit custom
+  search endpoints are unchanged.
+
 ## 2026-12-16 · Website and documentation
 
 - **English and Chinese homepages.** The [website](website/README.md) includes
