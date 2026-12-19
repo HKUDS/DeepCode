@@ -328,6 +328,12 @@ class AgentRunSpec:
     # sessions stay retrievable instead of vanishing. Must never raise; a
     # failing sink is logged and swallowed.
     compaction_summary_sink: Any | None = None
+    # Optional per-run memory selection (a side-query pattern): an async
+    # callable ``(query: str) -> str | None`` that returns a rendered block of
+    # relevant memory notes, or ``None``. A host with no cheap selector leaves
+    # this unset and keeps the index-only memory preamble, with no extra model
+    # call. A failure is logged and degrades to no injection.
+    memory_selector: Any | None = None
 
     def allowed_tool_names(self) -> frozenset[str] | None:
         if self.tool_filter is None:
@@ -596,6 +602,8 @@ class AgentRunner:
         stop_hook_active = False  # C3.1: set once a Stop hook has forced a continuation
         skip_stop_check_once = False
         response_ordinal = 0
+        memory_context: str | None = None
+        memory_context_loaded = False
 
         async def record_response(
             response: LLMResponse,
@@ -749,6 +757,24 @@ class AgentRunner:
             messages_for_model = self._request_view(
                 spec, messages, iteration=current_iteration
             )
+            # Memory selection runs once per run: the query is the user's own
+            # wording, and the block is stable for the rest of the run, so the
+            # provider prefix does not churn between iterations.
+            if not memory_context_loaded and spec.memory_selector is not None:
+                memory_context_loaded = True
+                query = self._last_user_text(messages)
+                if query:
+                    try:
+                        memory_context = await spec.memory_selector(query)
+                    except Exception:  # noqa: BLE001 - optional recall must not break the turn
+                        logger.exception(
+                            "memory selector failed for {}; continuing without it",
+                            spec.session_key or "default",
+                        )
+            if memory_context:
+                messages_for_model = self._append_memory_context(
+                    messages_for_model, memory_context
+                )
             context = AgentHookContext(
                 iteration=current_iteration,
                 messages=messages,
@@ -1269,6 +1295,48 @@ class AgentRunner:
                 return self._backfill_missing_tool_results(view)
             except Exception:
                 return messages
+
+    @staticmethod
+    def _append_memory_context(
+        view: list[dict[str, Any]], block: str
+    ) -> list[dict[str, Any]]:
+        """Append recalled notes to the request's single system message.
+
+        Anthropic's converter keeps only the *last* system message, so a new
+        one would silently replace the real prompt. Appending keeps one
+        message and preserves provider prefix caching while the block itself
+        is unchanged.
+        """
+        if not block:
+            return view
+        if view and view[0].get("role") == "system":
+            first = dict(view[0])
+            first["content"] = f"{first.get('content') or ''}\n\n{block}"
+            return [first, *view[1:]]
+        return [{"role": "system", "content": block}, *view]
+
+    @staticmethod
+    def _last_user_text(messages: list[dict[str, Any]]) -> str:
+        """The most recent user-authored text, ignoring tool results."""
+        for message in reversed(messages):
+            if message.get("role") != "user":
+                continue
+            if message.get("tool_call_id") or message.get("tool_use_id"):
+                continue
+            content = message.get("content")
+            if isinstance(content, str):
+                text = content.strip()
+            elif isinstance(content, list):
+                text = "\n".join(
+                    str(block.get("text") or "")
+                    for block in content
+                    if isinstance(block, dict) and block.get("type") == "text"
+                ).strip()
+            else:
+                text = ""
+            if text:
+                return text
+        return ""
 
     async def _request_model(
         self,
