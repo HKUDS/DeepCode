@@ -2,8 +2,9 @@
 
 Claude-Code-style agents can look things up without first guessing a URL.
 When a DeepSeek credential is configured the tool asks the DeepSeek Search
-API first (structured JSON results); otherwise, or when that call fails, it
-asks a public HTML search page and returns titles, links, and snippets. The
+API first (structured JSON results); an optional Context.dev key adds
+query-relevant Highlights before the public HTML engines. Results contain
+titles, links, and snippets. The
 HTML engines reuse :class:`core.network.safe_http.SafeHttpClient`, so the same
 SSRF, redirect, size, and content-type protections as ``web_fetch`` apply.
 
@@ -421,11 +422,21 @@ async def _context_search(
     poster: _JsonPoster, api_key: str, query: str, limit: int
 ) -> list[dict[str, str]]:
     """Retrieve query-relevant passages from Context.dev."""
-    response = await poster.post_json(
-        _CONTEXT_SEARCH,
-        headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
-        body={"query": query, "index": {"id": "web", "highlights": {}}, "limit": limit},
-    )
+    try:
+        response = await poster.post_json(
+            _CONTEXT_SEARCH,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Accept": "application/json",
+            },
+            body={
+                "query": query,
+                "index": {"id": "web", "highlights": {}},
+                "limit": limit,
+            },
+        )
+    except Exception:
+        raise SafeHttpError("search API request failed") from None
     rows = response.get("results")
     if not isinstance(rows, list):
         raise SafeHttpError("search API returned invalid results")
