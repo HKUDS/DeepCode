@@ -32,8 +32,7 @@ user to defend against a relay that rewrites tool calls.
 What never reaches those children is what belongs to DeepCode itself rather
 than to the user's work: the variables DeepCode reads its own model-connection
 keys from (``OPENAI_API_KEY``, a connection's ``apiKeyEnv``, a ``${NAME}`` in
-the provider settings, ...), its ``CONTEXT_DEV_API_KEY`` search key, and
-DeepCode's own checkout and Python
+the provider settings, ...), and DeepCode's own checkout and Python
 environment (its ``PYTHONPATH`` entry, an activated venv or conda env and that
 env's ``PATH`` entries), which a client started from there passes on to the
 service and which would otherwise point the project's Python at DeepCode's.
