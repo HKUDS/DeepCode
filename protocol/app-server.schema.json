@@ -5510,6 +5510,23 @@
         "decision"
       ]
     },
+    "UserInputRespondParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "pattern": "^uin_"
+        },
+        "answer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "answer"
+      ]
+    },
     "TurnSnapshotResult": {
       "type": "object",
       "additionalProperties": false,
@@ -6797,6 +6814,9 @@
         "approval/respond": {
           "$ref": "#/$defs/ApprovalRespondParams"
         },
+        "userinput/respond": {
+          "$ref": "#/$defs/UserInputRespondParams"
+        },
         "event/replay": {
           "$ref": "#/$defs/EventReplayParams"
         },
@@ -6972,6 +6992,7 @@
         "artifact/list",
         "artifact/read",
         "approval/respond",
+        "userinput/respond",
         "event/replay",
         "file/list",
         "file/read",
@@ -7744,6 +7765,18 @@
             "approval"
           ]
         },
+        "userinput/respond": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "ok"
+          ]
+        },
         "event/replay": {
           "type": "object",
           "additionalProperties": false,
@@ -8114,6 +8147,7 @@
         "artifact/list",
         "artifact/read",
         "approval/respond",
+        "userinput/respond",
         "event/replay",
         "file/list",
         "file/read",
