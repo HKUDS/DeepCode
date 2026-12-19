@@ -1,27 +1,47 @@
 # Models and providers
 
-Connect your preferred model provider, then choose a model for each conversation.
-You can save several connections—for example, a personal API account and a local
-model server—and switch between them in TUI, Desktop, or Web.
+A **connection** saves how to reach a provider. A **model ID** selects one
+model on that connection. You can keep a cloud connection and a local one
+and switch between them in the same conversation.
+
+## Supported providers
+
+DeepCode includes templates for OpenRouter, Requesty, Opper, Forge, Amazon
+Bedrock, Anthropic, OpenAI, DeepSeek, Gemini, Zhipu AI, DashScope, MiniMax,
+Ollama and vLLM. Run `deepcode provider list` to see which are ready.
+
+For a different provider, choose **Custom** and select the API your endpoint
+supports (OpenAI Chat Completions, OpenAI Responses or Anthropic Messages).
+See [Explicit protocols and local services](#explicit-protocols-and-local-services)
+for an example.
 
 ## Configure a connection
 
-To add a connection in Desktop/Web, open **Settings → AI providers** and choose
+In Desktop or Web, open **Settings → Models**. Under **AI providers**, choose
 **Add provider**. Fill in your provider and API key, then click **Save and check**.
 
-From the terminal, this example adds OpenRouter under the name `my-openrouter`
-and lists its models:
+![Model connections in DeepCode settings](https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/settings-models.png)
+
+In a terminal, create an OpenRouter connection named `my-openrouter`. Run
+the following command on its own so you can enter the key at the prompt.
 
 ```console
 deepcode provider set my-openrouter --template openrouter --api-key
+```
+
+After the command finishes, fetch the available model IDs and check that
+your new connection appears in the list.
+
+```console
 deepcode provider models my-openrouter --refresh
 deepcode provider list
 ```
 
-Enter your API key when prompted; it will stay hidden as you type. If you keep
+Your key stays hidden as you type. If you keep
 the key in an environment variable, use `--api-key-env NAME` instead, replacing
 `NAME` with the variable's name. Your saved connections are available across
-projects on this computer.
+projects on this computer. DeepCode stores saved keys in
+[`~/.deepcode/credentials.json`](security.md#where-your-data-lives).
 
 Replace `MODEL_ID` with an exact ID in this connection's catalog:
 
@@ -38,9 +58,13 @@ When trying a new model server, you can also check streaming and tool calls:
 deepcode provider test my-openrouter --model MODEL_ID --agent
 ```
 
-This asks the model to use a small local test tool; it does not run shell commands
-or edit your files. Read the result for each check. If one is skipped, that
-capability has not been tested. These checks use your provider's API quota.
+This asks the model to use a small local test tool. It makes up to three
+model requests and uses provider quota. No shell commands or file edits
+are involved. A skipped check leaves that capability untested.
+
+If a connection appears as ready but the test fails, check the model ID
+and endpoint. A ready connection alone does not prove a model can respond.
+See [connection troubleshooting](troubleshooting.md#the-wrong-model-is-selected-or-the-model-fails).
 
 ## Select a model, then switch future Turns
 

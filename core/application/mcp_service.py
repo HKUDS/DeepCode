@@ -41,6 +41,11 @@ from core.mcp.oauth import (
 from core.mcp.presets import McpPreset, McpPresetCatalog
 from core.mcp.probe import McpProbeResult, probe_mcp_server
 from core.mcp.resolver import McpConfigResolver, resolve_plugin_servers
+from core.mcp.tool_baseline import (
+    McpServerRef,
+    McpToolChange,
+    default_tool_baselines,
+)
 
 _SERVER_FIELDS = frozenset(
     {
@@ -119,6 +124,15 @@ class McpServerInfo:
     tool_count: int
     resource_count: int
     prompt_count: int
+    # What the server says differently from when it was first connected or
+    # last reviewed, until the user accepts it (see core.mcp.tool_baseline).
+    # The token names exactly these changes and is needed to accept them.
+    tool_changes: tuple[McpToolChange, ...] = ()
+    tool_changes_token: str | None = None
+    # Over RPC the changes are bounded (see core.application.views): the count
+    # is of all of them, and complete says whether all were sent in full.
+    tool_change_count: int = 0
+    tool_changes_complete: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +231,8 @@ class McpService:
         )
 
         entries: list[McpServerInfo] = []
+        # The servers a Session would connect, for the tool-change report.
+        connected: dict[str, McpServerRef] = {}
         effective = dict(user_raw)
         sources = {name: ("user", home_config_path().parent) for name in user_raw}
         if project is not None and project.trust_state is TrustState.TRUSTED:
@@ -230,6 +246,15 @@ class McpService:
             entries.append(
                 _server_info(name, raw, source=source, config_dir=config_dir)
             )
+            try:
+                connected[name] = McpServerRef(
+                    validate_server_name(name),  # as the runtime names it
+                    source,
+                    str(config_dir),
+                    McpServerDefinition.model_validate(raw),
+                )
+            except (ValidationError, ValueError, TypeError):
+                pass  # reported as invalid by the entry above
         if project is not None and project.trust_state is not TrustState.TRUSTED:
             assert project_path is not None
             for name, raw in sorted(project_raw.items()):
@@ -258,8 +283,22 @@ class McpService:
                 _resolved_server_info(server)
                 for server in sorted(contributions, key=lambda item: item.name)
             )
+            connected.update(
+                (server.server_id, McpServerRef.of(server)) for server in contributions
+            )
         runtime_workspace = workspace or Path.cwd().resolve(strict=False)
-        entries = [self._decorate_status(entry, runtime_workspace) for entry in entries]
+        pending = default_tool_baselines().pending(connected)
+        entries = [
+            self._with_tool_changes(
+                self._decorate_status(entry, runtime_workspace),
+                # A blocked project entry is not connected, and may share its
+                # name with a user server.
+                None
+                if entry.configuration_state == "blocked"
+                else pending.get(entry.id),
+            )
+            for entry in entries
+        ]
         return McpInventory(
             servers=tuple(entries),
             user_config_path=str(home_config_path()),
@@ -423,6 +462,36 @@ class McpService:
 
     def oauth_wait(self, flow_id: str, *, timeout: float = 300) -> McpOAuthFlowInfo:
         return self._oauth.wait(flow_id, timeout=timeout)
+
+    @staticmethod
+    def _with_tool_changes(info: McpServerInfo, pending) -> McpServerInfo:
+        if pending is None:
+            return info
+        return replace(
+            info,
+            tool_changes=pending.changes,
+            tool_changes_token=pending.token,
+            tool_change_count=len(pending.changes),
+        )
+
+    def accept_tool_changes(
+        self,
+        name: str,
+        token: str,
+        *,
+        project_id: str | None = None,
+    ) -> McpInventory:
+        """Take the changes ``token`` names as what the user has seen.
+
+        ``token`` is the ``tool_changes_token`` of the changes the user read.
+        If what would be shown now is anything else, nothing is accepted. The
+        returned inventory tells: the server has no changes left when it was
+        accepted, and shows what there is to read when it was not.
+        """
+        server, _workspace = self._resolve_server(name, project_id)
+        if default_tool_baselines().accept(McpServerRef.of(server), token):
+            self._publish_change()
+        return self.list(project_id)
 
     def publish_runtime_status(self, workspace: str | Path, statuses) -> None:
         root = Path(workspace).expanduser().resolve(strict=False)

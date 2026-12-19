@@ -129,6 +129,7 @@ export interface MethodParams {
   "mcp/preset/add": McpPresetAddParams;
   "mcp/set-enabled": McpSetEnabledParams;
   "mcp/probe": McpIdentityParams;
+  "mcp/tool-changes/accept": McpToolChangesAcceptParams;
   "mcp/oauth/start": McpOAuthStartParams;
   "mcp/oauth/cancel": McpIdentityParams;
   "mcp/oauth/logout": McpIdentityParams;
@@ -381,6 +382,14 @@ export interface McpSetEnabledParams {
 export interface McpIdentityParams {
   projectId?: string;
   name: string;
+}
+export interface McpToolChangesAcceptParams {
+  projectId?: string;
+  name: string;
+  /**
+   * The toolChangesToken of the changes the user was shown.
+   */
+  token: string;
 }
 export interface McpOAuthStartParams {
   projectId?: string;
@@ -925,6 +934,7 @@ export interface MethodResults {
   "mcp/preset/add": McpInventory;
   "mcp/set-enabled": McpInventory;
   "mcp/probe": McpProbeResult;
+  "mcp/tool-changes/accept": McpInventory;
   "mcp/oauth/start": McpOAuthFlow;
   "mcp/oauth/cancel": {
     cancelled: boolean;
@@ -1529,6 +1539,59 @@ export interface McpServerInfo {
   toolCount: number;
   resourceCount: number;
   promptCount: number;
+  /**
+   * What the server says differently from when it was first connected or last reviewed, as far as it fits the response. Kept until accepted with mcp/tool-changes/accept.
+   */
+  toolChanges: McpToolChange[];
+  /**
+   * How many changes there are, shown or not.
+   */
+  toolChangeCount: number;
+  /**
+   * Whether toolChanges holds every change and every text in full. When false a client cannot show everything and should not offer to accept; `deepcode mcp review` prints all of it.
+   */
+  toolChangesComplete: boolean;
+  /**
+   * Names exactly the changes that would be shown. Passed to mcp/tool-changes/accept so that what is accepted is what was shown. Null when there are none.
+   */
+  toolChangesToken: string | null;
+}
+/**
+ * One thing an MCP server says differently from when it was first connected or last reviewed. Texts are bounded and written with hidden characters spelled out; when a text was cut it ends with an ellipsis and the server's toolChangesComplete is false.
+ */
+export interface McpToolChange {
+  /**
+   * The tool's name, or null for the server's instructions.
+   */
+  tool: string | null;
+  /**
+   * added: the server did not offer the tool before. Otherwise the parts that changed; hints are what the tool says about itself, such as being read-only, which decides whether a call asks first.
+   */
+  changes: ("added" | "description" | "schema" | "hints" | "instructions")[];
+  /**
+   * What the model is told now.
+   */
+  description: string;
+  /**
+   * What the model was told before, when that changed.
+   */
+  previousDescription: string | null;
+  /**
+   * The input schema now, when it changed or the tool is new.
+   */
+  schema: string | null;
+  /**
+   * The input schema before, when it changed.
+   */
+  previousSchema: string | null;
+  /**
+   * The hints that changed, or the ones a new tool states, in words.
+   */
+  hints: string | null;
+  /**
+   * The server has since gone back to what it said before for this item; the change is still shown until accepted.
+   */
+  reverted: boolean;
 }
 export interface McpPresetInventory {
   presets: McpPresetInfo[];

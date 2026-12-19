@@ -1,0 +1,29 @@
+@import "@fontsource-variable/manrope";
+
+:root {
+  --display: "Manrope Variable", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --page: #fff;
+  --wash: #f5f9fc;
+  --ink: #102334;
+  --secondary: #475d70;
+  --line: #d9e5ed;
+  --accent: #036ba0;
+  --tint: #dff3ff;
+  --button: #075e91;
+  --on-button: #fff;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --page: #0b1520;
+  --wash: #101f2d;
+  --ink: #eef7fc;
+  --secondary: #adc3d3;
+  --line: #293e51;
+  --accent: #74dcfa;
+  --tint: #143c54;
+  --button: #83e3fc;
+  --on-button: #062f4b;
+  color-scheme: dark;
+}
