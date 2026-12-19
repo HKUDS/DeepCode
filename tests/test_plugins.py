@@ -420,8 +420,11 @@ async def test_plugin_mcp_runs_through_generic_runtime_with_private_data(
             if isinstance((tool := tools.get(name)), McpToolAdapter)
             and tool.identity.raw_name == "read_value"
         )
-        assert str(await read.execute(name="PLUGIN_ROOT")) == str(root.resolve())
-        assert str(await read.execute(name="PLUGIN_DATA")) == str(server.plugin_data)
+        root_text = str(await read.execute(name="PLUGIN_ROOT"))
+        data_text = str(await read.execute(name="PLUGIN_DATA"))
+        assert str(root.resolve()) in root_text
+        assert str(server.plugin_data) in data_text
+        assert root_text.startswith("<untrusted-data>")
 
         skill_runtime = skill_hosts.new_runtime(workspace)
         review = skill_runtime.catalog().get_active("plugin-review")
