@@ -9,6 +9,7 @@ workspace fence and per-turn checkpoint as the other file tools.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
@@ -28,6 +29,7 @@ from core.harness.tools.files import (
 
 _MODES = ("replace", "insert", "delete")
 _CELL_TYPES = ("code", "markdown")
+_TOOL_TIMEOUT_S = 120.0
 
 
 def _source_lines(source: Any) -> list[str]:
@@ -134,7 +136,16 @@ class NotebookEditTool(Tool):
     def read_only(self) -> bool:
         return False
 
+    @property
+    def timeout_s(self) -> float:
+        return _TOOL_TIMEOUT_S
+
     async def execute(self, **kwargs: Any) -> Any:
+        # Reading, editing and atomically replacing a notebook is disk work;
+        # keep it off the event loop every session shares.
+        return await asyncio.to_thread(self._execute_sync, kwargs)
+
+    def _execute_sync(self, kwargs: dict[str, Any]) -> Any:
         notebook_path = str(kwargs.get("notebook_path") or "").strip()
         if not notebook_path:
             return "Error: notebook_path is required."

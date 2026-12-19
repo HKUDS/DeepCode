@@ -20,6 +20,7 @@ from core.network.safe_http import (
 )
 
 MAX_FETCH_CHARACTERS = 100_000
+_TOOL_TIMEOUT_S = 60.0
 
 
 class _HttpClient(Protocol):
@@ -163,6 +164,10 @@ class WebFetchTool(Tool):
     @property
     def read_only(self) -> bool:
         return True
+
+    @property
+    def timeout_s(self) -> float:
+        return _TOOL_TIMEOUT_S
 
     def presentation_detail(self, arguments: dict[str, Any]) -> str | None:
         raw_url = arguments.get("url")
