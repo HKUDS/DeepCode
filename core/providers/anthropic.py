@@ -10,7 +10,9 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import json_repair
+from loguru import logger
 
+from core.harness.redaction import redact_messages
 from core.observability import log_llm_call
 from core.providers.base import (
     LLMProvider,
@@ -545,8 +547,18 @@ class AnthropicProvider(LLMProvider):
     ) -> dict[str, Any]:
         self.validate_request_capabilities(messages, tools)
         model_name = self._strip_prefix(model or self.default_model)
+        # Redact before the split into system + messages, so both halves are
+        # covered by one pass. The stored transcript is untouched; only the
+        # copy that leaves the process is rewritten.
+        redacted_messages, redaction_hits = redact_messages(messages)
+        if redaction_hits:
+            logger.debug(
+                "redacted {} credential pattern(s) from the outbound request: {}",
+                len(redaction_hits),
+                ", ".join(sorted({hit.rule for hit in redaction_hits})),
+            )
         system, anthropic_msgs = self._convert_messages(
-            self._sanitize_empty_content(messages)
+            self._sanitize_empty_content(redacted_messages)
         )
         anthropic_tools = self._convert_tools(tools)
 
