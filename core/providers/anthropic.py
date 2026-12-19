@@ -773,6 +773,7 @@ class AnthropicProvider(LLMProvider):
         tool_choice: str | dict[str, Any] | None = None,
         on_content_delta: Callable[[str], Awaitable[None]] | None = None,
         on_reasoning_delta: ReasoningDeltaCallback | None = None,
+        on_tool_call_ready: Callable[[Any], Awaitable[None]] | None = None,
     ) -> LLMResponse:
         model_name = self._strip_prefix(model or self.default_model)
         effort = normalize_reasoning_effort(reasoning_effort)
@@ -816,6 +817,9 @@ class AnthropicProvider(LLMProvider):
                 response,
                 expose_reasoning_summary=summarized_thinking,
             )
+            if on_tool_call_ready is not None:
+                for tool_call in result.tool_calls:
+                    await on_tool_call_ready(tool_call)
             return result
         except StreamIdleTimeoutError:
             result = LLMResponse(
