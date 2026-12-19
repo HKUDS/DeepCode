@@ -1169,15 +1169,17 @@ def _resolve_env_refs(value: Any, *, path: str = "") -> Any:
 
 
 def credential_variables() -> set[str]:
-    """Environment variables DeepCode's own model credentials are read from.
+    """Environment variables DeepCode reads its own provider credentials from.
 
-    Each provider template's variable (``OPENAI_API_KEY`` ...), plus every
+    Each provider template's variable (``OPENAI_API_KEY`` ...), the optional
+    Context.dev search key, plus every
     ``apiKeyEnv`` and every ``${NAME}`` under ``providers`` and ``dictation``
     in the layers :func:`load_config` merges. The raw files are read, so a
     reference to an unset variable — which makes :func:`load_config` fail —
     does not hide the others. An unreadable layer contributes nothing.
     """
     names = {spec.env_key for spec in PROVIDERS if spec.env_key}
+    names.add("CONTEXT_DEV_API_KEY")
 
     def collect(value: Any, key: str = "") -> None:
         if isinstance(value, dict):
