@@ -32,7 +32,9 @@ Evaluation precedence (first decisive wins):
   4. explicit rule match (last-wins per command/path) → its action. A
      project's rules are matched apart from the user's, and the stricter of
      the two results applies.
-  5. mode default for unmatched commands/paths; where that default is
+  5. an optional site command policy, for shell tools: ``forbid`` → DENY,
+     ``prompt`` → ASK where the steps above did not already ask or deny
+  6. mode default for unmatched commands/paths; where that default is
      ``allow``, an optional risk evaluator may raise it to ``ask`` (never
      the other way)
 """
@@ -44,7 +46,7 @@ import os
 import re
 import shlex
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -56,7 +58,14 @@ from core.domain.execution_security import (
     ExecutionPermissionRuleSource,
     normalize_permission_rules,
 )
+from core.harness.exec_policy import FORBID, PROMPT
 from core.harness.risk_evaluator import RiskEvaluator
+
+
+# What a site command policy decides for the argv words of one simple
+# command: ``(FORBID, reason)``, ``(PROMPT, reason)`` or ``None`` (see
+# :func:`core.harness.exec_policy.words_decision`).
+CommandPolicy = Callable[[Sequence[str]], "tuple[str, str] | None"]
 
 
 class PermissionDecision(str, Enum):
@@ -526,6 +535,10 @@ def _shell_words(command: str) -> list[str]:
     return _SHELL_WORD_RE.findall(command)
 
 
+# What stands in a command for a substitution taken out of it.
+_SUBSTITUTION_MARK = "__substitution__"
+
+
 def _mask_command_substitutions(command: str) -> tuple[str, list[str]]:
     """Keep executable substitutions, leaving single-quoted text literal."""
     masked: list[str] = []
@@ -566,7 +579,7 @@ def _mask_command_substitutions(command: str) -> tuple[str, list[str]]:
                 end += 1
             if level == 0:
                 nested.append(command[start : end - 1])
-                masked.append("__substitution__")
+                masked.append(_SUBSTITUTION_MARK)
                 index = end
                 continue
         if quote != "'" and char == "`":
@@ -580,7 +593,7 @@ def _mask_command_substitutions(command: str) -> tuple[str, list[str]]:
                     end += 1
             if end < len(command):
                 nested.append(command[index + 1 : end])
-                masked.append("__substitution__")
+                masked.append(_SUBSTITUTION_MARK)
                 index = end + 1
                 continue
         masked.append(char)
@@ -844,6 +857,96 @@ def is_shell_tool(tool_name: str) -> bool:
     return _is_shell_tool(tool_name)
 
 
+def command_policy_opinion(
+    command_forms: Iterable[set[str]], policy: CommandPolicy
+) -> tuple[str, str] | None:
+    """The strictest thing a site policy says about the commands of a line.
+
+    ``command_forms`` is what :func:`_command_rule_forms` gives: every command
+    of the line, in each spelling a permission rule would match (with and
+    without the program's folder), so ``cd build && terraform apply`` and
+    ``/usr/bin/terraform apply`` are both seen as ``terraform apply``. The
+    policy is handed each as words split at spaces: the forms are already
+    unquoted, and splitting them by the shell's rules again would fail on an
+    apostrophe in an argument. The policy reads them without the quote
+    characters a line the shell's rules could not split still has on them
+    (:func:`core.harness.exec_policy.command_words`). ``(FORBID, reason)`` for
+    a forbidden command, ``(PROMPT, reason)`` for one the policy wants
+    confirmed, else ``None``.
+
+    Failures are contained and fail closed, like the risk evaluator: a policy
+    that raises or answers with something else yields a ``PROMPT``.
+    """
+
+    ask: str | None = None
+    for forms in command_forms:
+        for form in sorted(forms):
+            # A substitution glued to a word (``delete$(…)``) is whatever
+            # it prints, which may be nothing: the word is read without it.
+            words = tuple(word.split(_SUBSTITUTION_MARK, 1)[0] for word in form.split())
+            try:
+                opinion = policy(words)
+                trimmed = _without_pattern_sign(words)
+                if opinion is None and trimmed:
+                    opinion = policy(trimmed)
+            except Exception as exc:  # noqa: BLE001 - a site policy must never crash the gate
+                opinion = (
+                    PROMPT,
+                    f"The command policy could not be asked ({type(exc).__name__}), "
+                    "so this asks first.",
+                )
+            if opinion is None:
+                continue
+            if (
+                not isinstance(opinion, tuple)
+                or len(opinion) != 2
+                or opinion[0] not in (FORBID, PROMPT)
+                or not isinstance(opinion[1], str)
+            ):
+                opinion = (
+                    PROMPT,
+                    "The command policy gave an answer that cannot be used, "
+                    "so this asks first.",
+                )
+            kind, why = opinion
+            if kind == FORBID:
+                return FORBID, why
+            ask = ask or why
+    return (PROMPT, ask) if ask is not None else None
+
+
+def _without_pattern_sign(words: tuple[str, ...]) -> tuple[str, ...]:
+    """``words`` with a ``@``, ``+`` or ``!`` taken off the end of the last one.
+
+    ``delete@(…)`` is a file-name pattern where bash's extended patterns are
+    on, and can reach the program as ``delete``. The parenthesis ended the
+    command for the parser here, which leaves ``delete@`` as its last word.
+    Nothing when the last word does not end that way.
+    """
+
+    if not words or words[-1][-1:] not in ("@", "+", "!"):
+        return ()
+    return (*words[:-1], words[-1][:-1])
+
+
+def shell_command_policy_opinion(
+    command: str, policy: CommandPolicy
+) -> tuple[str, str] | None:
+    """:func:`command_policy_opinion` for a shell command line."""
+
+    return command_policy_opinion(_command_rule_forms(command), policy)
+
+
+def evaluated_command(tool_name: str, arguments: Mapping[str, object]) -> str:
+    """The text the engine reads as a shell call's command.
+
+    For code that has to judge a call the way the engine did, such as the
+    scope of an approval the engine asked for.
+    """
+
+    return PermissionEngine._argument_string(tool_name, arguments)
+
+
 # Tools whose only effect is changing files: DeepCode's own, and the names
 # file-editing MCP servers commonly use.
 _FILE_EDIT_TOOL_NAMES = ("write", "edit", "apply_patch", "notebook_edit")
@@ -910,9 +1013,17 @@ class PermissionEngine:
         turn the ask into a deny nobody can answer, and Full Access runs
         commands outside the sandbox anyway — a shell command can write the
         same file. Everywhere else a hook write keeps asking.
+    command_policy:
+        Optional site policy for shell commands, asked about each command of
+        a line. It can only make the decision stricter: ``forbid`` denies the
+        call, and ``prompt`` turns an ``allow`` into ``ask`` (and so into a
+        deny where nobody can be asked). Off by default (``None``); the
+        policy layer wires in the operator's policy file when
+        ``DEEPCODE_EXEC_POLICY`` names one. A policy that raises fails closed
+        to ``ask``.
     risk_evaluator:
         Optional, strictness-only advisor. When set, it runs *only* on calls
-        the mode default (step 4) would allow and may turn that ``allow`` into
+        the mode default (step 6) would allow and may turn that ``allow`` into
         ``ask``; it can never loosen a ``deny``, override a rule, or touch the
         sensitive-path / read-only boundaries. Off by default (``None``); this
         module never reads the environment — the policy layer
@@ -931,6 +1042,7 @@ class PermissionEngine:
     enforce_read_only: bool = False
     bypass_origin_approval: bool = False
     protect_hook_configs: bool = True
+    command_policy: CommandPolicy | None = None
     risk_evaluator: RiskEvaluator | None = None
 
     def is_read_only(self, tool_name: str) -> bool:
@@ -1215,6 +1327,7 @@ class PermissionEngine:
         decision = PermissionDecision.ALLOW
         reason = default_reason
         used_default = False
+        decided_by_rule = False
         for forms, is_path in probes:
             matched: PermissionRule | None = None
             project_rule: PermissionRule | None = None
@@ -1264,17 +1377,29 @@ class PermissionEngine:
             if priority[action] > priority[decision] or (
                 priority[action] == priority[decision] and by_rule
             ):
-                decision, reason = action, item_reason
+                decision, reason, decided_by_rule = action, item_reason, by_rule
 
         if decision is PermissionDecision.DENY:
             return self._apply_approval_policy(decision, reason)
+        policy_ask: str | None = None
+        if self.command_policy is not None and _is_shell_tool(tool_name):
+            opinion = self._command_policy_opinion(probes)
+            if opinion is not None and opinion[0] is PermissionDecision.DENY:
+                return opinion
+            policy_ask = opinion[1] if opinion is not None else None
         if symlink_alias is not None:
             return self._apply_approval_policy(
                 PermissionDecision.ASK,
                 self._alias_reason(symlink_alias),
             )
         if decision is PermissionDecision.ASK:
+            # The access mode would ask anyway; the policy's reason says more
+            # than "a command needs approval". A rule's own reason is kept.
+            if policy_ask is not None and not decided_by_rule:
+                reason = policy_ask
             return self._apply_approval_policy(decision, reason)
+        if policy_ask is not None:
+            return self._apply_approval_policy(PermissionDecision.ASK, policy_ask)
         if hook_config is not None:
             return self._apply_approval_policy(
                 PermissionDecision.ASK,
@@ -1287,6 +1412,24 @@ class PermissionEngine:
             return self._mode_default_allow(tool_name, arguments, reason)
         return self._apply_approval_policy(decision, reason)
 
+    def _command_policy_opinion(
+        self, probes: list[tuple[set[str], bool]]
+    ) -> tuple[PermissionDecision, str] | None:
+        """What the site policy says about a shell call: deny, ask or nothing."""
+
+        assert self.command_policy is not None
+        # A shell tool's probes are its commands, none of them a path.
+        opinion = command_policy_opinion(
+            (forms for forms, _is_path in probes), self.command_policy
+        )
+        if opinion is None:
+            return None
+        kind, why = opinion
+        return (
+            PermissionDecision.DENY if kind == FORBID else PermissionDecision.ASK,
+            why,
+        )
+
     def _mode_default_allow(
         self,
         tool_name: str,
@@ -1298,7 +1441,7 @@ class PermissionEngine:
         """Return the mode-default ``allow``, after an optional risk second look.
 
         This is the single place the strictness-only risk evaluator plugs in:
-        a call that the mode default (step 4) would allow is offered to the
+        a call that the mode default (step 6) would allow is offered to the
         evaluator, which may raise it to ``ask`` (and thence to ``deny`` under a
         ``never`` approval policy, via :meth:`_apply_approval_policy`). The
         sensitive-path denylist, the read-only upper bound, and explicit rules
@@ -1421,11 +1564,12 @@ def make_engine(
     protect_sensitive_paths: bool = True,
     enforce_read_only: bool = False,
     risk_evaluator: RiskEvaluator | None = None,
+    command_policy: CommandPolicy | None = None,
 ) -> PermissionEngine:
     """Convenience constructor from loosely-typed inputs (config/CLI).
 
-    ``risk_evaluator`` is used only when passed explicitly; the environment is
-    never consulted here.
+    ``risk_evaluator`` and ``command_policy`` are used only when passed
+    explicitly; the environment is never consulted here.
     """
     resolved_mode = mode if isinstance(mode, PermissionMode) else PermissionMode(mode)
     return PermissionEngine(
@@ -1437,4 +1581,5 @@ def make_engine(
         protect_sensitive_paths=protect_sensitive_paths,
         enforce_read_only=enforce_read_only,
         risk_evaluator=risk_evaluator,
+        command_policy=command_policy,
     )

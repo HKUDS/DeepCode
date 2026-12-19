@@ -24,6 +24,7 @@ from core.harness.agents.control import (
     AgentControl,
     AgentLimitError,
 )
+from core.harness.tools.shell import NEEDS_BASH
 
 
 def _parse_fork_turns(value: Any) -> str | int:
@@ -164,6 +165,23 @@ class SpawnAgentTool(Tool):
                     "sub-agent of capabilities it needs. Available: "
                     f"{', '.join(sorted(known_tools))}."
                 )
+        if tools and "bash" not in tools:
+            orphaned = sorted(NEEDS_BASH.intersection(str(t) for t in tools))
+            if orphaned:
+                return (
+                    f"Error: 'tools' lists {', '.join(orphaned)} without bash. "
+                    "Add bash to the list, or leave out what needs it."
+                )
+        if (
+            backend != NATIVE_BACKEND
+            and known_tools is not None
+            and "bash" not in known_tools
+        ):
+            # An external agent is a program with a shell of its own.
+            return (
+                f"Error: the {backend} backend runs commands of its own, and "
+                "this Session has no bash tool. Use the native backend."
+            )
         if backend == NATIVE_BACKEND and tools is None and known_tools is not None:
             tools = sorted(known_tools)
         output_schema = kwargs.get("output_schema")

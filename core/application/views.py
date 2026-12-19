@@ -20,6 +20,7 @@ from core.domain.thread import Thread
 from core.domain.thread_goal import GoalCheck, GoalOutcome, ThreadGoal
 from core.domain.turn import Turn
 from core.domain.workflow import WorkflowRun
+from core.mcp.tool_baseline import visible_text
 
 if TYPE_CHECKING:
     from core.application.project_service import DirectoryListing
@@ -233,7 +234,7 @@ def hook_discovery_view(discovery) -> dict[str, Any]:
     }
 
 
-def mcp_server_view(server) -> dict[str, Any]:
+def mcp_server_view(server, *, text_budget: list[int] | None = None) -> dict[str, Any]:
     return {
         "id": server.id,
         "name": server.name,
@@ -273,12 +274,72 @@ def mcp_server_view(server) -> dict[str, Any]:
         "toolCount": server.tool_count,
         "resourceCount": server.resource_count,
         "promptCount": server.prompt_count,
+        **_tool_changes_view(server, text_budget),
+    }
+
+
+# A server decides how many tools it changes and how long their texts are, so
+# what is sent to a client is bounded: a response must fit the RPC limit
+# whatever a server does. What does not fit is left out and said to be left
+# out; ``deepcode mcp review`` prints everything.
+_TOOL_CHANGES_SHOWN = 20
+_TOOL_CHANGE_TEXT_SHOWN = 4_000
+_TOOL_CHANGE_TEXT_BUDGET = 60_000
+
+
+def _tool_changes_view(server, text_budget: list[int] | None) -> dict[str, Any]:
+    """A server's unaccepted changes as far as they fit.
+
+    ``text_budget`` is the characters still available, shared by the servers
+    of one response. ``toolChangesComplete`` is false when a change or part
+    of a text was left out: a client then cannot show everything, so it does
+    not offer to accept.
+    """
+    budget = text_budget if text_budget is not None else [_TOOL_CHANGE_TEXT_BUDGET]
+    shown: list[dict[str, Any]] = []
+    complete = True
+    for change in server.tool_changes:
+        texts = {
+            "tool": change.tool,
+            "description": change.description,
+            "previousDescription": change.previous_description,
+            "schema": change.schema,
+            "previousSchema": change.previous_schema,
+        }
+        item: dict[str, Any] = {
+            "changes": list(change.changes),
+            "hints": change.hints,
+            "reverted": change.reverted,
+        }
+        size = 0
+        for key, text in texts.items():
+            visible = None if text is None else visible_text(text)
+            limit = 200 if key == "tool" else _TOOL_CHANGE_TEXT_SHOWN
+            if visible is not None and len(visible) > limit:
+                visible = f"{visible[:limit]} …"
+                complete = False
+            item[key] = visible
+            size += len(visible or "")
+        if len(shown) >= _TOOL_CHANGES_SHOWN or size > budget[0]:
+            complete = False
+            break
+        budget[0] -= size
+        shown.append(item)
+    return {
+        "toolChanges": shown,
+        "toolChangeCount": server.tool_change_count,
+        "toolChangesComplete": complete and server.tool_changes_complete,
+        "toolChangesToken": server.tool_changes_token,
     }
 
 
 def mcp_inventory_view(inventory) -> dict[str, Any]:
+    text_budget = [_TOOL_CHANGE_TEXT_BUDGET]
     return {
-        "servers": [mcp_server_view(server) for server in inventory.servers],
+        "servers": [
+            mcp_server_view(server, text_budget=text_budget)
+            for server in inventory.servers
+        ],
         "userConfigPath": inventory.user_config_path,
         "projectConfigPath": inventory.project_config_path,
     }
