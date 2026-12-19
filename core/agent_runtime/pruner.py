@@ -26,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-PRUNE_MARKER = "\n\n[... tool result middle pruned ...]\n\n"
+PRUNE_MARKER = "\n\n[... middle pruned; see recall_tool_result ...]\n\n"
 
 
 @dataclass(frozen=True, slots=True)

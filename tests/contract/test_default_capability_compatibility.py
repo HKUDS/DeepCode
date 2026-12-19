@@ -74,6 +74,12 @@ _DEFAULT_TOOL_PARAMETERS = {
         "content": ("string", False),
         "kind": ("string", False),
     },
+    "recall_tool_result": {
+        "path": ("string", True),
+        "offset": ("integer", False),
+        "limit": ("integer", False),
+        "max_chars": ("integer", False),
+    },
     "update_plan": {
         "explanation": ("string", False),
         "plan": ("array", True),
