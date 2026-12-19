@@ -17,6 +17,9 @@ was granted earlier in the Session:
   as ``sudo`` or ``xargs``, a leading ``VAR=value``, ``python -c`` — is keyed
   by its exact text, and a line the parser cannot follow (command
   substitution, here-documents, ``for``/``if`` blocks) by the whole line.
+  So is a line the site's command policy asks about: the policy's question
+  is about that command, and an earlier answer for the program is not one
+  for it.
 * **File edits** (write, edit, apply_patch) — "edits in this workspace":
   one key for the workspace, whichever edit tool asks. A path outside the
   workspace is keyed by that exact path.
@@ -36,9 +39,12 @@ import shlex
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from core.harness import exec_policy
 from core.harness.permissions import (
+    evaluated_command,
     is_file_edit_tool,
     is_shell_tool,
+    shell_command_policy_opinion,
     shell_command_symlink_alias,
 )
 
@@ -285,17 +291,52 @@ def session_scope(
     arguments = arguments or {}
     if is_shell_tool(tool_name):
         text = _command_text(arguments)
+        whole: tuple[str, ...] = (_EXACT + text.strip(),)
         if shell_command_symlink_alias(text, workspace) is not None:
             # A word that reaches a protected file through a link: an earlier
             # "always allow `cp …`" must not cover it, and answering this one
             # covers only this exact line.
-            keys: tuple[str, ...] = (_EXACT + text.strip(),)
+            keys = whole
         else:
             keys = command_keys(text)
+            # The same for a line the site's command policy asks about. One
+            # already keyed by its whole text needs no second look.
+            engine_text = evaluated_command(tool_name, arguments)
+            if (keys != whole or not text.strip()) and _command_policy_speaks(
+                {text, engine_text}
+            ):
+                keys = (_EXACT + (text.strip() or engine_text.strip()),)
         return SessionScope(tool_name, keys, _command_target(keys))
     if is_file_edit_tool(tool_name):
         return _edit_scope(tool_name, arguments, workspace)
     return SessionScope(tool_name, (), f"`{tool_name}`")
+
+
+# A line longer than this, or one with a substitution in it, is not parsed a
+# second time while its approval is being written (the database is held for
+# that, and such a line can take seconds): where a command policy is named,
+# it is keyed by its text.
+_LONG_LINE_CHARS = 20_000
+
+
+def _command_policy_speaks(readings: set[str]) -> bool:
+    """Whether the site's command policy forbids or asks about a shell call.
+
+    ``readings`` are the call's command as this module reads it and as the
+    permission engine read it when it asked: the two differ for a command
+    given as a list, and a grant must not cover what the engine asked about.
+    """
+
+    policy = exec_policy.active_command_policy()
+    if policy is None:
+        return False
+    return any(
+        len(reading) > _LONG_LINE_CHARS
+        or any(marker in reading for marker in _OPAQUE)
+        or shell_command_policy_opinion(reading, policy) is not None
+        for reading in readings
+        if reading.strip()
+    )
 
 
 def requested_session_target(request: Mapping[str, object]) -> str:

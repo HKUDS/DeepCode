@@ -1012,7 +1012,7 @@ def screen_all(
 ) -> str | None:
     """Run every screen and return the first reason, or ``None``.
 
-    A user policy (:mod:`core.harness.exec_policy`, opt-in via
+    A site policy (:mod:`core.harness.exec_policy`, opt-in via
     ``DEEPCODE_EXEC_POLICY``) speaks first so a site-specific ``forbid`` is
     reported with its own justification rather than the generic screen text.
     Policy can only *add* a block: a policy ``allow`` never suppresses the

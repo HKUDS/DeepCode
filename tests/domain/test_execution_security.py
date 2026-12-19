@@ -8,10 +8,12 @@ from core.domain.execution_security import (
     ExecutionAccessPreset,
     ExecutionPermissionRuleAction,
     ExecutionPermissionRuleSnapshot,
+    ExecutionPermissionRuleSource,
     ExecutionSecurityProfile,
     FilesystemScope,
     normalize_permission_rules,
     parse_access_preset_override,
+    project_permission_rules,
 )
 
 
@@ -117,6 +119,43 @@ def test_permission_rules_are_normalized_ordered_and_frozen_in_profile() -> None
         permission_rules=rules,
     )
     assert ExecutionSecurityProfile.from_dict(profile.to_dict()) == profile
+
+
+def test_project_rules_are_marked_as_the_projects() -> None:
+    rules = project_permission_rules({"bash": {"git push *": "ask", "*": "allow"}})
+
+    assert rules == (
+        ExecutionPermissionRuleSnapshot(
+            permission="bash",
+            pattern="*",
+            action=ExecutionPermissionRuleAction.ALLOW,
+            source=ExecutionPermissionRuleSource.PROJECT,
+        ),
+        ExecutionPermissionRuleSnapshot(
+            permission="bash",
+            pattern="git push *",
+            action=ExecutionPermissionRuleAction.ASK,
+            source=ExecutionPermissionRuleSource.PROJECT,
+        ),
+    )
+    assert [rule.to_dict().get("source") for rule in rules] == ["project", "project"]
+    profile = ExecutionSecurityProfile.for_preset(
+        ExecutionAccessPreset.ASK,
+        permission_rules=normalize_permission_rules({"bash": "ask"}) + rules,
+    )
+    assert ExecutionSecurityProfile.from_dict(profile.to_dict()) == profile
+
+
+def test_a_user_rule_is_serialized_as_before_and_read_without_a_source() -> None:
+    rule = normalize_permission_rules({"bash": "ask"})[0]
+
+    assert rule.to_dict() == {"permission": "bash", "pattern": "*", "action": "ask"}
+    assert ExecutionPermissionRuleSnapshot.from_dict(rule.to_dict()) == rule
+    assert rule.source is ExecutionPermissionRuleSource.USER
+    assert (
+        ExecutionPermissionRuleSnapshot.from_dict({**rule.to_dict(), "source": "repo"})
+        is None
+    )
 
 
 def test_old_serialized_profile_without_rules_remains_compatible() -> None:

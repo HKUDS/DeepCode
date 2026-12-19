@@ -1,0 +1,76 @@
+---
+const { logo } = Astro.props;
+const traces = [
+  "M140 197h-92l-37-37h-90", "M140 175H60L10 125h-32",
+  "M140 153H76l-35-35V85", "M140 131H90L65 106V49",
+  "M140 109H100L84 93V56L54 26V-75", "M140 87h-27L62 36",
+];
+---
+<svg class="circuit" viewBox="0 0 660 530" fill="none" aria-hidden="true">
+  <defs>
+    <linearGradient id="edge">
+      <stop stop-color="#a4d8eb"/><stop offset=".24" stop-color="#ecfbff"/>
+      <stop offset=".48" stop-color="#cdeaf9"/><stop offset=".52" stop-color="#8bbdd7"/>
+      <stop offset=".8" stop-color="#b0ddf1"/><stop offset="1" stop-color="#669fbd"/>
+    </linearGradient>
+    <linearGradient id="cap" x2=".6" y2="1">
+      <stop stop-color="white"/><stop offset=".65" stop-color="#f4fbff"/><stop offset="1" stop-color="#d8f1ff"/>
+    </linearGradient>
+    <linearGradient id="silicon" x2=".7" y2="1">
+      <stop stop-color="#17dbe3"/><stop offset=".52" stop-color="#028bc9"/><stop offset="1" stop-color="#0159a1"/>
+    </linearGradient>
+    <linearGradient id="rim">
+      <stop stop-color="#069bbd"/><stop offset=".47" stop-color="#00c5df"/>
+      <stop offset=".51" stop-color="#007eba"/><stop offset=".8" stop-color="#004a92"/><stop offset="1" stop-color="#077bc0"/>
+    </linearGradient>
+    <pattern id="etch" width="16" height="16" patternUnits="userSpaceOnUse">
+      <path d="M16 0H0v16" stroke="#b5f8ff" stroke-width=".8"/>
+    </pattern>
+    <filter id="cast" x="-50%" y="-50%" width="200%" height="220%">
+      <feGaussianBlur stdDeviation="19"/>
+    </filter>
+    <g id="wires" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+      {traces.map((d) => <path d={d}/>)}
+      <circle cx="41" cy="79" r="6"/><circle cx="65" cy="43" r="6"/>
+      <circle cx="58" cy="32" r="5"/><circle cx="-27" cy="125" r="5"/>
+    </g>
+    <g id="plane">
+      <rect x="-135" y="-135" width="270" height="270" rx="24"/>
+    </g>
+    <g id="pins">
+      {Array.from({length: 16}, (_, i) => (
+        <path d={`M${-99+i*13.2} 134v-13l-8-8V92`} stroke="currentColor" stroke-width="2.5" />
+      ))}
+    </g>
+  </defs>
+  <g transform="translate(330 340) matrix(.9 .46 -.9 .46 0 0)">
+    <g class="wires" stroke-width="1.6">
+      {[0,90,180,270].map(angle => <use href="#wires" transform={`rotate(${angle}) translate(-245 -140)`} />)}
+    </g>
+    <use href="#plane" y="22" fill="#086ba8" opacity=".28" filter="url(#cast)"/>
+    {[18,14,10,6].map(y => <use href="#plane" transform={`translate(${y} ${y})`} fill="url(#edge)" stroke="#4c94bc" stroke-width=".6" />)}
+    <use href="#plane" fill="url(#cap)" stroke="#78b4da" stroke-width="2"/>
+    <g color="#3297c1">
+      {[0,90,180,270].map(angle => <use href="#pins" transform={`rotate(${angle})`} />)}
+    </g>
+    <use href="#plane" transform="scale(.8)" fill="#007aae" opacity=".32" filter="url(#cast)"/>
+  </g>
+  <g transform="translate(330 252) matrix(.9 .46 -.9 .46 0 0)">
+    {[14,10,6,2].map(y => <use href="#plane" transform={`translate(${y} ${y})`} fill="url(#rim)" stroke="#23c2e8" stroke-width=".8"/>)}
+    <use href="#plane" fill="url(#silicon)" stroke="#96f8ff" stroke-width="2"/>
+    <use href="#plane" fill="url(#etch)" opacity=".47"/>
+    <g color="#95faff">
+      {[0,90,180,270].map(angle => <use href="#pins" transform={`rotate(${angle})`} />)}
+    </g>
+    <use href="#plane" transform="scale(.85)" fill="#014c8b" opacity=".55" filter="url(#cast)"/>
+  </g>
+  {[-190,190,0].map(x => (
+    <path d={`M${330+x} ${x ? 164 : 261}v171`} stroke="#16b6dc" stroke-dasharray="3 6" stroke-width="1.3"/>
+  ))}
+  <g transform="translate(330 164) matrix(.9 .46 -.9 .46 0 0)">
+    {[16,12,8,4].map(y => <use href="#plane" transform={`translate(${y} ${y})`} fill="url(#edge)" stroke="#95bed2" stroke-width=".7"/>)}
+    <use href="#plane" fill="url(#cap)" stroke="#a4cde2" stroke-width="2"/>
+    <use href="#plane" transform="scale(.96)" stroke="#fff" stroke-width="3"/>
+    <image href={logo} x="-95" y="-95" width="190" height="190"/>
+  </g>
+</svg>

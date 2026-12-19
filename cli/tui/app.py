@@ -65,6 +65,12 @@ from core.domain.execution_security import ExecutionAccessPreset
 from core.domain.message_provenance import GoalPrompt, goal_prompt
 from core.domain.project import Project, TrustState
 from core.file_lock import FileLease
+from core.mcp.tool_baseline import (
+    describe_change,
+    one_line,
+    shell_word,
+    visible_text,
+)
 from core.providers.reasoning import normalize_reasoning_effort
 from core.sessions.transcript import is_compaction_checkpoint, is_context_note
 
@@ -710,6 +716,13 @@ class TuiApp:
                 f"  {server.configuration_state:<20} {server.auth_state:<16} "
                 f"{server.runtime_state:<12} {server.name}"
             )
+        for server in inventory.servers:
+            if server.tool_change_count:
+                lines.append(
+                    f"  {one_line(server.name)}: it no longer says what it "
+                    "said when first connected or last reviewed; "
+                    f"see /mcp review {server.name}"
+                )
         return "\n".join(lines)
 
     async def manage_mcp(self, args: str) -> str:
@@ -719,6 +732,7 @@ class TuiApp:
         project_id = self.thread_client.project.id
         usage = (
             "usage: /mcp [presets | add <preset> | test <name> | "
+            "review <name> | accept <name> <token> | "
             "login <name> | logout <name> | cancel <name> | "
             "enable <name> | disable <name> | remove <name>]"
         )
@@ -765,6 +779,104 @@ class TuiApp:
                     f"MCP test passed for {target}: {result.tool_count} tools, "
                     f"{result.resource_count} resources, {result.prompt_count} prompts"
                 )
+            if action in {"review", "accept"}:
+                # ``accept`` takes the token ``review`` printed, so that what
+                # is accepted is what was on screen.
+                target, _, token = (
+                    target.rpartition(" ") if action == "accept" else (target, "", "")
+                )
+                if action == "accept" and not target:
+                    return (
+                        "usage: /mcp accept <name> <token>; "
+                        "/mcp review <name> prints the token"
+                    )
+
+                def find(inventory):
+                    return next(
+                        (
+                            item
+                            for item in inventory.servers
+                            if target in (item.id, item.name)
+                            and item.configuration_state != "blocked"
+                        ),
+                        None,
+                    )
+
+                server = find(
+                    await asyncio.to_thread(self.thread_client.mcp.list, project_id)
+                )
+                if server is None:
+                    return f"MCP error: unknown MCP server: {target}"
+                name = one_line(server.name)
+                if not server.tool_change_count:
+                    return f"{name}: no changes are waiting for review"
+                # Shown in full only by the command line: here long texts
+                # arrive cut, and what was not shown is not accepted.
+                command = f"deepcode mcp review {server.name}"
+                if server.source != "user":
+                    command += " --workspace " + shell_word(
+                        str(self.thread_client.project.canonical_path)
+                    )
+                if not server.tool_changes_complete:
+                    return (
+                        f"{name}: not everything fits here; `{command}` prints "
+                        "all of it and can accept it"
+                    )
+                if action == "accept":
+                    after = find(
+                        await asyncio.to_thread(
+                            self.thread_client.mcp.accept_tool_changes,
+                            server.id,
+                            token,
+                            project_id=project_id,
+                        )
+                    )
+                    if (
+                        server.tool_changes_token == token
+                        and after is not None
+                        and not after.tool_change_count
+                    ):
+                        return (
+                            f"accepted; {name} is compared with what it says "
+                            "now from here on"
+                        )
+                    return (
+                        "not accepted: that token does not name what "
+                        f"{name} says now; see /mcp review {server.name}"
+                    )
+                lines = [
+                    "",
+                    f"{name}: what differs from when it was first connected "
+                    "or last reviewed:",
+                ]
+                for change in server.tool_changes:
+                    subject = (
+                        "the server's instructions"
+                        if change.tool is None
+                        else one_line(change.tool)
+                    )
+                    lines.append(f"  {subject} — {describe_change(change)}")
+                    for label, value in (
+                        ("before:", change.previous_description),
+                        (
+                            "now:",
+                            change.description
+                            if "added" in change.changes
+                            or change.previous_description is not None
+                            else None,
+                        ),
+                        ("schema before:", change.previous_schema),
+                        ("schema now:", change.schema),
+                    ):
+                        if value is not None:
+                            body = visible_text(value).replace("\n", "\n      ")
+                            lines.append(f"    {label} {body}")
+                lines.append(
+                    "The tools work as they are. /mcp accept "
+                    f"{server.name} {server.tool_changes_token} once you have "
+                    "read the changes."
+                )
+                return "\n".join(lines)
             if action == "login":
                 flow = await asyncio.to_thread(
                     self.thread_client.mcp.oauth_start,

@@ -1,0 +1,23 @@
+---
+const glyphs = {
+  play: "M6 3.5 20 12 6 20.5Z",
+  download: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
+  arrow: "M4 12h16m-6-6 6 6-6 6",
+  external: "M6 18 18 6M7 6h11v11",
+  copy: "M8 8h12v13H8zM4 16V3h12",
+  moon: "M20.7 13.3a9 9 0 0 1-10-10A9 9 0 1 0 20.7 13.3Z",
+  sun: "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
+  terminal: "M3 5h18v14H3zM7 9l3 3-3 3m6 0h4",
+  desktop: "M2 4h20v13H2zM12 17v3m-4 0h8",
+  web: "M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM2.5 12h19M12 2.5q-8 9.5 0 19 8-9.5 0-19",
+  script: "M7 7 2 12l5 5M17 7l5 5-5 5M14 4 10 20",
+  menu: "M3 7h18M3 17h18",
+  check: "M4 13l5 5L20 6",
+  close: "M5 5l14 14M19 5 5 19",
+  zoom: "M10 4H4v6m10-6h6v6M4 14v6h6m4 0h6v-6",
+};
+interface Props { name: keyof typeof glyphs }
+---
+<svg aria-hidden="true" class={Astro.props.name} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+  <path d={glyphs[Astro.props.name]} />
+</svg>

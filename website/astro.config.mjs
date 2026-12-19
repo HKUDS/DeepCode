@@ -1,11 +1,7 @@
-// The DeepCode website: a hand-crafted landing at `/` and the teaching
-// guides under `/guide/`, rendered by Starlight from ../docs/guide (the
-// single source of truth — see scripts/sync-guides.mjs).
 import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 
-// GitHub Pages serves project sites under /<repo>/ — the deploy workflow
-// sets WEBSITE_BASE=/DeepCode; local dev and root-domain hosts use "/".
+// Project pages are under /DeepCode on GitHub and / during local development.
 const base = process.env.WEBSITE_BASE || "/";
 
 export default defineConfig({
@@ -14,29 +10,38 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "DeepCode",
-      description: "Open agentic coding — guides taught from the source.",
+      description: "Set up DeepCode, work on a repository and check your results.",
+      favicon: "/deepcode/logo.svg",
+      logo: { src: "../assets/logo.svg" },
+      routeMiddleware: "./src/route-data.ts",
       customCss: ["./src/styles/starlight-theme.css"],
       social: [
-        {
-          icon: "github",
-          label: "GitHub",
-          href: "https://github.com/HKUDS/DeepCode",
-        },
+        { icon: "github", label: "GitHub", href: "https://github.com/HKUDS/DeepCode" },
       ],
       sidebar: [
-        { label: "Start here", items: ["guide", "guide/getting-started"] },
         {
-          label: "Daily driving",
-          items: ["guide/the-tui", "guide/sessions", "guide/models"],
+          label: "Get started",
+          items: [
+            { label: "Guide overview", slug: "guide" },
+            "guide/getting-started",
+            "guide/models",
+          ],
         },
         {
-          label: "Compounding",
-          items: ["guide/skills-and-memory", "guide/goals-and-headless"],
+          label: "Work on a project",
+          items: [
+            "guide/the-tui",
+            { label: "Sessions and context", slug: "guide/sessions" },
+            { label: "Skills and memory", slug: "guide/skills-and-memory" },
+            { label: "Goals and automation", slug: "guide/goals-and-headless" },
+            "guide/dictation",
+          ],
         },
         {
           label: "Reference",
-          items: ["guide/configuration", "guide/security"],
+          items: ["guide/configuration", "guide/security", "guide/troubleshooting"],
         },
+        { label: "中文使用指南", slug: "guide/zh" },
       ],
     }),
   ],
