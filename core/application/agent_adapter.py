@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from core.agent_presets import AgentPresetSnapshot
 from core.agent_runtime.goal_runtime import GoalRuntimeRouter
 from core.agent_runtime.injections import InjectionCallback, TurnInputSink
+from core.agent_runtime.prompt_cue import prompt_cue_enabled
 from core.agent_setup import build_agent_session
 from core.compat import DeepCodeRuntime, get_runtime
 from core.config import home_config_path, load_config_for_workspace, project_config_path
@@ -206,6 +207,9 @@ class ConfiguredAgentSessionFactory:
             plugin_mcp_servers=plugin_mcp_servers,
             mcp_status_observer=self._mcp_status_observer,
             process_observer=process_observer,
+            # Every Session the service runs, whichever client or command
+            # asked for it. Sub-agents are built elsewhere and never get it.
+            prompt_cue=prompt_cue_enabled(),
             **options,
         )
         return session

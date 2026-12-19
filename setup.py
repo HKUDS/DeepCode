@@ -35,6 +35,12 @@ def _absolute_links(markdown):
             return f"]({REPOSITORY}{target})"
         return f"]({REPOSITORY}/blob/main/{target.removeprefix('./')})"
 
+    # Markdown images need the file itself, not GitHub's HTML file viewer.
+    markdown = re.sub(
+        r"(!\[[^\]\n]*\]\()assets/",
+        r"\1https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/",
+        markdown,
+    )
     return _RELATIVE_LINK.sub(absolute, markdown)
 
 

@@ -154,6 +154,34 @@ export function mcpRuntimeText(server: McpServerInfo, t: TFunction): string {
   }
 }
 
+/** What changed about a tool or the server's instructions, in words. */
+export function mcpToolChangeLabel(
+  change: McpServerInfo["toolChanges"][number],
+  t: TFunction,
+): string {
+  if (change.tool === null) {
+    return t("mcp.toolChanges.instructions", "instructions changed");
+  }
+  if (change.changes.includes("added")) {
+    return t("mcp.toolChanges.added", "new tool");
+  }
+  const parts = change.changes.flatMap((kind) => {
+    switch (kind) {
+      case "description":
+        return [t("mcp.toolChanges.description", "description")];
+      case "schema":
+        return [t("mcp.toolChanges.schema", "input schema")];
+      case "hints":
+        return [t("mcp.toolChanges.hints", "hints")];
+      default:
+        return [];
+    }
+  });
+  return t("mcp.toolChanges.changed", "{{parts}} changed", {
+    parts: parts.join(t("mcp.toolChanges.and", " and ")),
+  });
+}
+
 /** A template's category, in words; a category DeepCode does not know keeps its name. */
 export function mcpCategoryLabel(category: string, t: TFunction): string {
   switch (category) {
