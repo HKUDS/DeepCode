@@ -39,6 +39,13 @@ from core.harness.tools.search import GlobTool, GrepTool
 from core.harness.tools.shell import BashTool
 from core.harness.tools.web import WebFetchTool
 from core.harness.tools.web_search import WebSearchTool
+from core.harness.tasks import TaskStore
+from core.harness.tools.tasks import (
+    TaskCreateTool,
+    TaskGetTool,
+    TaskListTool,
+    TaskUpdateTool,
+)
 
 
 __all__ = [
@@ -59,6 +66,10 @@ __all__ = [
     "WriteTool",
     "WebFetchTool",
     "WebSearchTool",
+    "TaskCreateTool",
+    "TaskGetTool",
+    "TaskListTool",
+    "TaskUpdateTool",
     "default_coding_tools",
     "parse_patch",
     "replace",
@@ -152,6 +163,7 @@ def default_coding_tools(
         or execution_security_profile.access_preset
         is not ExecutionAccessPreset.FULL_ACCESS
     )
+    task_store = TaskStore(workspace)
     background_shells = BackgroundShells()
     registry.on_close(background_shells.aclose)
     tools = [
@@ -181,6 +193,10 @@ def default_coding_tools(
         GlobTool(workspace, protect_sensitive_paths=protect_sensitive_paths),
         MemoryTool(workspace),
         UpdatePlanTool(),  # the agent's self-driven TODO plan
+        TaskCreateTool(task_store),
+        TaskGetTool(task_store),
+        TaskListTool(task_store),
+        TaskUpdateTool(task_store),
         WebFetchTool(),
         WebSearchTool(),
         BashOutputTool(background_shells),
