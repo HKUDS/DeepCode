@@ -118,6 +118,11 @@ class DeepCodeApplication:
             credential_resolver=self.llm.resolve_api_credential,
         )
         if isinstance(effective_session_factory, ConfiguredAgentSessionFactory):
+            from core.harness import checkpoints as _checkpoints
+
+            effective_session_factory.configure_checkpoint_capture(
+                _checkpoints.capture_for
+            )
             effective_session_factory.configure_mcp_status_observer(
                 self.mcp.publish_runtime_status
             )

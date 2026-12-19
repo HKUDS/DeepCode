@@ -195,6 +195,7 @@ export interface MethodParams {
   "thread/execution/read": ThreadReadParams;
   "thread/context/clear": ThreadReadParams;
   "thread/context/compact": ThreadReadParams;
+  "thread/checkpoint/restore": ThreadCheckpointRestoreParams;
   "turn/list": TurnListParams;
   "model/reasoning": ModelReasoningParams;
   "provider/login/start": ProviderLoginStartParams;
@@ -834,6 +835,10 @@ export interface TurnInputReadParams {
   threadId: string;
   messageId: string;
 }
+export interface ThreadCheckpointRestoreParams {
+  threadId: string;
+  snapshotId: string;
+}
 export interface TurnListParams {
   threadId: string;
   limit?: number;
@@ -1107,6 +1112,9 @@ export interface MethodResults {
   "thread/execution/read": ThreadExecutionReadResult;
   "thread/context/clear": EmptyParams;
   "thread/context/compact": JsonObject;
+  "thread/checkpoint/restore": {
+    ok: boolean;
+  };
   "turn/list": TurnListResult;
   "model/reasoning": ModelReasoningResult;
   "provider/login/start": ProviderLoginFlow;

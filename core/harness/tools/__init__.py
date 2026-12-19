@@ -73,6 +73,7 @@ def default_coding_tools(
     ask_user=None,
     agent_control=None,
     parent_tool_names: Callable[[], Collection[str]] | None = None,
+    checkpoint_capture=None,
     goal_runtime=None,
     execution_security_profile: ExecutionSecurityProfile | None = None,
     read_only_workspace: bool = False,
@@ -159,18 +160,22 @@ def default_coding_tools(
         WriteTool(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
+            checkpoint_capture=checkpoint_capture,
         ),
         EditTool(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
+            checkpoint_capture=checkpoint_capture,
         ),
         ApplyPatchTool(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
+            checkpoint_capture=checkpoint_capture,
         ),
         NotebookEditTool(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
+            checkpoint_capture=checkpoint_capture,
         ),
         BashTool(
             workspace,
