@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import secrets
 import string
@@ -110,12 +111,27 @@ class AnthropicProvider(LLMProvider):
             client_kw["default_headers"] = extra_headers
         # Keep retries centralized in LLMProvider._run_with_retry to avoid retry amplification.
         client_kw["max_retries"] = 0
+        self._client_kwargs = client_kw
         self._client = AsyncAnthropic(**client_kw)
         if api_key:
             self._client.auth_token = None
 
     async def aclose(self) -> None:
         await self._client.close()
+
+    def reset_transport(self) -> None:
+        """Rebuild the client so the retry uses a fresh socket pool."""
+        from anthropic import AsyncAnthropic
+
+        old = self._client
+        kwargs = dict(self._client_kwargs)
+        if self.api_key:
+            kwargs["api_key"] = self.api_key
+        self._client = AsyncAnthropic(**kwargs)
+        try:
+            asyncio.get_running_loop().create_task(old.close())
+        except RuntimeError:  # pragma: no cover - only outside a loop
+            pass
 
     def _set_runtime_credential(self, key: str | None) -> None:
         self.api_key = key
