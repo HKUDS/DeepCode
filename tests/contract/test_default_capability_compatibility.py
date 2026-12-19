@@ -22,6 +22,7 @@ _DEFAULT_TOOL_PARAMETERS = {
         "file_path": ("string", True),
         "offset": ("integer", False),
         "limit": ("integer", False),
+        "pages": ("integer", False),
     },
     "write": {
         "file_path": ("string", True),
