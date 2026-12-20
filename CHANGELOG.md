@@ -5,6 +5,59 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-16 · Website and documentation
+
+- **English and Chinese homepages.** The [website](website/README.md) includes
+  copyable setup commands, a real Goal verification report and links to all
+  four clients. It reads the version from the repository.
+- **A first task you can verify.** The [English](docs/guide/getting-started.md)
+  and [Chinese](docs/guide/zh.md) tutorials use the same Python exercise to
+  teach testing, approvals and session recovery.
+- **Easier navigation.** The READMEs link to the [guide index](docs/guide/README.md)
+  and detailed references. The site build checks local links, headings and
+  assets before deployment.
+
+## 2026-12-15 · DeepCode v2.5.0: no `code` without `bash`, and approvals from Feishu
+
+- **No `code` tool without `bash`.** A preset that removed `read`
+  and `bash` took them out of the model's tools, but a `code` program could
+  still call them, and could open files and start commands on its own. A
+  `code` program now reaches only the tools the Session offers, and `code`,
+  `bash_output` and `bash_kill` are offered only where `bash` is. That holds
+  for a preset's tool lists, a Skill's `allowed-tools` and a sub-agent's
+  tools, and a Session without `bash` cannot start an external agent
+  either. (#355, reported in #326)
+- **Desktop dependencies updated.** The `cookie`, `serde_json` and `url`
+  crates move to versions without known security advisories.
+- **A page for the community Feishu approval package.** A standalone package
+  by a contributor forwards approval prompts to Feishu as cards. It is not
+  part of DeepCode. The new
+  [Feishu approvals](docs/integrations/FEISHU_APPROVALS.md) page says what it
+  can do on your machine, what a card shows and leaves out, and which version
+  we read. (#353)
+
+## 2026-12-14 · An optional prompt cue, workflow files you can check, and notes with a kind
+
+- **An optional prompt cue.** `DEEPCODE_PROMPT_CUE=1` adds a short section on
+  stepwise work to the system prompt of every Session: name each step before
+  taking it, check a claim with a tool before making it, keep the final
+  answer short. It is off unless you switch it on, and sub-agents, the Goal
+  reviewer and the workflow pipeline never get it. (#323)
+- **Preview: workflow files.** A LOOP file describes a delivery as agent,
+  script, human-gate and sub-loop steps and the order between them.
+  `deepcode loop-spec validate` says whether a file is sound, and
+  `deepcode loop-spec plan` shows which steps would run in which wave.
+  Nothing in the file is run yet. The file is read strictly: an unknown key,
+  a field a step's kind does not use, a key written twice, and YAML tags,
+  aliases and merges are errors, and a plain YAML value is always text.
+  (#347)
+- **Memory notes can say what kind they are.** The memory tool can tag a note
+  as `profile`, `preference`, `fact`, `task` or `interest`. The kind is the
+  note's first line, `<!-- memory-kind: fact -->`, so the note stays plain
+  Markdown, and it shows next to the note's name when DeepCode lists its
+  memory. A note keeps its kind when it is rewritten, `MEMORY.md` has none,
+  and notes without a kind work as before. (#348)
+
 ## 2026-12-10 · Permissions that hold, and MCP servers that change their story
 
 - **A project's settings can only tighten yours.** A repository's
@@ -33,6 +86,70 @@ Released versions are named in the entry title; the version on PyPI is
   section on the file. (follow-up to #319)
 - **Design note.** A proposal for suspending a Turn while it waits for an
   approval and resuming it later is in `docs/HITL_SUSPEND_RESUME.md`. (#346)
+
+## 2026-12-05 · New tools, Session search, and approvals from the command line
+
+- **Web search.** `web_search` finds pages without a URL to start from. It
+  asks DeepSeek's search API when a DeepSeek key is configured, and a public
+  search page otherwise, and returns titles, links and snippets. (#336)
+- **Notebook editing.** `notebook_edit` adds, replaces or removes one cell of
+  a `.ipynb` file, by cell id or index, so a notebook is no longer edited as
+  raw JSON. (#337)
+- **Commands in the background.** `bash` with `run_in_background` starts a
+  dev server, a watcher or a long build and returns at once. `bash_output`
+  reads what the command has printed since, and `bash_kill` stops it. (#338)
+- **A richer `grep`.** It can list only the files that match or count the
+  matches per file, show lines of context around a match, and ignore case.
+  (#328)
+- **Search your Sessions.** `deepcode session search <query>` searches the
+  titles and transcripts of saved Sessions. (#339)
+- **Approvals from the command line.** `deepcode approvals list` shows the
+  approval requests that are waiting, and `approve` or `deny` settles one
+  from any terminal. (#344)
+- **For scripts.** `deepcode exec --json-result` prints one result object
+  when a run ends. `deepcode schema` describes every command and option,
+  `deepcode exit-codes` says what each exit code means, and `deepcode doctor`
+  checks the local setup. (#341, #343)
+- **Fixes.** Permission rules match a path after `..` and links are resolved,
+  and file writes are held inside the workspace (#345). The database stays
+  off SQLite's WAL mode on network drives (#340). On Windows, start-up no
+  longer re-checks the permissions of every Session folder each time (#333).
+  Usage now says how many prompt tokens came from the provider's cache
+  (#332), and a hook marked `async` no longer holds up the tool call it
+  watches (#329).
+
+## 2026-12-03 · Command policy files, and sub-agents kept to their parent's tools
+
+- **A command policy file.** `DEEPCODE_EXEC_POLICY` names a file of rules
+  that refuse a command or ask before it runs. Each rule carries examples of
+  what it must and must not match, and a file whose rule fails its own
+  examples is rejected when it loads. (#319, #349)
+- **Sub-agents stay within the parent's tools.** A sub-agent started without
+  a tool list of its own now gets the tools its parent has, no longer the
+  full set, so a preset that removes a tool removes it for sub-agents too.
+  (#342, reported in #326)
+- **An unknown argument is reported.** An argument a tool does not declare
+  used to be dropped without a word; the model is now told which argument
+  was not used. (#330)
+- **Goal reviews record how faithful the report was.** A completion review
+  now notes, apart from its verdict, whether the agent's report lacked
+  evidence or was contradicted by it. (#316)
+
+## 2026-12-01 · A lighter Desktop composer
+
+- **Typing in the Desktop app no longer forces a layout on every key.** The
+  message box used to be measured and resized in script on each keystroke;
+  it now grows through CSS. (#335)
+- **Desktop tests run on Node 25 and 26.** (#334)
+
+## 2026-11-29 · MCP tool fingerprints, and a limit on hook output
+
+- **MCP tool schemas are fingerprinted.** DeepCode records a fingerprint of
+  every tool an MCP server offers, and reports when two servers offer a tool
+  the model could not tell apart. (#315)
+- **A hook can no longer fill the context.** Text a hook adds to the
+  conversation is capped, and the part over the cap is saved to a file the
+  model can read. (#320)
 
 ## 2026-11-26 · Fixes
 

@@ -2,8 +2,13 @@
 
 Most settings can be changed in **Settings** in Desktop and Web, with `/model`,
 `/permissions` and other commands in the TUI, or with `deepcode provider` on
-the command line. This page lists the settings that live only in the
-configuration file or in environment variables.
+the command line. Use this reference when you need to edit JSON, define a
+preset or set an environment variable.
+
+Before editing your user file, keep a backup. Merge the fields shown below
+into the existing JSON object. Replacing the entire file with one example
+can remove your other settings. After editing, run `deepcode doctor` and
+check the settings in a new session.
 
 ## Where settings live
 
@@ -12,7 +17,7 @@ DeepCode reads two JSON files and merges them:
 | Layer | File | Notes |
 |---|---|---|
 | User | `~/.deepcode/deepcode_config.json` | Created by `deepcode init`. Set `DEEPCODE_HOME` to move the whole directory. |
-| Project | `deepcode_config.json` in the project, or the nearest parent folder that has one | Overrides the user file key by key. |
+| Project | `deepcode_config.json` in the project, or the nearest parent folder that has one | Overrides allowed settings only. |
 
 A project file cannot change what belongs to you: it cannot set provider
 endpoints, headers or named connections, the `dictation` endpoint, Full
@@ -37,7 +42,7 @@ stricter of your rules and the project's decides.
 ```
 
 Model connections and their keys are managed with `deepcode provider` or in
-**Settings → AI providers**; see [Models and providers](models.md). Keys are
+**Settings → Models → AI providers**. See [Models and providers](models.md). Keys are
 kept in `~/.deepcode/credentials.json`, not in `deepcode_config.json`.
 
 ## Settings reference
@@ -121,8 +126,8 @@ presets in these folders, nearest first:
 ```markdown
 ---
 name: Reviewer
-description: Reads and comments; never edits.
-disallowed-tools: write, edit, multi_edit
+description: Reads and comments; no editing tools and no shell.
+disallowed-tools: write, edit, multi_edit, notebook_edit, bash
 allow-spawn: false
 ---
 Review the change for correctness and explain each finding.
@@ -131,8 +136,8 @@ Review the change for correctness and explain each finding.
 | Key | Meaning |
 |---|---|
 | `name`, `description` | Shown in the preset picker. |
-| `tools` | Allow list of tools. Absent or `*` means all tools. |
-| `disallowed-tools` | Tools to remove. Also accepted as `disallowedTools`. Removing `write`, `edit` or `multi_edit` also removes `apply_patch`. `*` and rules such as `Bash(rm:*)` are rejected. |
+| `tools` | Allow list of tools. Absent or `*` means all tools. A list without `bash` also leaves out `code`, `bash_output` and `bash_kill`. |
+| `disallowed-tools` | Tools to remove. Also accepted as `disallowedTools`. Removing `write`, `edit` or `multi_edit` also removes `apply_patch`. Removing `bash` also removes `code`, `bash_output` and `bash_kill`: a `code` program can run commands and open files itself, and the other two only work on commands `bash` started. `*` and rules such as `Bash(rm:*)` are rejected. |
 | `prompt-mode` | `append` (default) or `replace` the base system prompt. |
 | `allow-spawn` | Whether the Session may start sub-agents. |
 | `model` | Suggested model. |
@@ -142,6 +147,12 @@ Pick a preset with `/preset` in the TUI or the preset picker in Desktop and
 Web. A preset is fixed when the Session is created; editing the file later
 does not change existing Sessions. Presets do not change the access preset or
 the model route.
+
+A preset is a tool list, not a sandbox. A Session without `bash` cannot start
+an external agent with `spawn_agent` either. Under Full access, though, an
+agent that still has a file-writing tool can change files DeepCode acts on
+later, such as a project's MCP servers or your hooks file. Where a limit must
+hold, use Ask or Read only, or remove the file-writing tools as well.
 
 ## Environment variables
 
@@ -160,6 +171,7 @@ the model route.
 | `DEEPCODE_EGRESS_ALLOW_DOMAINS`, `DEEPCODE_EGRESS_BLOCK_DOMAINS`, `DEEPCODE_EGRESS_MODE` | not set | See [Model egress](#model-egress). |
 | `DEEPCODE_INSTRUCTION_EXCLUDES` | not set | Comma-separated globs of instruction files not to load, for example `code/CLAUDE.md,**/vendor/**`. |
 | `DEEPCODE_COMPACTION_MEMORY` | on | `0` stops writing compaction summaries into the project memory note `compactions.md`. |
+| `DEEPCODE_PROMPT_CUE` | off | `1` adds a short section on stepwise work to the system prompt of every Session: name each step before taking it, check a claim with a tool before making it, keep the final answer short, and say which memory note or tool result an answer relies on. Sub-agents, the Goal reviewer and the workflow pipeline do not get it. The background service reads the variable when it starts: set it in the shell that runs the first `deepcode` command, or run `deepcode service restart` from a shell that has it. A service installed to start at login (`deepcode service install`) does not get variables from your shell, so the section cannot be switched on for it. |
 | `DEEPCODE_LOG_LEVEL` | `INFO` (TUI), `WARNING` (`deepcode mcp serve`) | Log level for those two commands. |
 
 Provider keys can also come from the provider's own variable, such as

@@ -1,0 +1,190 @@
+---
+import { readFileSync } from "node:fs";
+import Circuit from "./Circuit.astro";
+import Icon from "./Icon.astro";
+import "../styles/home.css";
+
+interface Props { lang: "en" | "zh-CN" }
+const { lang } = Astro.props;
+const zh = lang === "zh-CN";
+const t = (en: string, cn: string) => zh ? cn : en;
+const root = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const repo = "https://github.com/HKUDS/DeepCode";
+const version = readFileSync("../core/version.py", "utf8")
+  .match(/^__version__ = "([^"]+)"/m)?.[1];
+const logo = root + "deepcode/logo.svg";
+const shot = root + t("deepcode/web-ui.png", "deepcode/web-ui.zh.png");
+const guide = root + "guide/";
+const docs = guide + (zh ? "zh/" : "");
+const first = zh ? docs + "#安装" : guide + "getting-started/";
+const research = repo + "/blob/main/docs/" + t("paper2code.md", "paper2code.zh-CN.md");
+const intro = t("An open-source coding agent that works in your repository, runs the checks you choose and picks up where you left off.", "让 DeepCode 在项目里修改代码、运行测试，逐项核对结果。任务中断后，随时接着做。");
+const nav = [
+  [t("Quick start", "快速开始"), "#start"],
+  [t("Clients", "客户端"), "#surfaces"],
+  [t("Guides", "使用指南"), docs],
+  ["Paper2Code", "#research"],
+  ["GitHub", repo],
+];
+const clients = [
+  ["terminal", t("Terminal", "终端"), "deepcode", t("Work directly in your repository.", "在项目目录里开始对话。"), guide + "the-tui/"],
+  ["web", t("Browser","浏览器"), "deepcode web", t("Review files, tests and approvals.", "查看文件、测试和审批。"), repo + "/blob/main/docs/WEB_CLIENT.md"],
+  ["desktop", t("Desktop","桌面端"), "deepcode desktop", t("Build the native app from source first.", "首次使用需从源码构建。"), zh ? docs + "#桌面端源码安装" : repo + "/blob/main/desktop/README.md#run-from-source"],
+  ["script", t("Scripts and CI","脚本与 CI"), 'deepcode exec "<task>"', t("Run one task from a script.", "从脚本执行单次任务。"), repo + "/blob/main/docs/HEADLESS_AND_AUTOMATION.md" + (zh ? "#中文" : "")],
+] as const;
+const steps = [
+  {
+    label: t("Install DeepCode","安装 DeepCode"),
+    note: t("It manages Python 3.12 for you. Initialize your settings and check the installed version.", "它会管理 Python 3.12 环境。安装后初始化本地配置，再检查版本号。"),
+    commands: ["uv tool install --python 3.12 deepcode-hku", "deepcode init", "deepcode --version"],
+    link: [t("Installation requirements","安装要求"), zh ? docs + "#运行要求" : first + "#requirements"],
+  },
+  {
+    label: t("Connect a model","连接模型"),
+    note: t("For OpenRouter, enter the key when prompted. Choose a model with tool support. Replace MODEL_ID with its full ID. The test uses model credits.", "以 OpenRouter 为例，按提示输入密钥。从列表选择支持工具调用的模型，将 MODEL_ID 换成完整 ID。测试会使用模型额度。"),
+    commands: ["deepcode provider set my-openrouter --template openrouter --api-key", "deepcode provider models my-openrouter --refresh", "deepcode provider test my-openrouter --model MODEL_ID"],
+    link: [t("Other providers and local models","其他服务商与本地模型"), zh ? docs + "#模型连接" : guide + "models/"],
+  },
+  {
+    label: t("Start a task","开始第一个任务"),
+    note: t("Use a new folder and the same model ID as above. Trust also approves current project hooks. Ask DeepCode to write a function and test it.", "使用全新的目录和上一步的模型 ID。信任目录也会批准其中已有的钩子。试着让 DeepCode 写一个函数并测试它。"),
+    commands: ["mkdir deepcode-demo", "cd deepcode-demo", "deepcode --trust --connection my-openrouter --model MODEL_ID"],
+    link: [t("Try the first exercise","跟着示例完成第一个任务"), zh ? docs + "#第一个任务" : first + "#4--ask-deepcode-to-write-the-function"],
+  },
+];
+const topics = [
+  [t("Connect a local model","模型与连接"), zh ? docs + "#模型连接" : guide + "models/#explicit-protocols-and-local-services"],
+  [t("Resume a conversation","恢复会话"), zh ? docs + "#恢复会话" : guide + "sessions/"],
+  [t("Add project instructions and Skills","项目规则与技能"), zh ? docs + "#项目规则与技能" : guide + "skills-and-memory/"],
+  [t("Set limits and review permissions","权限与数据"), zh ? docs + "#安全与数据" : guide + "security/"],
+  [t("Schedule recurring work","自动化任务"), zh ? docs + "#自动化任务" : guide + "goals-and-headless/#persistent-interval-automations"],
+  [t("Troubleshoot a connection","常见问题"), zh ? docs + "#常见问题" : guide + "troubleshooting/"],
+];
+---
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DeepCode · {t("Open agentic coding","开源编程智能体")}</title>
+    <meta name="description" content={intro} />
+    <link rel="icon" href={logo} type="image/svg+xml" />
+    <link rel="alternate" hreflang="en" href={new URL(root, Astro.site)} />
+    <link rel="alternate" hreflang="zh-CN" href={new URL(root + "zh/", Astro.site)} />
+    <script is:inline>
+      let mode = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try { mode = localStorage.getItem("starlight-theme") || mode; } catch {}
+      document.documentElement.dataset.theme = mode;
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">{t("Skip to content","跳到正文")}</a>
+    <header>
+      <div class="wrap top">
+        <a class="brand" href={zh ? root + "zh/" : root}><img width="38" height="38" src={logo} alt="" />DeepCode</a>
+        <nav id="navigation" aria-label={t("Main","主导航")}>
+          {nav.map(([label,href]) => <a href={href}>{label}</a>)}
+        </nav>
+        <div class="tools">
+          <a href={zh ? root : root + "zh/"} lang={zh ? "en" : "zh-CN"}>{t("中文", "English")}</a>
+          <button id="scheme" aria-label={t("Switch color theme","切换明暗主题")}><Icon name="moon"/><Icon name="sun"/></button>
+          <button id="menu" aria-label={t("Navigation","导航")} aria-controls="navigation" aria-expanded="false"><Icon name="menu"/><Icon name="close"/></button>
+        </div>
+      </div>
+    </header>
+    <main id="main">
+      <section class="wrap hero">
+        <div class="pitch">
+          {version && <a class="release" href={repo + "/blob/main/" + t("CHANGELOG.md","CHANGELOG_ZH.md")}>
+            <span>v{version}</span> {t("Release notes", "更新记录")} <Icon name="arrow"/>
+          </a>}
+          <h1>{t("Open agentic","开源编程")}<br />{t("coding","智能体")}<span aria-hidden="true">.</span></h1>
+          <p>{intro}</p>
+          <div class="actions">
+            <a href="#start" class="primary">{t("Get started", "快速开始")}<Icon name="arrow"/></a>
+            <a href="https://youtu.be/TQ77G5EGuGs"><Icon name="play"/>{t("Watch demo", "观看演示")}</a>
+          </div>
+        </div>
+        <Circuit logo={logo}/>
+      </section>
+      <section id="start" class="band">
+        <div class="wrap setup">
+          <div>
+            <h2>{t("Quick start", "快速开始")}</h2>
+            <p>{t("Run these commands in your terminal.", "在终端中依次运行以下命令。")}</p>
+            <a href={first}>{t("Full setup guide","完整安装指南")} <Icon name="arrow"/></a>
+          </div>
+          <div class="steps">
+            {steps.map(({label,note,commands,link},i) => (
+              <details name="setup" open={i===0}>
+                <summary><span>{i+1}</span>{label}</summary>
+                <div class="step-content">
+                  <p>{i === 0 && <><a href="https://docs.astral.sh/uv/">{t("Install uv", "先安装 uv")}</a>{t(" first. ", "。")}</>}{note}</p>
+                  <div class="console">
+                    {commands.map(cmd=><div>
+                      <code>{cmd}</code>
+                      <button data-copy={cmd} title={t("Copy","复制")} aria-label={t("Copy ", "复制 ") + cmd}>
+                        <Icon name="copy"/><Icon name="check"/>
+                      </button>
+                    </div>)}
+                  </div>
+                  <a href={link[1]}>{link[0]} <Icon name="arrow"/></a>
+                </div>
+              </details>
+            ))}
+          </div>
+        </div>
+      </section>
+      <section class="wrap example" id="runtime">
+        <div>
+          <h2>{t("How a Goal gets verified","如何验收一项目标")}</h2>
+          <p>{t("In this inventory project, DeepCode fixed two bugs and added tests for the rules in SPEC.md.", "在这个库存项目中，DeepCode 修复了两个缺陷，并为 SPEC.md 中的规则补齐测试。")}</p>
+          <p>{t("You choose the checks. When the agent reports completion, DeepCode runs them and returns failures for another attempt. An optional reviewer compares each requirement with the evidence.", "由你确认检查清单。智能体报告完成时，DeepCode 运行检查并把失败结果交回智能体继续修复。还可以启用独立审查，逐条核对证据。")}</p>
+          <a href={zh ? docs+"#任务验收" : guide+"goals-and-headless/#check-completion-claims"}>{t("Set up completion checks","设置验收条件")} <Icon name="arrow"/></a>
+        </div>
+        <a class="shot" href={shot} aria-label={t("Enlarge the completion report","放大验收结果")}>
+          <img src={shot} width="2160" height="1350" loading="lazy" alt={t("The Web client showing the checks and evidence for the inventory project","网页端展示库存项目的检查结果和证据")} />
+          <Icon name="zoom"/>
+        </a>
+      </section>
+      <section id="surfaces" class="wrap clients">
+        <h2>{t("One session, four ways to work","一个会话，四种工作方式")}</h2>
+        <p>{t("Start in the terminal and review changes in your browser. Keep the computer awake while the local service runs your task.", "从终端开始，在浏览器里查看改动。关闭窗口后，本地服务会继续处理已接收的任务。请保持电脑唤醒。")}</p>
+        <div class="client-list">
+          {clients.map(([icon,name,cmd,hint,href]) => <a href={href}>
+            <Icon name={icon}/><strong>{name}</strong><code>{cmd}</code><span>{hint}</span><Icon name="arrow"/>
+          </a>)}
+        </div>
+      </section>
+      <section class="band" id="learns">
+        <div class="wrap more">
+          <div>
+            <h2>{t("Guides", "使用指南")}</h2>
+            <a href={docs}>{t("Browse documentation","浏览文档")} <Icon name="arrow"/></a>
+          </div>
+          <div class="topics">
+            {topics.map(([name,href])=><a href={href}>{name} <Icon name="arrow"/></a>)}
+          </div>
+        </div>
+      </section>
+      <section id="research" class="wrap research">
+        <h2>Paper2Code</h2>
+        <div>
+          <p>{t("DeepCode began as a way to turn research papers into working code. Open a trusted project in Web or Desktop and enter ", "DeepCode 起源于论文复现。在网页端或桌面端打开受信任的项目，输入 ")}<code>/paper</code>{t(" to start a reproduction.", " 即可开始复现。")}</p>
+          <a href={research}>{t("Paper2Code guide", "复现指南")} <Icon name="external"/></a>
+          <a href="https://arxiv.org/abs/2512.07921">{t("Read the paper","阅读论文")} <Icon name="external"/></a>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap">
+        <a href="https://github.com/HKUDS">HKUDS · {t("The University of Hong Kong","香港大学数据智能实验室")}</a>
+        <a href={repo+"/issues"}>{t("Issues","反馈问题")}</a>
+        <a href={repo+"/blob/main/CONTRIBUTING.md"}>{t("Contribute","参与贡献")}</a>
+        <a href={repo+"/blob/main/LICENSE"}>MIT</a>
+      </div>
+    </footer>
+    <div role="status" id="feedback" data-done={t("Copied","已复制")} data-failed={t("Select the highlighted command to copy it manually.","请手动复制选中的命令。")}></div>
+    <script src="../scripts/home.ts"></script>
+  </body>
+</html>

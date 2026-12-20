@@ -42,6 +42,26 @@ from core.harness.env_sanitize import child_env
 from core.harness.sandbox import build_exec_command
 from core.harness.tools.background import BackgroundShells
 
+# Tools that only do something where ``bash`` is offered. A ``code`` program is
+# a process of its own: it can open files and start commands whatever tool
+# functions it is handed. ``run_steps`` runs commands, and the other two read
+# and stop background commands that only ``bash`` can start.
+NEEDS_BASH = frozenset({"code", "run_steps", "bash_output", "bash_kill"})
+
+
+def follow_bash(names: tuple[str, ...]) -> tuple[str, ...] | None:
+    """Drop the ``NEEDS_BASH`` tools from a tool list that has no ``bash``.
+
+    A narrowing filter in the AgentRunSpec contract (``None`` means
+    unchanged). It runs last in a Session's chain, so it holds however
+    ``bash`` was left out: a preset's ``disallowed-tools`` or ``tools`` list,
+    a Skill's ``allowed-tools``, a sub-agent's tool list.
+    """
+    if "bash" in names or NEEDS_BASH.isdisjoint(names):
+        return None
+    return tuple(name for name in names if name not in NEEDS_BASH)
+
+
 _MAX_OUTPUT_CHARS = 30_000
 _DEFAULT_TIMEOUT = 120
 
