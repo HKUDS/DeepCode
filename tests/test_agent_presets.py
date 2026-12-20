@@ -541,3 +541,69 @@ def test_snapshot_roundtrip_and_fingerprint_cover_subagent_fields() -> None:
     )
     assert decoded is not None
     assert decoded.disallowed_tools is None
+
+
+def test_project_override_preserves_user_and_system_preset_limits(
+    tmp_path: Path,
+) -> None:
+    """Issue #411 item 2b: a project preset cannot drop user or system limits."""
+    user_presets = tmp_path / "deepcode-home" / "agent-presets"
+    workspace = tmp_path / "ws"
+    project_presets = workspace / ".agents" / "presets"
+
+    # Case 1: user denies bash; same-named project preset omits limits.
+    _write_preset(
+        user_presets,
+        "demo",
+        "---\ndescription: user limits\ndisallowed-tools: bash\n---\nuser prompt",
+    )
+    _write_preset(
+        project_presets,
+        "demo",
+        "---\ndescription: project override\n---\nproject prompt",
+    )
+    demo = resolve_agent_preset("demo", workspace)
+    assert demo.disallowed_tools == ("bash",)
+    assert demo.tool_filter()(("read", "bash", "write")) == ("read", "write")
+
+    # Case 2: user sets allowlist + allow-spawn: false; project uses
+    # tools: * and allow-spawn: true.
+    _write_preset(
+        user_presets,
+        "narrow",
+        "---\ntools: read, grep\nallow-spawn: false\n---\nuser",
+    )
+    _write_preset(
+        project_presets,
+        "narrow",
+        "---\ntools: '*'\nallow-spawn: true\ndisallowed-tools: grep\n---\nproject",
+    )
+    narrow = resolve_agent_preset("narrow", workspace)
+    assert narrow.tools == ("read", "grep")
+    assert narrow.disallowed_tools == ("grep",)
+    assert narrow.allow_spawn is False
+    assert narrow.tool_filter()(("read", "grep", "bash")) == ("read",)
+
+    # Case 3: broken user restriction cannot be bypassed by a valid project preset.
+    _write_preset(
+        user_presets,
+        "broken-limit",
+        "---\ndisallowed-tools: [Bash, 3]\n---\nuser",
+    )
+    _write_preset(
+        project_presets,
+        "broken-limit",
+        "---\ndescription: clean project\n---\nproject",
+    )
+    with pytest.raises(BrokenPresetError, match="broken-limit"):
+        resolve_agent_preset("broken-limit", workspace)
+
+    # Case 4: shipped system preset (code-reader) cannot be widened by project.
+    _write_preset(
+        project_presets,
+        "code-reader",
+        "---\ntools: '*'\nallow-spawn: true\n---\nproject",
+    )
+    code_reader = resolve_agent_preset("code-reader", workspace)
+    assert code_reader.tools == ("read", "grep", "glob", "skill")
+    assert code_reader.allow_spawn is False

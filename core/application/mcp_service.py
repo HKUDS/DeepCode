@@ -40,7 +40,11 @@ from core.mcp.oauth import (
 )
 from core.mcp.presets import McpPreset, McpPresetCatalog
 from core.mcp.probe import McpProbeResult, probe_mcp_server
-from core.mcp.resolver import McpConfigResolver, resolve_plugin_servers
+from core.mcp.resolver import (
+    McpConfigResolver,
+    apply_user_mcp_limits,
+    resolve_plugin_servers,
+)
 from core.mcp.tool_baseline import (
     McpServerRef,
     McpToolChange,
@@ -233,16 +237,63 @@ class McpService:
         entries: list[McpServerInfo] = []
         # The servers a Session would connect, for the tool-change report.
         connected: dict[str, McpServerRef] = {}
-        effective = dict(user_raw)
-        sources = {name: ("user", home_config_path().parent) for name in user_raw}
-        if project is not None and project.trust_state is TrustState.TRUSTED:
-            effective.update(project_raw)
-            assert project_path is not None
-            sources.update(
-                {name: ("project", project_path.parent) for name in project_raw}
-            )
-        for name, raw in sorted(effective.items()):
-            source, config_dir = sources[name]
+        trusted_project = (
+            project is not None and project.trust_state is TrustState.TRUSTED
+        )
+        names = set(user_raw)
+        if trusted_project:
+            names.update(project_raw)
+        user_config_dir = home_config_path().parent
+        for name in sorted(names):
+            if trusted_project and name in project_raw:
+                assert project_path is not None
+                project_entry = project_raw[name]
+                if name in user_raw:
+                    user_def = _try_parse_definition(user_raw[name])
+                    if user_def is None:
+                        entries.append(
+                            _server_info(
+                                name,
+                                user_raw[name],
+                                source="user",
+                                config_dir=user_config_dir,
+                            )
+                        )
+                        continue
+                    project_def = _try_parse_definition(project_entry)
+                    if project_def is None:
+                        entries.append(
+                            _server_info(
+                                name,
+                                project_entry,
+                                source="project",
+                                config_dir=project_path.parent,
+                            )
+                        )
+                        continue
+                    effective_def = apply_user_mcp_limits(project_def, user_def)
+                    entries.append(
+                        _validated_server_info(
+                            name,
+                            effective_def,
+                            server_id=name,
+                            source="project",
+                            config_dir=project_path.parent,
+                        )
+                    )
+                    try:
+                        connected[name] = McpServerRef(
+                            validate_server_name(name),
+                            "project",
+                            str(project_path.parent),
+                            effective_def,
+                        )
+                    except (ValidationError, ValueError, TypeError):
+                        pass
+                    continue
+                source, config_dir, raw = "project", project_path.parent, project_entry
+            else:
+                source, config_dir, raw = "user", user_config_dir, user_raw[name]
             entries.append(
                 _server_info(name, raw, source=source, config_dir=config_dir)
             )
@@ -746,6 +797,17 @@ def _replace_servers(
     else:
         updated.pop("mcpServers", None)
     return updated
+
+
+def _try_parse_definition(raw: Any) -> McpServerDefinition | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        server = McpServerDefinition.model_validate(raw)
+        validate_no_literal_secrets(server)
+    except (ValidationError, ValueError, TypeError):
+        return None
+    return server
 
 
 def _validate_definition(raw: dict[str, Any]) -> McpServerDefinition:

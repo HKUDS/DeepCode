@@ -142,7 +142,8 @@ Session, and the card says which:
 
 Switching to `/permissions full-access` asks you to confirm explicitly before
 it takes effect; `read-only` denies mutating actions under the tool policy. These are
-per-Session — your other Sessions keep their own settings.
+per-Session — your other Sessions keep their own settings, and starting `/new`
+returns to the `--access` mode you launched with (or your configured default).
 
 ## What the status line tells you
 

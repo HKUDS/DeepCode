@@ -149,6 +149,7 @@ class TuiApp:
             else None
         )
         self._requested_context_window: int | None = None
+        self._requested_access_preset = access_preset
         self.selected_skill_ids: list[str] = []
         self._session_activity: FileLease | None = None
         self._leased_session_id: str | None = None
@@ -219,6 +220,11 @@ class TuiApp:
         # project) the app must keep its previous session intact instead of
         # having already dropped skills and goal state.
         self.thread_client.new_thread(title=title)
+        requested_access = getattr(self, "_requested_access_preset", None)
+        if requested_access is not None:
+            # --access sets the launch-wide preset for new conversations in
+            # this TUI process, while /permissions remains per-Session.
+            self.thread_client.set_access_preset(requested_access)
         self.goal_controller.close()
         self.selected_skill_ids.clear()
         self._sync_thread_state()

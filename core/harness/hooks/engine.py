@@ -56,6 +56,7 @@ class PreToolUseOutcome:
     block_reason: str | None = None
     additional_contexts: list[str] = field(default_factory=list)
     updated_input: dict[str, Any] | None = None
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -63,6 +64,7 @@ class PostToolUseOutcome:
     block: bool = False
     block_reason: str | None = None
     additional_contexts: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -72,12 +74,14 @@ class ContextOutcome:
     block: bool = False
     block_reason: str | None = None
     additional_contexts: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
 class StopOutcome:
     block: bool = False  # block == "do not stop; keep going"
     block_reason: str | None = None
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -86,6 +90,7 @@ class PermissionRequestOutcome:
 
     decision: str | None = None  # "allow" | "deny" | None
     message: str = ""
+    warnings: list[str] = field(default_factory=list)
 
 
 class HooksEngine:
@@ -160,6 +165,7 @@ class HooksEngine:
             block_reason=folded.block_reason,
             additional_contexts=folded.additional_contexts,
             updated_input=None if folded.block else folded.updated_input,
+            warnings=folded.warnings,
         )
 
     async def run_post_tool_use(
@@ -182,6 +188,7 @@ class HooksEngine:
             block=folded.block,
             block_reason=folded.block_reason,
             additional_contexts=folded.additional_contexts,
+            warnings=folded.warnings,
         )
 
     async def run_session_start(self, source: str = "startup") -> ContextOutcome:
@@ -191,6 +198,7 @@ class HooksEngine:
             block=folded.block,
             block_reason=folded.block_reason,
             additional_contexts=folded.additional_contexts,
+            warnings=folded.warnings,
         )
 
     async def run_session_end(self, reason: str = "other") -> ContextOutcome:
@@ -207,6 +215,7 @@ class HooksEngine:
             block=folded.block,
             block_reason=folded.block_reason,
             additional_contexts=folded.additional_contexts,
+            warnings=folded.warnings,
         )
 
     async def run_user_prompt_submit(self, prompt: str) -> ContextOutcome:
@@ -216,12 +225,17 @@ class HooksEngine:
             block=folded.block,
             block_reason=folded.block_reason,
             additional_contexts=folded.additional_contexts,
+            warnings=folded.warnings,
         )
 
     async def run_stop(self, stop_hook_active: bool = False) -> StopOutcome:
         payload = {"hook_event_name": "Stop", "stop_hook_active": stop_hook_active}
         folded = await self._dispatch("Stop", None, payload)
-        return StopOutcome(block=folded.block, block_reason=folded.block_reason)
+        return StopOutcome(
+            block=folded.block,
+            block_reason=folded.block_reason,
+            warnings=folded.warnings,
+        )
 
     async def run_pre_compact(self, trigger: str = "auto") -> ContextOutcome:
         """Before a summarization pass. A ``block`` (continue:false) asks to skip
@@ -236,13 +250,14 @@ class HooksEngine:
             block=folded.block,
             block_reason=folded.block_reason,
             additional_contexts=folded.additional_contexts,
+            warnings=folded.warnings,
         )
 
     async def run_post_compact(self, trigger: str = "auto") -> ContextOutcome:
         """After a summarization pass — a notification hook (state saved, etc.)."""
         payload = {"hook_event_name": "PostCompact", "trigger": trigger}
-        await self._dispatch("PostCompact", trigger, payload)
-        return ContextOutcome()
+        folded = await self._dispatch("PostCompact", trigger, payload)
+        return ContextOutcome(warnings=folded.warnings)
 
     async def run_permission_request(
         self, tool_name: str, tool_input: Any, *, tool_use_id: str = ""
@@ -256,17 +271,32 @@ class HooksEngine:
         completions = await self._run_handlers("PermissionRequest", tool_name, payload)
         # Fold conservatively: any deny wins immediately (declaration order);
         # otherwise the last allow wins; otherwise no verdict.
+        warnings: list[str] = []
+        decision: str | None = None
+        message = ""
         resolved_allow = False
         for _order, dec in sorted(completions, key=lambda item: item[0]):
+            if dec.invalid_reason:
+                warnings.append(dec.invalid_reason)
+            if dec.error:
+                warnings.append(dec.error)
             if dec.status == "failed":
                 continue
-            if dec.permission == "deny":
-                return PermissionRequestOutcome(
-                    decision="deny", message=dec.block_reason or "denied by hook"
-                )
-            if dec.permission == "allow":
+            if dec.permission == "deny" and decision is None:
+                decision = "deny"
+                message = dec.block_reason or "denied by hook"
+            elif dec.permission == "allow":
                 resolved_allow = True
-        return PermissionRequestOutcome(decision="allow" if resolved_allow else None)
+        for warning in warnings:
+            logger.warning("hook warning: {}", warning)
+        if decision == "deny":
+            return PermissionRequestOutcome(
+                decision="deny", message=message, warnings=warnings
+            )
+        return PermissionRequestOutcome(
+            decision="allow" if resolved_allow else None,
+            warnings=warnings,
+        )
 
     # SubagentStart / SubagentStop mirror SessionStart / Stop but for a spawned
     # sub-agent's own session; the caller passes the sub-agent's id/type as
@@ -286,6 +316,7 @@ class HooksEngine:
             block=folded.block,
             block_reason=folded.block_reason,
             additional_contexts=folded.additional_contexts,
+            warnings=folded.warnings,
         )
 
     async def run_subagent_stop(
@@ -301,7 +332,11 @@ class HooksEngine:
             "stop_hook_active": stop_hook_active,
         }
         folded = await self._dispatch("SubagentStop", None, payload)
-        return StopOutcome(block=folded.block, block_reason=folded.block_reason)
+        return StopOutcome(
+            block=folded.block,
+            block_reason=folded.block_reason,
+            warnings=folded.warnings,
+        )
 
     # -- dispatch core ---------------------------------------------------------
 
@@ -397,9 +432,12 @@ class HooksEngine:
     async def _dispatch(
         self, event_name: str, matcher_input: str | None, payload_fields: dict
     ) -> _FoldedOutcome:
-        return self._fold(
+        folded = self._fold(
             await self._run_handlers(event_name, matcher_input, payload_fields)
         )
+        for warning in folded.warnings:
+            logger.warning("hook warning: {}", warning)
+        return folded
 
     @staticmethod
     def _fold(completions: list[tuple[int, HandlerDecision]]) -> _FoldedOutcome:
