@@ -5,6 +5,31 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-20 · Resumed Sessions without internal notes
+
+- **Internal notes are not shown as your messages.** DeepCode adds notes to a
+  Session for the model, such as a reminder that it is repeating itself. A
+  note saved from the model's history was not recognized when the Session was
+  resumed, so it appeared among the messages you had sent. It is now left
+  out, and the model still sees it. (#418)
+
+## 2026-12-19 · Search that stays fast around locked folders
+
+- **`grep` keeps ripgrep's results when some paths cannot be opened.** One
+  folder without read permission sent the whole search to a slower Python
+  scan, which also ignored `.gitignore`. DeepCode now uses what ripgrep found
+  in the folders it could read. (#419)
+- **The Python scan has limits.** It stops after 50,000 files, 30 seconds or
+  1,000 matching files, and the result says so. `grep` and `glob` calls also
+  have a two-minute deadline. (#419)
+
+## 2026-12-18 · Claude's encrypted reasoning is sent back
+
+- **Encrypted reasoning is replayed.** Claude can return part of its reasoning
+  encrypted, as a `redacted_thinking` block. DeepCode dropped that block, and
+  with thinking on, the request after a tool call could fail with a 400
+  error. The block now goes back unchanged and in order. (#413)
+
 ## 2026-12-16 · Website and documentation
 
 - **English and Chinese homepages.** The [website](website/README.md) includes

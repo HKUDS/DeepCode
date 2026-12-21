@@ -42,6 +42,15 @@
 
 ## 📰 新闻
 
+- **2026-12-20** 🧹 **恢复会话更干净** — 恢复会话时，DeepCode 的内部提醒不再显示成你发过的消息。([#418](https://github.com/HKUDS/DeepCode/pull/418))
+
+- **2026-12-19** 🔎 **遇到打不开的文件夹，搜索依然很快** — 有文件夹打不开时，`grep` 继续使用 ripgrep，不再退回会忽略 `.gitignore` 的慢速扫描。([#419](https://github.com/HKUDS/DeepCode/pull/419))
+
+- **2026-12-18** 🧠 **Claude 的思考内容跨工具调用保留** — DeepCode 现在会把 Claude 加密的思考内容随下一次请求发回。以前漏发时，工具调用后的下一次请求可能报 400 错误。([#413](https://github.com/HKUDS/DeepCode/pull/413))
+
+<details>
+<summary>更早的新闻</summary>
+
 - **2026-12-17** 🎬 **[DeepCode 2.5 发布短片上线](https://youtu.be/TQ77G5EGuGs)** — 从提出需求到实际操作，看 DeepCode 如何搭建三维古堡漫游应用、从开普勒数据中找出系外行星的信号，再让模拟绘图机画出手绘曲线。
 
 - **2026-12-16** 🧭 **官网与文档改版** — [DeepCode 官网](https://hkuds.github.io/DeepCode/)新增中文首页。[中文指南](docs/guide/zh.md)和[英文教程](docs/guide/getting-started.md)带你安装 DeepCode、连接模型并完成第一个编程任务。
@@ -49,9 +58,6 @@
 - **2026-12-15** 📬 **DeepCode v2.5.0 发布 · 飞书审批与工具权限**
   - **手机审批** — [社区集成](docs/integrations/FEISHU_APPROVALS.md)会把工具调用请求发送到飞书，你可以直接在卡片上审批。
   - **工具权限** — [智能体预设](docs/guide/configuration.md#agent-presets)禁用 `bash` 时，也会禁用 `code`、`bash_output` 和 `bash_kill`。
-
-<details>
-<summary>更早的新闻</summary>
 
 - **2026-12-14** 🗃️ **记忆分类与工作流预览** — 可以给记忆笔记分类，开启分步提示，还能[预览工作流的执行顺序](docs/guide/goals-and-headless.md#preview-workflow-files)，预览时不会运行任何步骤。
 

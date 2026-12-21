@@ -42,6 +42,15 @@ An open-source coding agent that edits code, runs tests and resumes interrupted 
 
 ## 📰 News
 
+- **2026-12-20** 🧹 **Cleaner resumed Sessions** — When you resume a Session, DeepCode's internal reminders no longer show up as messages you sent. ([#418](https://github.com/HKUDS/DeepCode/pull/418))
+
+- **2026-12-19** 🔎 **Faster search around locked folders** — When some folders cannot be opened, `grep` keeps using ripgrep instead of a slow scan that ignored `.gitignore`. ([#419](https://github.com/HKUDS/DeepCode/pull/419))
+
+- **2026-12-18** 🧠 **Claude reasoning across tool calls** — DeepCode now sends Claude's encrypted reasoning back with the next request. Leaving it out could make the request after a tool call fail with a 400 error. ([#413](https://github.com/HKUDS/DeepCode/pull/413))
+
+<details>
+<summary>Earlier news</summary>
+
 - **2026-12-17** 🎬 **[DeepCode 2.5 on YouTube](https://youtu.be/TQ77G5EGuGs)** — Follow three projects from prompt to working app. Explore a castle in 3D, find a planet’s signal in Kepler data and turn a sketch into a simulated drawing machine.
 
 - **2026-12-16** 🧭 **Website and documentation refresh** — The [DeepCode website](https://hkuds.github.io/DeepCode/) now supports English and Chinese. The [English](docs/guide/getting-started.md) and [Chinese](docs/guide/zh.md) guides walk you through installation, model setup and your first coding task.
@@ -49,9 +58,6 @@ An open-source coding agent that edits code, runs tests and resumes interrupted 
 - **2026-12-15** 📬 **DeepCode v2.5.0 — Feishu approvals and tool permissions**
   - **Approve from your phone.** A [community package](docs/integrations/FEISHU_APPROVALS.md) forwards tool requests to Feishu as interactive cards.
   - **Control which tools can run.** [Agent presets](docs/guide/configuration.md#agent-presets) that exclude `bash` now also exclude `code`, `bash_output` and `bash_kill`.
-
-<details>
-<summary>Earlier news</summary>
 
 - **2026-12-14** 🗃️ **Memory categories and workflow previews** — Tag notes by kind, [preview the order of workflow steps](docs/guide/goals-and-headless.md#preview-workflow-files) without running them, or enable step-by-step prompts.
 
