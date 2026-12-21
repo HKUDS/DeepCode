@@ -91,6 +91,7 @@ def is_compaction_checkpoint(message: SessionMessage) -> bool:
 def is_context_note(message: SessionMessage) -> bool:
     """True for runner-injected context, not a conversational turn.
 
+    Notes saved directly from kernel history carry ``contextNote``.
     The context-note sink stamps every note with a ``delivery`` marker
     (``mid_turn``/``between_turns``). Notes are model-visible log entries
     — repeat-guard reminders, sub-agent results, Goal updates — that sit
@@ -105,10 +106,12 @@ def is_context_note(message: SessionMessage) -> bool:
     if message.role != "user":
         return False
     metadata = message.metadata or {}
+    note = metadata.get(CONTEXT_NOTE_META)
+    if isinstance(note, str) and note:
+        return True
     if metadata.get("source") == TurnInputSource.TURN_INTERRUPT.value:
         return True
     # User input also carries delivery provenance (current_turn/next_turn).
-    # Only the context-note sink's markers identify internal user-role notes.
     return metadata.get("delivery") in ("mid_turn", "between_turns")
 
 
