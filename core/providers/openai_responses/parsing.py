@@ -77,6 +77,7 @@ async def consume_sse(
     content = ""
     tool_calls: list[ToolCallRequest] = []
     tool_call_buffers: dict[str, dict[str, Any]] = {}
+    item_id_to_call_id: dict[str, str] = {}
     finish_reason = "stop"
 
     async for event in iter_sse(response):
@@ -87,8 +88,11 @@ async def consume_sse(
                 call_id = item.get("call_id")
                 if not call_id:
                     continue
+                item_id = item.get("id")
+                if item_id:
+                    item_id_to_call_id[str(item_id)] = call_id
                 tool_call_buffers[call_id] = {
-                    "id": item.get("id"),
+                    "id": item_id,
                     "name": item.get("name"),
                     "arguments": item.get("arguments") or "",
                 }
@@ -102,11 +106,15 @@ async def consume_sse(
             if on_reasoning_delta and delta_text:
                 await on_reasoning_delta(delta_text, ReasoningChannel.SUMMARY)
         elif event_type == "response.function_call_arguments.delta":
-            call_id = event.get("call_id")
+            call_id = event.get("call_id") or item_id_to_call_id.get(
+                str(event.get("item_id") or "")
+            )
             if call_id and call_id in tool_call_buffers:
                 tool_call_buffers[call_id]["arguments"] += event.get("delta") or ""
         elif event_type == "response.function_call_arguments.done":
-            call_id = event.get("call_id")
+            call_id = event.get("call_id") or item_id_to_call_id.get(
+                str(event.get("item_id") or "")
+            )
             if call_id and call_id in tool_call_buffers:
                 tool_call_buffers[call_id]["arguments"] = event.get("arguments") or ""
         elif event_type == "response.output_item.done":
@@ -262,6 +270,7 @@ async def consume_sdk_stream(
     content = ""
     tool_calls: list[ToolCallRequest] = []
     tool_call_buffers: dict[str, dict[str, Any]] = {}
+    item_id_to_call_id: dict[str, str] = {}
     finish_reason = "stop"
     terminal_seen = False
     usage: dict[str, int] = {}
@@ -276,8 +285,11 @@ async def consume_sdk_stream(
                 call_id = getattr(item, "call_id", None)
                 if not call_id:
                     continue
+                item_id = getattr(item, "id", None)
+                if item_id:
+                    item_id_to_call_id[str(item_id)] = call_id
                 tool_call_buffers[call_id] = {
-                    "id": getattr(item, "id", None),
+                    "id": item_id,
                     "name": getattr(item, "name", None),
                     "arguments": getattr(item, "arguments", None) or "",
                 }
@@ -291,13 +303,17 @@ async def consume_sdk_stream(
             if on_reasoning_delta and delta_text:
                 await on_reasoning_delta(delta_text, ReasoningChannel.SUMMARY)
         elif event_type == "response.function_call_arguments.delta":
-            call_id = getattr(event, "call_id", None)
+            call_id = getattr(event, "call_id", None) or item_id_to_call_id.get(
+                str(getattr(event, "item_id", None) or "")
+            )
             if call_id and call_id in tool_call_buffers:
                 tool_call_buffers[call_id]["arguments"] += (
                     getattr(event, "delta", "") or ""
                 )
         elif event_type == "response.function_call_arguments.done":
-            call_id = getattr(event, "call_id", None)
+            call_id = getattr(event, "call_id", None) or item_id_to_call_id.get(
+                str(getattr(event, "item_id", None) or "")
+            )
             if call_id and call_id in tool_call_buffers:
                 tool_call_buffers[call_id]["arguments"] = (
                     getattr(event, "arguments", "") or ""

@@ -336,6 +336,14 @@ def test_only_runtime_notes_count_as_context_notes() -> None:
     assert is_context_note(user(delivery="mid_turn", source="goal_update"))
     assert is_context_note(user(delivery="between_turns", source="subagent"))
     assert is_context_note(user(source="turn_interrupt"))
+    assert is_context_note(user(contextNote="repeat_guard"))
+    assert not is_context_note(user(contextNote=""))
+    assert not is_context_note(
+        SessionMessage("user", "text", metadata={"contextNote": 123})
+    )
+    assert not is_context_note(
+        SessionMessage("assistant", "text", metadata={"contextNote": "repeat_guard"})
+    )
     # What a person sent, whenever it was delivered, is not a note.
     assert not is_context_note(user(delivery="current_turn", source="start"))
     assert not is_context_note(user(source="steer", messageId="m1"))
@@ -530,6 +538,8 @@ def test_a_note_no_sink_recorded_still_comes_back_marked() -> None:
         },
     ]
     stored = new_records_from_history(history, stored=())
+    assert not is_context_note(stored[0])
+    assert is_context_note(stored[1])
     rebuilt = visible_kernel_history(stored)
     assert [entry.get(CONTEXT_NOTE_KEY) for entry in rebuilt] == [None, "repeat_guard"]
 
