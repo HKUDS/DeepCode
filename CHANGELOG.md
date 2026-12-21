@@ -31,9 +31,9 @@ Released versions are named in the entry title; the version on PyPI is
   1,000 matching files, and the result says so. `grep` and `glob` calls also
   have a two-minute deadline. (#419)
 
-- **Optional Context.dev search.** `CONTEXT_DEV_API_KEY` adds Context.dev with
-  Highlights to `web_search`, after DeepSeek and before the HTML engines.
-  Existing defaults and explicit custom search endpoints are unchanged.
+- `CONTEXT_DEV_API_KEY` adds Context.dev with Highlights to `web_search`, after
+  DeepSeek and before the HTML engines. Existing defaults and explicit custom
+  search endpoints are unchanged.
 
 ## 2026-12-18 · Claude's encrypted reasoning is sent back
 
