@@ -4,6 +4,13 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-21 · 工具调用不再丢掉流式参数
+
+- **流式参数会对应到正确的工具调用。** OpenAI Responses 接口在流式发送参数时，
+  用 item id 标明属于哪个工具调用。DeepCode 以前只认 call id，会丢掉这些参数；
+  如果服务最后不再重发完整参数，工具就会收到空参数。现在两种 id 都能识别，同时
+  调用多个工具时也一样。(#406)
+
 ## 2026-12-20 · 恢复会话时不再混入内部提醒
 
 - **内部提醒不再显示成你的消息。** DeepCode 会在会话里给模型加一些提醒，例如

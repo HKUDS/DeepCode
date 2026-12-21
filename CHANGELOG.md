@@ -5,6 +5,14 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-21 · Tool calls that keep their streamed arguments
+
+- **Streamed arguments reach the right tool call.** The OpenAI Responses API
+  names a call by its item id while its arguments stream in. DeepCode looked
+  only for the call id and dropped them, so with a service that does not
+  repeat the arguments at the end, the tool ran with none. Both ids now work,
+  also when several tools are called at once. (#406)
+
 ## 2026-12-20 · Resumed Sessions without internal notes
 
 - **Internal notes are not shown as your messages.** DeepCode adds notes to a

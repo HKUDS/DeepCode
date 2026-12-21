@@ -42,14 +42,16 @@ An open-source coding agent that edits code, runs tests and resumes interrupted 
 
 ## 📰 News
 
+- **2026-12-21** 🔧 **Tool calls that keep their arguments** — Some services that use the OpenAI Responses API send a tool's arguments only while streaming. DeepCode now matches them to the right call, so the tool no longer runs with empty arguments. ([#406](https://github.com/HKUDS/DeepCode/pull/406))
+
 - **2026-12-20** 🧹 **Cleaner resumed Sessions** — When you resume a Session, DeepCode's internal reminders no longer show up as messages you sent. ([#418](https://github.com/HKUDS/DeepCode/pull/418))
 
 - **2026-12-19** 🔎 **Faster search around locked folders** — When some folders cannot be opened, `grep` keeps using ripgrep instead of a slow scan that ignored `.gitignore`. ([#419](https://github.com/HKUDS/DeepCode/pull/419))
 
-- **2026-12-18** 🧠 **Claude reasoning across tool calls** — DeepCode now sends Claude's encrypted reasoning back with the next request. Leaving it out could make the request after a tool call fail with a 400 error. ([#413](https://github.com/HKUDS/DeepCode/pull/413))
-
 <details>
 <summary>Earlier news</summary>
+
+- **2026-12-18** 🧠 **Claude reasoning across tool calls** — DeepCode now sends Claude's encrypted reasoning back with the next request. Leaving it out could make the request after a tool call fail with a 400 error. ([#413](https://github.com/HKUDS/DeepCode/pull/413))
 
 - **2026-12-17** 🎬 **[DeepCode 2.5 on YouTube](https://youtu.be/TQ77G5EGuGs)** — Follow three projects from prompt to working app. Explore a castle in 3D, find a planet’s signal in Kepler data and turn a sketch into a simulated drawing machine.
 

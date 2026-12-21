@@ -42,14 +42,16 @@
 
 ## 📰 新闻
 
+- **2026-12-21** 🔧 **工具调用不再丢参数** — 有些使用 OpenAI Responses 接口的服务只在流式输出中发送工具参数。DeepCode 现在能把参数对应到正确的工具调用，工具不会再收到空参数。([#406](https://github.com/HKUDS/DeepCode/pull/406))
+
 - **2026-12-20** 🧹 **恢复会话更干净** — 恢复会话时，DeepCode 的内部提醒不再显示成你发过的消息。([#418](https://github.com/HKUDS/DeepCode/pull/418))
 
 - **2026-12-19** 🔎 **遇到打不开的文件夹，搜索依然很快** — 有文件夹打不开时，`grep` 继续使用 ripgrep，不再退回会忽略 `.gitignore` 的慢速扫描。([#419](https://github.com/HKUDS/DeepCode/pull/419))
 
-- **2026-12-18** 🧠 **Claude 的思考内容跨工具调用保留** — DeepCode 现在会把 Claude 加密的思考内容随下一次请求发回。以前漏发时，工具调用后的下一次请求可能报 400 错误。([#413](https://github.com/HKUDS/DeepCode/pull/413))
-
 <details>
 <summary>更早的新闻</summary>
+
+- **2026-12-18** 🧠 **Claude 的思考内容跨工具调用保留** — DeepCode 现在会把 Claude 加密的思考内容随下一次请求发回。以前漏发时，工具调用后的下一次请求可能报 400 错误。([#413](https://github.com/HKUDS/DeepCode/pull/413))
 
 - **2026-12-17** 🎬 **[DeepCode 2.5 发布短片上线](https://youtu.be/TQ77G5EGuGs)** — 从提出需求到实际操作，看 DeepCode 如何搭建三维古堡漫游应用、从开普勒数据中找出系外行星的信号，再让模拟绘图机画出手绘曲线。
 
