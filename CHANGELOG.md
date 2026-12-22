@@ -5,6 +5,22 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-23 · Skills and context reach Claude through gateways
+
+- **Messages are joined, not replaced.** DeepCode puts a selected Skill or the
+  environment details in a message right before yours, and joins the two for
+  services that want alternating roles. With a Claude model on OpenRouter,
+  Requesty or Opper, the first of the two is marked for prompt caching, and
+  your message replaced it. Both are now sent, and the cache mark stays.
+  Messages that contain images are joined the same way. (#415)
+
+## 2026-12-22 · Edits that do not swallow a line
+
+- **A two-line edit no longer matches three lines.** When the text to replace
+  was two lines ending with a line break, and the file had one more line
+  between them, the loose matching replaced all three and the middle line was
+  lost. DeepCode now reports that the text was not found. (#407)
+
 ## 2026-12-21 · Tool calls that keep their streamed arguments
 
 - **Streamed arguments reach the right tool call.** The OpenAI Responses API

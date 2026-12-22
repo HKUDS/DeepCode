@@ -42,14 +42,18 @@ An open-source coding agent that edits code, runs tests and resumes interrupted 
 
 ## 📰 News
 
+- **2026-12-23** 🧩 **Skills reach Claude on OpenRouter** — With a Claude model on OpenRouter, Requesty or Opper, the Skill you picked could be left out of the request. DeepCode now sends it along with your message. ([#415](https://github.com/HKUDS/DeepCode/pull/415))
+
+- **2026-12-22** ✂️ **Edits that do not swallow a line** — When the model asked to replace two lines that had another line between them, DeepCode could delete that line without a word. It now refuses the edit, so the model has to read the file again. ([#407](https://github.com/HKUDS/DeepCode/pull/407))
+
 - **2026-12-21** 🔧 **Tool calls that keep their arguments** — Some services that use the OpenAI Responses API send a tool's arguments only while streaming. DeepCode now matches them to the right call, so the tool no longer runs with empty arguments. ([#406](https://github.com/HKUDS/DeepCode/pull/406))
+
+<details>
+<summary>Earlier news</summary>
 
 - **2026-12-20** 🧹 **Cleaner resumed Sessions** — When you resume a Session, DeepCode's internal reminders no longer show up as messages you sent. ([#418](https://github.com/HKUDS/DeepCode/pull/418))
 
 - **2026-12-19** 🔎 **Faster search around locked folders** — When some folders cannot be opened, `grep` keeps using ripgrep instead of a slow scan that ignored `.gitignore`. ([#419](https://github.com/HKUDS/DeepCode/pull/419))
-
-<details>
-<summary>Earlier news</summary>
 
 - **2026-12-18** 🧠 **Claude reasoning across tool calls** — DeepCode now sends Claude's encrypted reasoning back with the next request. Leaving it out could make the request after a tool call fail with a 400 error. ([#413](https://github.com/HKUDS/DeepCode/pull/413))
 
