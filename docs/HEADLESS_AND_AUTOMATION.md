@@ -92,6 +92,9 @@ Create or steer a Goal in Web, Desktop or the terminal UI. Use
 deepcode loop "Implement the requested feature and verify it"
 ```
 
+Without a terminal, `loop` denies an approval in **Ask** mode like `exec` does,
+and the Goal continues.
+
 An optional test command tells the Agent what it must run before deciding
 whether the Goal is complete, and DeepCode runs it itself, with the agent's
 command rights, before it accepts the claim. `--check` adds more such commands:
@@ -386,6 +389,8 @@ deepcode exec "检查本次修改" \
 ```console
 deepcode loop "实现指定功能并完成验证"
 ```
+
+没有终端时，`loop` 与 `exec` 一样，会在 **Ask** 模式下拒绝审批请求，目标会继续执行。
 
 可选的测试命令会要求 Agent 在判断完成之前运行它；DeepCode 接受完成声明之前
 也会以 Agent 自己的命令权限运行一次。`--check` 可以再加更多这样的命令：
