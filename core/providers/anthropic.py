@@ -103,7 +103,6 @@ class AnthropicProvider(LLMProvider):
         client_kw: dict[str, Any] = {}
         if api_key:
             client_kw["api_key"] = api_key
-            client_kw["auth_token"] = ""
         if api_base:
             client_kw["base_url"] = api_base
         if extra_headers:
@@ -111,6 +110,8 @@ class AnthropicProvider(LLMProvider):
         # Keep retries centralized in LLMProvider._run_with_retry to avoid retry amplification.
         client_kw["max_retries"] = 0
         self._client = AsyncAnthropic(**client_kw)
+        # Clear any ambient ANTHROPIC_AUTH_TOKEN picked up by older anthropic 0.x SDKs
+        # without passing auth_token="" to __init__, which anthropic>=2.0.0 rejects.
         if api_key:
             self._client.auth_token = None
 
