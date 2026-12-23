@@ -495,6 +495,7 @@ async def test_anthropic_wire_keeps_selected_key_and_capability_overrides(
                 headers["x-api-key"] == "selected-key"
                 and "authorization" not in headers
             )
+            assert headers["anthropic-version"] == "2023-06-01"
             assert "thinking" not in seen[0]["body"]
             assert ("temperature" in seen[0]["body"]) == (
                 temperature_override is not False
@@ -528,6 +529,67 @@ async def test_anthropic_wire_keeps_selected_key_and_capability_overrides(
             assert response.finish_reason == "error" and len(seen) == 1
         finally:
             await provider.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("relay", [None, "Bearer relay-token"])
+async def test_anthropic_key_header_survives_an_sdk_that_sends_bearer_keys(
+    monkeypatch, relay
+):
+    import anthropic
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from core.providers.anthropic import AnthropicProvider
+
+    class BearerKeyClient(anthropic.AsyncAnthropic):
+        """Credential rules of Anthropic SDK 2.x, whichever SDK is installed."""
+
+        def __init__(self, *, api_key=None, auth_token=None, **kwargs):
+            if api_key is not None and auth_token is not None:
+                raise ValueError("Pass at most one of `api_key=`, `auth_token=`")
+            super().__init__(api_key=api_key, auth_token=auth_token, **kwargs)
+
+        @property
+        def auth_headers(self):
+            return {"Authorization": f"Bearer {self.api_key}"}
+
+    seen = []
+
+    async def handler(request):
+        seen.append(
+            (request.headers.get("X-Api-Key"), request.headers.get("Authorization"))
+        )
+        return web.json_response(
+            {
+                "id": "msg",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-sonnet-4-6",
+                "content": [{"type": "text", "text": "OK"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            }
+        )
+
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", BearerKeyClient)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    application = web.Application()
+    application.router.add_post("/v1/messages", handler)
+    async with TestServer(application) as server:
+        provider = AnthropicProvider(
+            api_key="first-key",
+            api_base=str(server.make_url("/")),
+            default_model="claude-sonnet-4-6",
+            extra_headers={"Authorization": relay} if relay else None,
+        )
+        try:
+            messages = [{"role": "user", "content": "hello"}]
+            assert (await provider.chat(messages)).content == "OK"
+            provider._set_runtime_credential("rotated-key")
+            assert (await provider.chat(messages)).content == "OK"
+        finally:
+            await provider.aclose()
+    assert seen == [("first-key", relay), ("rotated-key", relay)]
 
 
 @pytest.mark.asyncio
