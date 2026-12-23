@@ -438,6 +438,41 @@ async def test_streaming_request_respects_explicit_safety_cap(
 
 
 @pytest.mark.asyncio
+async def test_meter_prices_the_request_with_transient_context():
+    provider = ScriptedProvider(
+        [LLMResponse(content="ok", finish_reason="stop", usage={"prompt_tokens": 500})]
+    )
+    skill = {"role": "user", "content": "<skill>check the diff</skill>"}
+    spec = _spec(provider, transient_context_messages=(skill,))
+
+    await AgentRunner(provider).run(spec)
+
+    sent = provider.requests[0]["messages"]
+    assert skill in sent
+    assert spec.token_meter.measure(provider, spec.model, sent) == 500
+
+
+@pytest.mark.asyncio
+async def test_finalization_retry_counts_usage_without_repricing_the_tool_request():
+    provider = ScriptedProvider(
+        [
+            LLMResponse(content="", finish_reason="stop", usage={"prompt_tokens": 500}),
+            LLMResponse(content="", finish_reason="stop", usage={"prompt_tokens": 510}),
+            LLMResponse(
+                content="ok", finish_reason="stop", usage={"prompt_tokens": 20}
+            ),
+        ]
+    )
+    spec = _spec(provider)
+    result = await AgentRunner(provider).run(spec)
+
+    assert result.usage["prompt_tokens"] == 1_030
+    assert provider.requests[-1]["tools"] is None
+    sent = provider.requests[-2]["messages"]
+    assert spec.token_meter.measure(provider, spec.model, sent) == 510
+
+
+@pytest.mark.asyncio
 async def test_finalization_retry_sends_transient_context_once():
     provider = ScriptedProvider(
         [

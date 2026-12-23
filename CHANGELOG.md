@@ -13,6 +13,10 @@ Released versions are named in the entry title; the version on PyPI is
   Requesty or Opper, the first of the two is marked for prompt caching, and
   your message replaced it. Both are now sent, and the cache mark stays.
   Messages that contain images are joined the same way. (#415)
+- **DeepCode rechecks the context budget after trimming a request.** Using the
+  smaller request's token count for the entire conversation could send too much
+  history on the next turn. The estimate now includes active Skills and excludes
+  separate calls for summaries and final replies. (#435)
 
 ## 2026-12-22 · Edits that do not swallow a line
 

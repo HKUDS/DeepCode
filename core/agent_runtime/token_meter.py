@@ -92,12 +92,20 @@ def _body(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [message for message in messages if message.get("role") != "system"]
 
 
+def _user_prompts(body: list[dict[str, Any]]) -> tuple[Any, ...]:
+    # A trimmed tail can have the same roles and lengths as the start of
+    # the full history. Compare the user prompts too, without serializing
+    # the conversation or changing the compaction memo's signature.
+    return tuple(m.get("content") for m in body if m.get("role") == "user")
+
+
 @dataclass(slots=True)
 class _Anchor:
     """One real request's reported prompt size and the history it priced."""
 
     prompt_tokens: int
     shape: tuple[tuple[str, int], ...]
+    user_prompts: tuple[Any, ...]
 
 
 class ProviderAnchoredTokenMeter:
@@ -127,9 +135,11 @@ class ProviderAnchoredTokenMeter:
         if prompt_tokens <= 0:
             return
         # A cached read is still part of the prompt the window has to hold.
+        body = _body(messages)
         self._anchor = _Anchor(
             prompt_tokens=prompt_tokens,
-            shape=_shape(_body(messages)),
+            shape=_shape(body),
+            user_prompts=_user_prompts(body),
         )
 
     def measure(
@@ -142,9 +152,12 @@ class ProviderAnchoredTokenMeter:
         anchor = self._anchor
         if anchor is not None:
             body = _body(messages)
-            shape = _shape(body)
             anchored = len(anchor.shape)
-            if len(shape) >= anchored and shape[:anchored] == anchor.shape:
+            prefix = body[:anchored]
+            if (
+                _shape(prefix) == anchor.shape
+                and _user_prompts(prefix) == anchor.user_prompts
+            ):
                 delta = sum(
                     estimate_message_tokens(message) for message in body[anchored:]
                 )
