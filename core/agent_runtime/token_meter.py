@@ -28,7 +28,7 @@ gap, and every response carries one.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Mapping, Protocol
 
 from core.agent_runtime.helpers import (
@@ -92,20 +92,13 @@ def _body(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [message for message in messages if message.get("role") != "system"]
 
 
-def _user_prompts(body: list[dict[str, Any]]) -> tuple[Any, ...]:
-    # A trimmed tail can have the same roles and lengths as the start of
-    # the full history. Compare the user prompts too, without serializing
-    # the conversation or changing the compaction memo's signature.
-    return tuple(m.get("content") for m in body if m.get("role") == "user")
-
-
 @dataclass(slots=True)
 class _Anchor:
     """One real request's reported prompt size and the history it priced."""
 
     prompt_tokens: int
     shape: tuple[tuple[str, int], ...]
-    user_prompts: tuple[Any, ...]
+    messages: list[dict[str, Any]] = field(repr=False)
 
 
 class ProviderAnchoredTokenMeter:
@@ -139,7 +132,7 @@ class ProviderAnchoredTokenMeter:
         self._anchor = _Anchor(
             prompt_tokens=prompt_tokens,
             shape=_shape(body),
-            user_prompts=_user_prompts(body),
+            messages=[message.copy() for message in body],
         )
 
     def measure(
@@ -154,10 +147,9 @@ class ProviderAnchoredTokenMeter:
             body = _body(messages)
             anchored = len(anchor.shape)
             prefix = body[:anchored]
-            if (
-                _shape(prefix) == anchor.shape
-                and _user_prompts(prefix) == anchor.user_prompts
-            ):
+            # A snipped tail can have the same roles and lengths as the
+            # original prefix, even with very different tool arguments.
+            if _shape(prefix) == anchor.shape and prefix == anchor.messages:
                 delta = sum(
                     estimate_message_tokens(message) for message in body[anchored:]
                 )
