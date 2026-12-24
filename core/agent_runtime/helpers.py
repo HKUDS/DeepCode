@@ -37,10 +37,38 @@ def image_placeholder_text(path: str | None, *, empty: str = "[image]") -> str:
     return f"[image: {path}]" if path else empty
 
 
-def truncate_text(text: str, max_chars: int) -> str:
+def head_tail_preview(text: str, max_chars: int, *, head_ratio: float = 0.5) -> str:
+    """Keep both ends of an oversized text and state exactly what was dropped.
+
+    A command's first lines carry the context (which command, which file) and
+    its last lines carry the failure; a head-only or tail-only preview hides one
+    of them. The omission count is UTF-8 bytes, not characters, so it matches
+    what a byte-oriented reader would have lost.
+    """
     if max_chars <= 0 or len(text) <= max_chars:
         return text
-    return text[:max_chars] + "\n... (truncated)"
+    ratio = min(0.9, max(0.1, head_ratio))
+    total_bytes = len(text.encode("utf-8"))
+    budget = max_chars
+    while True:
+        marker = f"\n... ({total_bytes} bytes omitted) ...\n"
+        keep = max(2, budget - len(marker))
+        head_chars = max(1, int(keep * ratio))
+        tail_chars = max(1, keep - head_chars)
+        head = text[:head_chars]
+        tail = text[-tail_chars:] if tail_chars else ""
+        omitted = total_bytes - len(head.encode("utf-8")) - len(tail.encode("utf-8"))
+        marker = f"\n... ({max(0, omitted)} bytes omitted) ...\n"
+        candidate = head + marker + tail
+        if len(candidate) <= max_chars or budget <= 16:
+            return candidate
+        # The marker grew or the split was unlucky; give the excess back.
+        budget -= len(candidate) - max_chars
+
+
+def truncate_text(text: str, max_chars: int) -> str:
+    """Backward-compatible name for a bounded head+tail preview."""
+    return head_tail_preview(text, max_chars)
 
 
 _UNSAFE_CHARS = re.compile(r'[<>:"/\\|?*]')
@@ -236,7 +264,7 @@ def maybe_persist_tool_result(
         else:
             _write_text_atomic(path, text_payload)
 
-    preview = text_payload[:_TOOL_RESULT_PREVIEW_CHARS]
+    preview = head_tail_preview(text_payload, _TOOL_RESULT_PREVIEW_CHARS)
     return _render_tool_result_reference(
         path,
         original_size=len(text_payload),
