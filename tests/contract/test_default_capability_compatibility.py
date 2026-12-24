@@ -47,6 +47,10 @@ _DEFAULT_TOOL_PARAMETERS = {
         "timeout": ("integer", False),
         "run_in_background": ("boolean", False),
     },
+    "powershell": {
+        "command": ("string", True),
+        "timeout": ("number", False),
+    },
     "bash_output": {
         "shell_id": ("string", True),
         "filter": ("string", False),
