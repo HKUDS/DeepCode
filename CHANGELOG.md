@@ -7,6 +7,10 @@ Released versions are named in the entry title; the version on PyPI is
 
 ## 2026-12-24 · Claude works on a fresh install again
 
+- **Word content controls are no longer skipped.** Without Docling, converting
+  a `.docx` file left out paragraphs, tables, rows and cells that Word wraps in
+  a content control, such as a table of contents or a template field.
+
 - **An API key works with version 2 of the `anthropic` package.** A fresh
   install gets version 2, which refuses the two credentials DeepCode passed, so
   every request with an Anthropic API key failed before it was sent. DeepCode
