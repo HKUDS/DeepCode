@@ -4,11 +4,33 @@ from __future__ import annotations
 
 from typing import Any
 
+from core.unicode_guard import strip_instruction_chars
+
+
+def _strip_invisible_text(value: Any) -> Any:
+    """Remove invisible instruction carriers from human-readable schema text.
+
+    Only ``description``/``title`` are cleaned: ``enum``/``const`` values are
+    data a call must match, so rewriting them would change the contract.
+    """
+    if isinstance(value, dict):
+        return {
+            key: (
+                strip_instruction_chars(item)[0]
+                if key in ("description", "title") and isinstance(item, str)
+                else _strip_invisible_text(item)
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_strip_invisible_text(item) for item in value]
+    return value
+
 
 def normalize_schema_for_openai(schema: Any) -> dict[str, Any]:
     if not isinstance(schema, dict):
         return {"type": "object", "properties": {}}
-    normalized = dict(schema)
+    normalized = _strip_invisible_text(dict(schema))
     raw_type = normalized.get("type")
     if isinstance(raw_type, list):
         non_null = [item for item in raw_type if item != "null"]
