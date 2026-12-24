@@ -205,3 +205,134 @@ def test_model_credential_stays_on_its_configured_origin(monkeypatch, base, expe
         lambda self, name: SimpleNamespace(api_key="demo", api_base=base),
     )
     assert web_search_module.resolve_search_api_key() == expected
+
+
+@pytest.mark.asyncio
+async def test_context_search_uses_highlights_and_fixed_contract(monkeypatch):
+    monkeypatch.delenv("DEEPCODE_WEB_SEARCH_URL", raising=False)
+    monkeypatch.setenv("CONTEXT_DEV_API_KEY", " synthetic-context-key ")
+    poster = _FakePoster(
+        {
+            "results": [
+                {
+                    "title": "Context result",
+                    "url": "https://example.com/source",
+                    "description": "description",
+                    "highlights": ["Relevant passage", "Second passage"],
+                }
+            ]
+        }
+    )
+    client = _FakeClient(_SEARCH_HTML)
+    out = await WebSearchTool(client=client, search_api=poster, api_key="").execute(
+        query="example", max_results=2
+    )
+    assert "Relevant passage Second passage" in out and "description" not in out
+    assert "synthetic-context-key" not in out
+    assert client.calls == []
+    assert poster.calls == [
+        {
+            "url": "https://api.context.dev/v1/search",
+            "headers": {
+                "Authorization": "Bearer synthetic-context-key",
+                "Accept": "application/json",
+            },
+            "body": {
+                "query": "example",
+                "index": {"id": "web", "highlights": {}},
+                "limit": 2,
+            },
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_context_preserves_deepseek_priority(monkeypatch):
+    monkeypatch.delenv("DEEPCODE_WEB_SEARCH_URL", raising=False)
+    monkeypatch.setenv("CONTEXT_DEV_API_KEY", "synthetic-context-key")
+    poster = _FakePoster(
+        {
+            "results": [
+                {"title": "DeepSeek", "url": "https://example.com", "snippet": "first"}
+            ]
+        }
+    )
+    out = await WebSearchTool(
+        client=_FakeClient(_SEARCH_HTML), search_api=poster, api_key="deepseek-key"
+    ).execute(query="example")
+    assert "DeepSeek" in out
+    assert len(poster.calls) == 1 and "deepseek.com" in poster.calls[0]["url"]
+
+
+@pytest.mark.asyncio
+async def test_context_respects_custom_html_endpoint(monkeypatch):
+    monkeypatch.setenv("DEEPCODE_WEB_SEARCH_URL", "https://search.example.com")
+    monkeypatch.setenv("CONTEXT_DEV_API_KEY", "synthetic-context-key")
+    poster = _FakePoster()
+    out = await WebSearchTool(
+        client=_FakeClient(_SEARCH_HTML), search_api=poster, api_key=""
+    ).execute(query="example")
+    assert "First result" in out and not poster.calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"results": None},
+        {"results": [None]},
+        {"results": [{"url": 3}]},
+        {
+            "results": [
+                {"title": "bad", "url": "https://example.com", "highlights": [3]}
+            ]
+        },
+        {"results": []},
+    ],
+)
+async def test_context_invalid_or_empty_results_use_existing_fallback(
+    monkeypatch, payload
+):
+    monkeypatch.delenv("DEEPCODE_WEB_SEARCH_URL", raising=False)
+    monkeypatch.setenv("CONTEXT_DEV_API_KEY", "synthetic-context-key")
+    poster = _FakePoster(payload)
+    out = await WebSearchTool(
+        client=_FakeClient(_SEARCH_HTML), search_api=poster, api_key=""
+    ).execute(query="example")
+    assert "First result" in out
+    assert len(poster.calls) == 1 and "context.dev" in poster.calls[0]["url"]
+
+
+@pytest.mark.asyncio
+async def test_context_diagnostics_cannot_echo_key(monkeypatch):
+    monkeypatch.delenv("DEEPCODE_WEB_SEARCH_URL", raising=False)
+    key = "synthetic-'\\\n-key"
+    monkeypatch.setenv("CONTEXT_DEV_API_KEY", key)
+    poster = _FakePoster(error=SafeHttpError(repr(key)))
+    out = await WebSearchTool(
+        client=_FakeClient(""), search_api=poster, api_key=""
+    ).execute(query="example")
+    assert out.is_error and "Context: request failed" in out
+    assert key not in out and repr(key) not in out
+
+
+@pytest.mark.asyncio
+async def test_context_description_and_result_limit(monkeypatch):
+    monkeypatch.delenv("DEEPCODE_WEB_SEARCH_URL", raising=False)
+    monkeypatch.setenv("CONTEXT_DEV_API_KEY", "synthetic-context-key")
+    poster = _FakePoster(
+        {
+            "results": [
+                {
+                    "title": "description-only",
+                    "url": "https://example.com",
+                    "description": "Search description",
+                },
+                {"title": "must be capped", "url": "https://example.org"},
+            ]
+        }
+    )
+    out = await WebSearchTool(
+        client=_FakeClient(""), search_api=poster, api_key=""
+    ).execute(query="example", max_results=1)
+    assert "Search description" in out and "must be capped" not in out
