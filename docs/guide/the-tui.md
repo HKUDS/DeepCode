@@ -84,12 +84,22 @@ until you close the TUI.
 
 ## Inline references
 
-**`@path`** — include a project file in your message. Type `@` and use
-Tab-completion to find the file:
+**`@path`** — attach a file's contents to a message. Start typing a path
+relative to your workspace, such as `@sr`, then use `Tab` to complete it.
+Keep the reference separate from the surrounding words and punctuation.
 
 ```text
 › the parser in @src/config/loader.py rejects valid YAML — why?
 ```
+
+The TUI appends the contents of each file you reference. The file must be
+readable, inside the workspace and no larger than **128 KiB**. If a file is
+missing or too large, the TUI sends your message without that file's contents.
+With `/queue`, the TUI passes the reference along as plain text.
+
+For larger files or paths containing spaces, omit `@` and ask DeepCode to
+read the part you need, for example, “Read the installation section of
+`docs/User Guide.md`.”
 
 **`$skill-name`** — invoke a skill inline, with completion over active skills:
 
