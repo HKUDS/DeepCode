@@ -37,6 +37,7 @@ from core.application.legacy_session_importer import LegacySessionImporter
 from core.application.llm_configuration_service import LLMConfigurationService
 from core.application.mcp_service import McpService
 from core.application.plugin_service import PluginService
+from core.application.process_service import ProcessService
 from core.application.project_service import ProjectService
 from core.application.session_deletion_service import SessionDeletionService
 from core.application.settings_service import SettingsService
@@ -112,6 +113,8 @@ class DeepCodeApplication:
             )
         self.skills = SkillService(self.projects, self.skill_hosts)
         self.extensions = ExtensionService(self.projects, self.skills)
+        # Live view of foreground bash processes (nothing is persisted).
+        self.processes = ProcessService()
         self.mcp = McpService(
             self.projects,
             plugin_servers=self.plugins.host.mcp_servers,
@@ -120,6 +123,9 @@ class DeepCodeApplication:
         if isinstance(effective_session_factory, ConfiguredAgentSessionFactory):
             effective_session_factory.configure_mcp_status_observer(
                 self.mcp.publish_runtime_status
+            )
+            effective_session_factory.configure_process_observer(
+                lambda thread_id, turn_id: self.processes.observe(thread_id, turn_id)
             )
         self.diagnostics = DiagnosticsService(
             database,
