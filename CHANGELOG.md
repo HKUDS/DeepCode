@@ -13,6 +13,10 @@ Released versions are named in the entry title; the version on PyPI is
   now passes only the key. It still sends it as `x-api-key`, which gateways may
   read, and keeps the API version that accepts a `temperature`. (#443)
 
+- **Tracked deletions stay deleted.** Without Docling, converting a `.docx`
+  file kept text removed with Track Changes next to its replacement, and showed
+  moved text twice. The document is now read with the changes accepted.
+
 ## 2026-12-23 · Skills and context reach Claude through gateways
 
 - **Messages are joined, not replaced.** DeepCode puts a selected Skill or the
