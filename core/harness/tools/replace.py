@@ -354,6 +354,16 @@ def replace(
             "replacement."
         )
 
+    if not replace_all and content.count(old_string) > 1:
+        # The exact text is in the file more than once, so the edit is
+        # ambiguous. The looser strategies below must not resolve it: they
+        # match whole lines, and a line that is unique only because of its
+        # indentation would be picked (and its indentation dropped) instead.
+        raise MultipleMatchesError(
+            "Found multiple matches for old_string. Provide more surrounding "
+            "context to make the match unique."
+        )
+
     found = False
     for replacer in _REPLACERS:
         for search in replacer(content, old_string):
