@@ -21,9 +21,9 @@ from core.domain.execution_security import (
     FilesystemScope,
 )
 from core.harness.tools.background import (
+    BackgroundShells,
     BashKillTool,
     BashOutputTool,
-    BackgroundShells,
 )
 from core.harness.tools.files import EditTool, ReadTool, WriteTool
 from core.harness.tools.notebook import NotebookEditTool
@@ -40,7 +40,6 @@ from core.harness.tools.shell import BashTool
 from core.harness.tools.web import WebFetchTool
 from core.harness.tools.web_search import WebSearchTool
 
-
 __all__ = [
     "ApplyPatchTool",
     "BashKillTool",
@@ -51,14 +50,14 @@ __all__ = [
     "GlobTool",
     "GrepTool",
     "MultipleMatchesError",
-    "NotebookEditTool",
     "NotFoundError",
+    "NotebookEditTool",
     "PatchError",
     "ReadTool",
     "RunStepsTool",
-    "WriteTool",
     "WebFetchTool",
     "WebSearchTool",
+    "WriteTool",
     "default_coding_tools",
     "parse_patch",
     "replace",
@@ -106,6 +105,7 @@ def default_coding_tools(
     ignored. The session registers optional composed tools after applying its policy.
     """
     from core.agent_runtime.tools.registry import ToolRegistry
+    from core.harness.jit_context import JitContextProvider
     from core.harness.memory import MemoryTool
     from core.harness.skills import SkillTool, discover_skills
     from core.harness.tools.goal import (
@@ -124,11 +124,12 @@ def default_coding_tools(
     from core.harness.tools.user_input import RequestUserInputTool
 
     registry = ToolRegistry()
+    jit_context = JitContextProvider(workspace)
     if read_only_workspace:
         from core.harness.sandbox import fences_writes
 
         read_only_tools = [
-            ReadTool(workspace),
+            ReadTool(workspace, jit_context=jit_context),
             GrepTool(workspace),
             GlobTool(workspace),
         ]
@@ -155,14 +156,16 @@ def default_coding_tools(
     background_shells = BackgroundShells()
     registry.on_close(background_shells.aclose)
     tools = [
-        ReadTool(workspace),
+        ReadTool(workspace, jit_context=jit_context),
         WriteTool(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
+            jit_context=jit_context,
         ),
         EditTool(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
+            jit_context=jit_context,
         ),
         ApplyPatchTool(
             workspace,
