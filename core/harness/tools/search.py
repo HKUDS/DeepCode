@@ -1,11 +1,13 @@
 """Native grep + glob tools (P2).
 
 grep uses ripgrep when available (fast, respects .gitignore) and falls back to
-a pure-Python regex walk otherwise — same output either way. glob uses
-pathlib, so no external dependency. Both are read-only and scoped to the
-workspace. Unless protection is off (Full access), neither returns anything
-from a protected credential file found inside the searched directory: the
-permission engine only sees the directory the model named.
+a pure-Python regex walk otherwise — same output either way. glob uses a
+pruned os.scandir walk so ignored directories are skipped before they are
+entered and huge trees stop at a bounded entry/match count. Both are
+read-only and scoped to the workspace. Unless protection is off (Full
+access), neither returns anything from a protected credential file found
+inside the searched directory: the permission engine only sees the directory
+the model named.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import re
 import shutil
 import time
 from dataclasses import dataclass
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +27,7 @@ from core.agent_runtime.tools.base import Tool, tool_parameters
 from core.harness.permissions import is_sensitive_path
 
 _MAX_MATCHES = 200
+_MAX_SCAN_ENTRIES = 50_000
 _MAX_CONTEXT_LINES = 50
 _MAX_CONTENT_LINES = 1_000
 _SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
@@ -519,6 +523,24 @@ class GrepTool(Tool):
         return path
 
 
+class _GlobStop(Exception):
+    """Internal control flow: stop a glob walk once a cap is reached."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _entry_is_link(entry: os.DirEntry) -> bool:
+    try:
+        if entry.is_symlink():
+            return True
+        is_junction = getattr(entry, "is_junction", None)
+        return bool(is_junction()) if is_junction is not None else False
+    except OSError:
+        return True
+
+
 @tool_parameters(
     {
         "type": "object",
@@ -573,26 +595,133 @@ class GlobTool(Tool):
         base = (Path(self._workspace) / (path or ".")).resolve()
         if not base.exists():
             return f"Error: path not found: {path}"
-        matches = []
-        for p in sorted(base.glob(pattern)):
-            # Prune relative to the base only. ``p.parts`` also carries the
-            # workspace's own ancestors, so a workspace rooted under a
-            # directory named e.g. "build" or "venv" skipped every file.
-            rel = os.path.relpath(p, base)
-            if any(part in _SKIP_DIRS for part in Path(rel).parts):
+        if not base.is_dir():
+            return "No files matched."
+        normalized = str(pattern).strip().replace("\\", "/")
+        if (
+            not normalized
+            or normalized.endswith("/")
+            or normalized.startswith("/")
+            or (len(normalized) >= 2 and normalized[1] == ":")
+        ):
+            return "No files matched."
+        raw_parts = [part for part in normalized.split("/") if part not in ("", ".")]
+        if not raw_parts or ".." in raw_parts:
+            return "No files matched."
+        parts: list[str] = []
+        for part in raw_parts:
+            if part == "**" and parts and parts[-1] == "**":
                 continue
-            if self._protect and is_sensitive_path(str(p)):
-                continue
-            if p.is_file():
-                # POSIX-style separators: the model file-reads these paths and
-                # Claude-Code-style tools report them this way on every OS.
-                matches.append(Path(os.path.relpath(p, self._workspace)).as_posix())
+            parts.append(part)
+        pattern_parts = tuple(parts)
+
+        matches: list[str] = []
+        entries_scanned = 0
+        listings: dict[Path, tuple[list[tuple[Path, str]], list[tuple[Path, str]]]] = {}
+        stop_reason: str | None = None
+
+        def list_dir(
+            directory: Path,
+        ) -> tuple[list[tuple[Path, str]], list[tuple[Path, str]]]:
+            nonlocal entries_scanned
+            cached = listings.get(directory)
+            if cached is not None:
+                return cached
+            files: list[tuple[Path, str]] = []
+            dirs: list[tuple[Path, str]] = []
+            try:
+                with os.scandir(directory) as iterator:
+                    raw_entries = []
+                    for entry in iterator:
+                        entries_scanned += 1
+                        if entries_scanned > _MAX_SCAN_ENTRIES:
+                            raise _GlobStop("scan")
+                        raw_entries.append(entry)
+            except OSError:
+                listings[directory] = (files, dirs)
+                return files, dirs
+            raw_entries.sort(key=lambda entry: entry.name.casefold())
+            for entry in raw_entries:
+                try:
+                    if _entry_is_link(entry):
+                        # Never descend through links/junctions (loops and
+                        # workspace escapes); a link to a file may still
+                        # match, as pathlib's glob does.
+                        if entry.is_file(follow_symlinks=True):
+                            files.append((Path(entry.path), entry.name))
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name in _SKIP_DIRS:
+                            continue
+                        dirs.append((Path(entry.path), entry.name))
+                    elif entry.is_file(follow_symlinks=False):
+                        files.append((Path(entry.path), entry.name))
+                except OSError:
+                    continue
+            listings[directory] = (files, dirs)
+            return files, dirs
+
+        def record(file_path: Path) -> None:
+            if self._protect and is_sensitive_path(str(file_path)):
+                return
+            # POSIX-style separators: the model file-reads these paths and
+            # Claude-Code-style tools report them this way on every OS.
+            matches.append(Path(os.path.relpath(file_path, self._workspace)).as_posix())
+            if len(matches) > _MAX_MATCHES:
+                raise _GlobStop("capped")
+
+        stack: list[tuple[Path, tuple[str, ...]]] = [(base, pattern_parts)]
+        try:
+            while stack:
+                directory, remaining = stack.pop()
+                head = remaining[0]
+                rest = remaining[1:]
+                if head == "**":
+                    if not rest:
+                        files, dirs = list_dir(directory)
+                        for file_path, _name in files:
+                            record(file_path)
+                        for child, _name in reversed(dirs):
+                            stack.append((child, remaining))
+                    else:
+                        _files, dirs = list_dir(directory)
+                        # ``**`` may consume one directory: revisit each child
+                        # with the same pattern tail.
+                        for child, _name in reversed(dirs):
+                            stack.append((child, remaining))
+                        # ...or zero directories: match ``rest`` here next.
+                        stack.append((directory, rest))
+                else:
+                    files, dirs = list_dir(directory)
+                    if not rest:
+                        for file_path, name in files:
+                            if fnmatch(name, head):
+                                record(file_path)
+                    else:
+                        for child, name in reversed(dirs):
+                            if fnmatch(name, head):
+                                stack.append((child, rest))
+        except _GlobStop as exc:
+            stop_reason = exc.reason
+
         if not matches:
+            if stop_reason == "scan":
+                return (
+                    "No files matched "
+                    f"(scan stopped after {_MAX_SCAN_ENTRIES} entries; "
+                    "narrow the pattern or path)."
+                )
             return "No files matched."
         out = matches[:_MAX_MATCHES]
-        suffix = (
-            f"\n... ({len(matches) - _MAX_MATCHES} more)"
-            if len(matches) > _MAX_MATCHES
-            else ""
-        )
+        if stop_reason == "capped":
+            suffix = (
+                f"\n... (results capped at {_MAX_MATCHES}; narrow the pattern or path)"
+            )
+        elif stop_reason == "scan":
+            suffix = (
+                f"\n... (scan stopped after {_MAX_SCAN_ENTRIES} entries; "
+                "refine the pattern or path)"
+            )
+        else:
+            suffix = ""
         return "\n".join(out) + suffix
