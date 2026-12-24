@@ -13,6 +13,11 @@ Released versions are named in the entry title; the version on PyPI is
   Requesty or Opper, the first of the two is marked for prompt caching, and
   your message replaced it. Both are now sent, and the cache mark stays.
   Messages that contain images are joined the same way. (#415)
+- **Claude works on a fresh install again.** Version 2 of the `anthropic`
+  package refuses the two credentials DeepCode passed, so every request with an
+  Anthropic API key failed before it was sent. DeepCode now passes only the
+  key. It still sends it as `x-api-key`, which gateways may read, and keeps the
+  API version that accepts a `temperature`. (#437)
 
 ## 2026-12-22 · Edits that do not swallow a line
 
