@@ -1,87 +1,92 @@
-# Voice Dictation (Parakeet)
+# Voice dictation
 
-DeepCode supports push-to-talk voice input directly in the composer. Spoken text is transcribed through a speech-to-text model—such as NVIDIA Parakeet—and inserted right where your cursor is, without bypassing your review before sending.
+In Web and Desktop you can record a short message and edit the transcript
+before sending it. Dictation is off until you add a `dictation` block to your
+**user** configuration. Project settings cannot choose where recordings go.
 
-## Overview
+## Choose a transcription method
 
-- **No audio leaves without configuration.** The microphone button only appears when a `dictation` block is declared in your configuration.
-- **Two operational modes:**
-  - **Local CLI runner (`endpoint: "local"`):** Runs transcription on your machine by invoking the `parakeet-mlx` command line (`pip install parakeet-mlx`); no background server is needed.
-  - **OpenAI-compatible server (`endpoint: "http://..."`):** For remote endpoints or local servers such as `mlx_audio.server`.
-- **Composer integration.** The transcribed text lands in the composer draft at the current cursor position so you can review, edit, or append to it before starting or steering a Turn.
-- **Escape to discard.** Pressing `Escape` (or clicking the discard button) while recording drops the audio immediately without making a request.
+| Method | What runs | Where the recording goes |
+|---|---|---|
+| Local command | `parakeet-mlx` on a supported Mac | A private temporary directory on this computer |
+| HTTP server | A service with an OpenAI-compatible transcription API | The configured endpoint, which may be local or remote |
 
----
+Pick **one** example below. Merge its `dictation` block into
+`~/.deepcode/deepcode_config.json`, keeping your other settings. If you set
+`DEEPCODE_HOME`, use the file under that directory.
 
-## Option 1: Zero-Server Local Dictation (Recommended)
+## Local command
 
-If you have `parakeet-mlx` installed on your machine (`pip install parakeet-mlx`), DeepCode can transcribe clips directly in-process without any daemon.
+Install `parakeet-mlx` in an environment that the background service can
+access. Check that the executable is on its `PATH`. A shell and a service
+started at login can have different search paths.
 
-Add to `~/.deepcode/deepcode_config.json`:
+```console
+pip install parakeet-mlx
+parakeet-mlx --help
+```
 
 ```json
 {
   "dictation": {
     "endpoint": "local",
-    "model": "mlx-community/parakeet-tdt-0.6b-v3",
-    "language": "pt"
+    "model": "mlx-community/parakeet-tdt-0.6b-v3"
   }
 }
 ```
 
-That's it! No daemon or separate terminal needs to be kept open.
+DeepCode starts a separate process for each clip and reads its JSON output.
+No transcription server is needed. Allow extra time for the first model load.
 
----
+## HTTP server
 
-## Option 2: Setting up a Local Parakeet HTTP Server
+If you already run a compatible server, use its model ID and API base URL.
+For example, to start a local server with `mlx-audio` on a compatible machine,
+run these commands in a separate Python environment and keep the server running.
 
-You can also run NVIDIA Parakeet as a standalone HTTP server using `mlx-audio`:
-
-```bash
-# 1. Install mlx-audio in an isolated environment
+```console
 pip install mlx-audio
-
-# 2. Start the transcription server
 mlx_audio.server --host 127.0.0.1 --port 8000
 ```
-
-The server exposes an OpenAI-compatible speech-to-text API at:
-`http://127.0.0.1:8000/v1/audio/transcriptions`
-
----
-
-## Configuring DeepCode
-
-Add the `dictation` block to your user configuration file (`~/.deepcode/deepcode_config.json`):
 
 ```json
 {
   "dictation": {
     "endpoint": "http://127.0.0.1:8000/v1",
     "model": "mlx-community/parakeet-tdt-0.6b-v3",
-    "language": "pt",
     "maxAudioSeconds": 120,
     "timeoutSeconds": 60
   }
 }
 ```
 
-### Configuration Options
+DeepCode appends `/audio/transcriptions` to the base URL. A remote endpoint
+receives the audio. Review the host before recording and use HTTPS for a
+remote service. The [model egress policy](configuration.md#model-egress)
+also applies to HTTP transcription requests.
 
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `endpoint` | string | *required* | Base URL of the OpenAI-compatible transcription server (e.g. `http://127.0.0.1:8000/v1`). |
-| `model` | string | *required* | The speech-to-text model identifier recognized by the server. |
-| `language` | string \| null | `null` | Optional ISO 639-1 language hint (e.g. `"en"`, `"pt"`, `"es"`). |
-| `apiKeyEnv` | string \| null | `null` | Name of an environment variable containing the bearer token (for authenticated endpoints). |
-| `maxAudioSeconds` | integer | `120` | Maximum recording length in seconds (1–600). Recording stops automatically when this cap is reached. |
-| `timeoutSeconds` | float | `60.0` | Whole-request transcription timeout budget (1–600). |
+## Test a short recording
 
----
+1. Reopen Web or Desktop and look for the microphone beside the message box.
+   Allow microphone access when prompted.
+2. Record a short phrase. Stop recording to transcribe it. The text appears
+   at the cursor in your draft. Review and edit it before sending.
+3. To discard a recording before transcription, press `Esc` or use the
+   discard control while recording.
 
-## Security and Privacy Guardrails
+If the button is missing, check the user configuration and microphone
+permissions. Use a secure browser context such as the loopback address
+opened by `deepcode web`. If transcription fails, check the executable or
+server address and try a shorter clip. Each decoded clip is limited to
+512 KiB even when the duration limit is higher.
 
-1. **User-owned configuration.** Project configuration files cannot configure or redirect the dictation endpoint; repository-level dictation overrides are discarded automatically to prevent malicious repositories from redirecting microphone audio.
-2. **Model egress policy.** If you enforce an egress policy (`providers.egress`), the dictation endpoint host is checked against allowed and blocked domains before any audio data leaves the machine.
-3. **Clip size limits.** Decoded audio is capped at 512 KiB (~2 minutes of Opus), keeping requests safely within the JSON-RPC message envelope.
-4. **Secure contexts.** Web browsers and WebViews permit microphone access only in secure contexts (`https://` or `http://127.0.0.1`). Connecting over a remote plain HTTP IP address disables browser recording capabilities.
+## Configuration reference
+
+| Field | Default | Meaning |
+|---|---|---|
+| `endpoint` | Required | `local` or an HTTP(S) base URL without credentials, a query or a fragment. |
+| `model` | Required | Transcription model ID. |
+| `language` | `null` | Optional language hint such as `en` or `pt`. Omit it for automatic detection where supported. |
+| `apiKeyEnv` | `null` | Environment variable name for an HTTP bearer token. The service must be able to read it. |
+| `maxAudioSeconds` | `120` | Integer duration limit, 1–600 seconds. |
+| `timeoutSeconds` | `60` | Time allowed for transcription, greater than zero and at most 600 seconds. |

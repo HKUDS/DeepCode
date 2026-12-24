@@ -125,3 +125,48 @@ MCP approval modes narrow the normal **Ask** policy. **Read only** still blocks
 tools not declared read-only. An explicitly selected **Full access** Turn skips
 MCP confirmation gates along with other approvals, while explicit deny rules
 continue to win.
+
+## When a server changes what it says
+
+A server writes each tool's description, input schema and hints, and its own
+instructions. The model reads the text as instructions for using the tools,
+and a tool that says it is read-only runs without asking under **Ask**. A
+server can change any of this after you first looked at it, for example when
+an unpinned package updates.
+
+DeepCode records what a server tells the model the first time a Session
+connects it, and compares on every later connection. It tells you which tools
+are new, which have a different description, input schema or hints, and
+whether the server's instructions changed:
+
+- `deepcode mcp list` marks the server `tools-changed`, and `/mcp` in the TUI
+  names it.
+- `deepcode mcp review <name>` prints each change with the text before and
+  now; a new tool is printed with its schema and hints. Characters a screen
+  would hide or act on are written out (`\x1b`, `\u200b`). A schema longer
+  than 16,000 characters is printed up to there, with a note of how much more
+  there is. For a project's or a plugin's server add `--workspace DIR`.
+- `/mcp review <name>` in the TUI and the server's card under **MCP** in
+  Desktop and Web show the same, with long texts cut.
+
+The tools keep working: this is a notice, not a block, and DeepCode does not
+judge what a description says. A change stays reported until you accept it,
+whatever the server says afterwards; one the server has taken back is marked
+as undone. The one exception is a new tool the server withdrew again: of
+those the latest 256 are kept. Tools you have hidden with `enabledTools` or
+`disabledTools` are neither reported nor accepted.
+
+To accept, use the token the review printed: `deepcode mcp review <name>
+--accept TOKEN`, or `/mcp accept <name> TOKEN` in the TUI, or **I have read
+the changes** on the card. The token stands for what the server said when
+the review was printed (for a schema too long to print, all of it), so if the
+server has said something else in the meantime nothing is accepted and you
+are shown what it says now. The TUI and the card offer to accept only when
+they could show everything.
+
+A server is told apart by its name, where it is configured (your settings, a
+repository, a plugin) and the command or URL it runs, so pointing a name at
+another command starts a new record. The worktrees of a repository share its
+records. They are kept under `mcp/tool-baselines/` in your DeepCode home
+(`~/.deepcode`, or `$DEEPCODE_HOME`), one file per server. Deleting a file is
+safe: the next connection records that server again.

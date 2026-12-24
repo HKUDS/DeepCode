@@ -14,6 +14,7 @@ import asyncio
 import os
 import re
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,13 @@ _MAX_CONTEXT_LINES = 50
 _MAX_CONTENT_LINES = 1_000
 _SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
 _MODES = ("content", "files_with_matches", "count")
+
+# The pure-Python fallback ignores .gitignore; an unbounded scan of a big
+# workspace reads hundreds of thousands of files and pins the service.
+_MAX_MATCHED_FILES = 1_000
+_MAX_PY_SCAN_FILES = 50_000
+_PY_SCAN_BUDGET_S = 30.0
+_TOOL_TIMEOUT_S = 120.0
 
 
 @dataclass(slots=True)
@@ -43,6 +51,29 @@ def _clamped(value: Any, *, low: int, high: int, default: int) -> int:
     except (TypeError, ValueError):
         return default
     return max(low, min(high, number))
+
+
+_RG_UNREADABLE_PATH = re.compile(
+    r"(permission denied|拒绝访问|access is denied|os error (?:5|13)\b)",
+    re.IGNORECASE,
+)
+
+
+def _rg_failed_only_on_unreadable_paths(stderr: bytes) -> bool:
+    """True when rg's error exit came only from paths it could not open.
+
+    rg keeps searching the readable tree and exits 2 when any single path
+    raises (permission denied, locked file); stdout is still complete for
+    everything it could read. A workspace with unreadable temp directories
+    therefore sent every whole-workspace grep into the pure-Python walk
+    instead of answering from rg's output.
+    """
+    lines = [
+        line.strip()
+        for line in stderr.decode("utf-8", errors="replace").splitlines()
+        if line.strip()
+    ]
+    return bool(lines) and all(_RG_UNREADABLE_PATH.search(line) for line in lines)
 
 
 @tool_parameters(
@@ -126,6 +157,10 @@ class GrepTool(Tool):
     def read_only(self) -> bool:
         return True
 
+    @property
+    def timeout_s(self) -> float:
+        return _TOOL_TIMEOUT_S
+
     async def execute(self, **kwargs: Any) -> Any:
         pattern = kwargs.get("pattern", "")
         if not pattern:
@@ -172,18 +207,23 @@ class GrepTool(Tool):
         # Either search can take seconds (rg is allowed 30). Neither runs on
         # the event loop, which the service shares with every other session.
         if shutil.which("rg"):
-            found = await self._ripgrep(pattern, root, include, mode, ignore_case)
+            outcome = await self._ripgrep(pattern, root, include, mode, ignore_case)
         else:
-            found = await asyncio.to_thread(
+            outcome = await asyncio.to_thread(
                 self._python_grep, pattern, root, include, mode, ignore_case
             )
-        if found is None:
+        if outcome is None:
             return f"Error: invalid regular expression: {pattern}"
+        found, stopped = outcome
         if mode == "content" and (before or after):
-            return await asyncio.to_thread(
+            rendered = await asyncio.to_thread(
                 self._render, mode, found, before, after, head_limit
             )
-        return self._render(mode, found, before, after, head_limit)
+        else:
+            rendered = self._render(mode, found, before, after, head_limit)
+        if stopped:
+            return f"{rendered}\n... ({stopped})"
+        return rendered
 
     # -- search backends -------------------------------------------------------
 
@@ -194,7 +234,7 @@ class GrepTool(Tool):
         include: str | None,
         mode: str,
         ignore_case: bool,
-    ) -> list[_Match] | list[str] | dict[str, int] | None:
+    ) -> tuple[list[_Match] | list[str] | dict[str, int], str | None] | None:
         argv = ["rg", "--no-heading", "--color", "never"]
         # Every match starts with its file's path, ended by NUL, so the path
         # can be checked against the protected-path guard below.
@@ -225,16 +265,22 @@ class GrepTool(Tool):
         if returncode not in (0, 1):  # 1 = no matches; >1 = error
             if b"regex parse error" in stderr.lower():
                 return None
-            return await asyncio.to_thread(
-                self._python_grep, pattern, root, include, mode, ignore_case
-            )
+            # rg exits 2 when some path it skipped could not be opened
+            # (permission denied, locked file) even though the search itself
+            # completed — stdout is still complete for the readable tree.
+            # Falling back to the Python walk here ignored .gitignore and
+            # crawled the whole workspace (see _rg_failed_only_on_unreadable_paths).
+            if not _rg_failed_only_on_unreadable_paths(stderr):
+                return await asyncio.to_thread(
+                    self._python_grep, pattern, root, include, mode, ignore_case
+                )
         text = stdout.decode("utf-8", errors="replace")
         if mode == "files_with_matches":
             files: list[str] = []
             for path in text.split("\0"):
                 if path and not (self._protect and is_sensitive_path(path)):
                     files.append(self._relativize(path))
-            return files
+            return files, None
         if mode == "count":
             counts: dict[str, int] = {}
             for line in text.splitlines():
@@ -245,7 +291,7 @@ class GrepTool(Tool):
                     counts[self._relativize(path)] = int(number.strip() or 0)
                 except ValueError:
                     continue
-            return counts
+            return counts, None
         matches: list[_Match] = []
         for line in text.splitlines():
             path, sep, rest = line.partition("\0")
@@ -266,7 +312,7 @@ class GrepTool(Tool):
                     content,
                 )
             )
-        return matches
+        return matches, None
 
     def _python_grep(
         self,
@@ -275,14 +321,36 @@ class GrepTool(Tool):
         include: str | None,
         mode: str = "content",
         ignore_case: bool = False,
-    ) -> list[_Match] | list[str] | dict[str, int] | None:
+    ) -> tuple[list[_Match] | list[str] | dict[str, int], str | None] | None:
         try:
             regex = re.compile(pattern, re.IGNORECASE if ignore_case else 0)
         except re.error:
             return None
+        stopped: list[str | None] = [None]
+
+        def targets():
+            # Bounded: this walk ignores .gitignore, so an unbounded scan of a
+            # big workspace reads hundreds of thousands of files and pins the
+            # service (one core) for tens of minutes.
+            deadline = time.monotonic() + _PY_SCAN_BUDGET_S
+            for scanned, file in enumerate(self._walk_targets(root, include), start=1):
+                if scanned > _MAX_PY_SCAN_FILES:
+                    stopped[0] = (
+                        f"scan stopped after {_MAX_PY_SCAN_FILES} files; "
+                        "narrow the path or pattern"
+                    )
+                    return
+                if time.monotonic() > deadline:
+                    stopped[0] = (
+                        f"scan stopped after {_PY_SCAN_BUDGET_S:g}s; "
+                        "narrow the path or pattern"
+                    )
+                    return
+                yield file
+
         if mode == "files_with_matches":
             files: list[str] = []
-            for file in self._walk_targets(root, include):
+            for file in targets():
                 if self._protect and is_sensitive_path(str(file)):
                     continue
                 try:
@@ -291,10 +359,16 @@ class GrepTool(Tool):
                     continue
                 if any(regex.search(line) for line in text.splitlines()):
                     files.append(os.path.relpath(file, self._workspace))
-            return files
+                    if len(files) >= _MAX_MATCHED_FILES:
+                        stopped[0] = (
+                            f"stopped after {_MAX_MATCHED_FILES} matching files; "
+                            "narrow the pattern"
+                        )
+                        break
+            return files, stopped[0]
         if mode == "count":
             counts: dict[str, int] = {}
-            for file in self._walk_targets(root, include):
+            for file in targets():
                 if self._protect and is_sensitive_path(str(file)):
                     continue
                 try:
@@ -304,9 +378,15 @@ class GrepTool(Tool):
                 count = sum(1 for line in text.splitlines() if regex.search(line))
                 if count:
                     counts[os.path.relpath(file, self._workspace)] = count
-            return counts
+                    if len(counts) >= _MAX_MATCHED_FILES:
+                        stopped[0] = (
+                            f"stopped after {_MAX_MATCHED_FILES} matching files; "
+                            "narrow the pattern"
+                        )
+                        break
+            return counts, stopped[0]
         results: list[_Match] = []
-        for file in self._walk_targets(root, include):
+        for file in targets():
             if self._protect and is_sensitive_path(str(file)):
                 continue
             try:
@@ -318,8 +398,8 @@ class GrepTool(Tool):
                 if regex.search(line):
                     results.append(_Match(file, rel, i, line[:300]))
                     if len(results) > _MAX_MATCHES * 5:
-                        return results
-        return results
+                        return results, stopped[0]
+        return results, stopped[0]
 
     def _walk_targets(self, root: Path, include: str | None):
         return [root] if root.is_file() else self._walk(root, include)
@@ -477,6 +557,10 @@ class GlobTool(Tool):
     @property
     def read_only(self) -> bool:
         return True
+
+    @property
+    def timeout_s(self) -> float:
+        return _TOOL_TIMEOUT_S
 
     async def execute(self, **kwargs: Any) -> Any:
         pattern = kwargs.get("pattern", "")

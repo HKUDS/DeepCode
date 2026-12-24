@@ -77,6 +77,7 @@ async def consume_sse(
     content = ""
     tool_calls: list[ToolCallRequest] = []
     tool_call_buffers: dict[str, dict[str, Any]] = {}
+    item_id_to_call_id: dict[str, str] = {}
     finish_reason = "stop"
 
     async for event in iter_sse(response):
@@ -87,8 +88,11 @@ async def consume_sse(
                 call_id = item.get("call_id")
                 if not call_id:
                     continue
+                item_id = item.get("id")
+                if item_id:
+                    item_id_to_call_id[str(item_id)] = call_id
                 tool_call_buffers[call_id] = {
-                    "id": item.get("id"),
+                    "id": item_id,
                     "name": item.get("name"),
                     "arguments": item.get("arguments") or "",
                 }
@@ -102,11 +106,15 @@ async def consume_sse(
             if on_reasoning_delta and delta_text:
                 await on_reasoning_delta(delta_text, ReasoningChannel.SUMMARY)
         elif event_type == "response.function_call_arguments.delta":
-            call_id = event.get("call_id")
+            call_id = event.get("call_id") or item_id_to_call_id.get(
+                str(event.get("item_id") or "")
+            )
             if call_id and call_id in tool_call_buffers:
                 tool_call_buffers[call_id]["arguments"] += event.get("delta") or ""
         elif event_type == "response.function_call_arguments.done":
-            call_id = event.get("call_id")
+            call_id = event.get("call_id") or item_id_to_call_id.get(
+                str(event.get("item_id") or "")
+            )
             if call_id and call_id in tool_call_buffers:
                 tool_call_buffers[call_id]["arguments"] = event.get("arguments") or ""
         elif event_type == "response.output_item.done":
@@ -143,6 +151,24 @@ async def consume_sse(
             raise RuntimeError(f"Response failed: {str(detail)[:500]}")
 
     return content, tool_calls, finish_reason
+
+
+def _responses_usage(raw: Any) -> dict[str, int]:
+    if not raw:
+        return {}
+
+    def field(obj: Any, key: str) -> Any:
+        return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+
+    usage = {
+        "prompt_tokens": int(field(raw, "input_tokens") or 0),
+        "completion_tokens": int(field(raw, "output_tokens") or 0),
+        "total_tokens": int(field(raw, "total_tokens") or 0),
+    }
+    cached = field(field(raw, "input_tokens_details"), "cached_tokens")
+    if isinstance(cached, int) and cached > 0:
+        usage["cached_tokens"] = cached
+    return usage
 
 
 def parse_response_output(response: Any) -> LLMResponse:
@@ -205,17 +231,7 @@ def parse_response_output(response: Any) -> LLMResponse:
                 )
             )
 
-    usage_raw = response.get("usage") or {}
-    if not isinstance(usage_raw, dict):
-        dump = getattr(usage_raw, "model_dump", None)
-        usage_raw = dump() if callable(dump) else vars(usage_raw)
-    usage = {}
-    if usage_raw:
-        usage = {
-            "prompt_tokens": int(usage_raw.get("input_tokens") or 0),
-            "completion_tokens": int(usage_raw.get("output_tokens") or 0),
-            "total_tokens": int(usage_raw.get("total_tokens") or 0),
-        }
+    usage = _responses_usage(response.get("usage"))
 
     status = response.get("status")
     finish_reason = map_finish_reason(status)
@@ -254,6 +270,7 @@ async def consume_sdk_stream(
     content = ""
     tool_calls: list[ToolCallRequest] = []
     tool_call_buffers: dict[str, dict[str, Any]] = {}
+    item_id_to_call_id: dict[str, str] = {}
     finish_reason = "stop"
     terminal_seen = False
     usage: dict[str, int] = {}
@@ -268,8 +285,11 @@ async def consume_sdk_stream(
                 call_id = getattr(item, "call_id", None)
                 if not call_id:
                     continue
+                item_id = getattr(item, "id", None)
+                if item_id:
+                    item_id_to_call_id[str(item_id)] = call_id
                 tool_call_buffers[call_id] = {
-                    "id": getattr(item, "id", None),
+                    "id": item_id,
                     "name": getattr(item, "name", None),
                     "arguments": getattr(item, "arguments", None) or "",
                 }
@@ -283,13 +303,17 @@ async def consume_sdk_stream(
             if on_reasoning_delta and delta_text:
                 await on_reasoning_delta(delta_text, ReasoningChannel.SUMMARY)
         elif event_type == "response.function_call_arguments.delta":
-            call_id = getattr(event, "call_id", None)
+            call_id = getattr(event, "call_id", None) or item_id_to_call_id.get(
+                str(getattr(event, "item_id", None) or "")
+            )
             if call_id and call_id in tool_call_buffers:
                 tool_call_buffers[call_id]["arguments"] += (
                     getattr(event, "delta", "") or ""
                 )
         elif event_type == "response.function_call_arguments.done":
-            call_id = getattr(event, "call_id", None)
+            call_id = getattr(event, "call_id", None) or item_id_to_call_id.get(
+                str(getattr(event, "item_id", None) or "")
+            )
             if call_id and call_id in tool_call_buffers:
                 tool_call_buffers[call_id]["arguments"] = (
                     getattr(event, "arguments", "") or ""
@@ -330,17 +354,7 @@ async def consume_sdk_stream(
             status = getattr(resp, "status", None) if resp else None
             finish_reason = map_finish_reason(status)
             if resp:
-                usage_obj = getattr(resp, "usage", None)
-                if usage_obj:
-                    usage = {
-                        "prompt_tokens": int(
-                            getattr(usage_obj, "input_tokens", 0) or 0
-                        ),
-                        "completion_tokens": int(
-                            getattr(usage_obj, "output_tokens", 0) or 0
-                        ),
-                        "total_tokens": int(getattr(usage_obj, "total_tokens", 0) or 0),
-                    }
+                usage = _responses_usage(getattr(resp, "usage", None))
                 for out_item in getattr(resp, "output", None) or []:
                     if getattr(out_item, "type", None) == "reasoning":
                         dump = getattr(out_item, "model_dump", None)

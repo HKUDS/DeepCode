@@ -172,3 +172,67 @@ def test_windows_open_created_file_restricts_once(monkeypatch, tmp_path: Path) -
         fd = ps.open_private_file(tmp_path / "fresh.jsonl", os.O_CREAT | os.O_RDWR)
         os.close(fd)
     assert len(calls) == 1, "created once, restricted once, never again"
+
+
+def test_windows_tree_sweep_is_throttled_to_one_pass_per_interval(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The startup repair sweep must not re-walk a mature tree on every launch.
+
+    Every path DeepCode creates is restricted at creation, so re-running the
+    sweep on each start only spawned one ``icacls`` per entry: a few hundred
+    sessions stalled the interactive client for ~24s before it drew.  The
+    sweep is now throttled by a stamp inside the tree; ``force=True`` still
+    requests an immediate repair.
+    """
+
+    import core.private_storage as ps
+
+    calls = []
+    monkeypatch.setattr(ps, "_restrict_windows_acl", lambda p: calls.append(p) or True)
+
+    root = tmp_path / "private"
+    (root / "session-1").mkdir(parents=True)
+    (root / "session-1" / "session.jsonl").write_text("x", encoding="utf-8")
+
+    ps.harden_private_tree(root)
+    after_first = len(calls)
+    assert after_first >= 3, "the first sweep repairs the tree"
+
+    ps.harden_private_tree(root)
+    assert len(calls) == after_first, "a fresh stamp must skip the second sweep"
+
+    ps.harden_private_tree(root, force=True)
+    assert len(calls) > after_first, "force must sweep again regardless of the stamp"
+
+
+def test_incomplete_windows_sweep_is_retried(tmp_path, monkeypatch):
+    import core.private_storage as ps
+
+    base = tmp_path / "state"
+    base.mkdir()
+    (base / "note").touch()
+    (base / "other").touch()
+    calls = []
+
+    def repair(path):
+        calls.append(path.name)
+        return True
+
+    monkeypatch.setattr(ps, "_restrict_windows_acl", repair)
+    ps.harden_private_tree(base)
+    assert ps._acl_sweep_is_fresh(base)
+    calls.clear()
+
+    def partial(path):
+        calls.append(path.name)
+        return path.name != "note"
+
+    monkeypatch.setattr(ps, "_restrict_windows_acl", partial)
+    ps.harden_private_tree(base, force=True)
+    assert not ps._acl_sweep_is_fresh(base)
+    assert "other" in calls
+    calls.clear()
+    monkeypatch.setattr(ps, "_restrict_windows_acl", repair)
+    ps.harden_private_tree(base)
+    assert "note" in calls and ps._acl_sweep_is_fresh(base)

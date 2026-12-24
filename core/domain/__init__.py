@@ -26,9 +26,12 @@ from core.domain.execution_security import (
     ExecutionAccessPreset,
     ExecutionPermissionRuleAction,
     ExecutionPermissionRuleSnapshot,
+    ExecutionPermissionRuleSource,
     ExecutionSecurityProfile,
     FilesystemScope,
     normalize_permission_rules,
+    project_permission_rules,
+    security_permission_rules,
 )
 from core.domain.item import Item, ItemKind, ItemStatus
 from core.domain.message_provenance import (
@@ -77,6 +80,7 @@ __all__ = [
     "ExecutionPermissionMode",
     "ExecutionPermissionRuleAction",
     "ExecutionPermissionRuleSnapshot",
+    "ExecutionPermissionRuleSource",
     "ExecutionProfile",
     "ExecutionSecurityProfile",
     "ExecutionSelection",
@@ -105,4 +109,6 @@ __all__ = [
     "WorkflowRun",
     "WorkflowStatus",
     "normalize_permission_rules",
+    "project_permission_rules",
+    "security_permission_rules",
 ]

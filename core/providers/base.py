@@ -493,6 +493,17 @@ class LLMProvider(ABC):
         return True
 
     @staticmethod
+    def _content_blocks(content: Any) -> list[Any]:
+        """``content`` as a list of content blocks, for merging two messages."""
+        if isinstance(content, list):
+            return list(content)
+        if isinstance(content, str):
+            return [{"type": "text", "text": content}] if content else []
+        if isinstance(content, dict):
+            return [content]
+        return [{"type": "text", "text": str(content)}] if content else []
+
+    @staticmethod
     def _enforce_role_alternation(
         messages: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
@@ -523,7 +534,12 @@ class LLMProvider(ABC):
                 if isinstance(prev_content, str) and isinstance(curr_content, str):
                     prev["content"] = (prev_content + "\n\n" + curr_content).strip()
                 else:
-                    merged[-1] = dict(msg)
+                    # Block-list content (multimodal input, or a text block
+                    # carrying a cache_control marker) is merged block by
+                    # block. Replacing ``prev`` would silently drop it.
+                    prev["content"] = LLMProvider._content_blocks(
+                        prev_content
+                    ) + LLMProvider._content_blocks(curr_content)
             else:
                 merged.append(dict(msg))
 

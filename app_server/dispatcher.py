@@ -260,6 +260,7 @@ class Dispatcher:
             rpc_methods.MCP_PRESET_ADD: self._mcp_preset_add,
             rpc_methods.MCP_SET_ENABLED: self._mcp_set_enabled,
             rpc_methods.MCP_PROBE: self._mcp_probe,
+            rpc_methods.MCP_TOOL_CHANGES_ACCEPT: self._mcp_tool_changes_accept,
             rpc_methods.MCP_OAUTH_START: self._mcp_oauth_start,
             rpc_methods.MCP_OAUTH_CANCEL: self._mcp_oauth_cancel,
             rpc_methods.MCP_OAUTH_LOGOUT: self._mcp_oauth_logout,
@@ -766,6 +767,15 @@ class Dispatcher:
             str(params.string("name")),
             project_id=params.string("projectId", required=False),
             enabled=params.required_boolean("enabled"),
+        )
+        return mcp_inventory_view(inventory)
+
+    def _mcp_tool_changes_accept(self, params: Params) -> dict[str, Any]:
+        params.only("projectId", "name", "token")
+        inventory = self.application.mcp.accept_tool_changes(
+            str(params.string("name")),
+            str(params.string("token")),
+            project_id=params.string("projectId", required=False),
         )
         return mcp_inventory_view(inventory)
 

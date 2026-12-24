@@ -330,6 +330,12 @@ class ApprovalService:
             )
         return resolved
 
+    def pending(self, *, limit: int = 50) -> list[Approval]:
+        """Pending approvals across every Thread, oldest first."""
+
+        with self.database.read() as connection:
+            return ApprovalRepository(connection).list_pending(limit=limit)
+
     def _cancel(self, approval_id: str, *, reason: str) -> None:
         events: list[DomainEvent] = []
         with self.database.transaction() as connection:

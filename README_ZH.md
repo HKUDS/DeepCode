@@ -1,31 +1,20 @@
 <div align="center">
 
-<table style="border: none; margin: 0 auto; padding: 0; border-collapse: collapse;">
-<tr>
-<td align="center" style="vertical-align: middle; padding: 10px; border: none; width: 250px;">
-  <img src="assets/logo.png" alt="DeepCode Logo" width="200" style="margin: 0; padding: 0; display: block;"/>
-</td>
-<td align="left" style="vertical-align: middle; padding: 10px 0 10px 30px; border: none;">
-  <pre style="font-family: 'Courier New', monospace; font-size: 16px; color: #0EA5E9; margin: 0; padding: 0; text-shadow: 0 0 10px #0EA5E9, 0 0 20px rgba(14,165,233,0.5); line-height: 1.2; transform: skew(-1deg, 0deg); display: block;">    ██████╗ ███████╗███████╗██████╗  ██████╗ ██████╗ ██████╗ ███████╗
-    ██╔══██╗██╔════╝██╔════╝██╔══██╗██╔════╝██╔═══██╗██╔══██╗██╔════╝
-    ██║  ██║█████╗  █████╗  ██████╔╝██║     ██║   ██║██║  ██║█████╗
-    ██║  ██║██╔══╝  ██╔══╝  ██╔═══╝ ██║     ██║   ██║██║  ██║██╔══╝
-    ██████╔╝███████╗███████╗██║     ╚██████╗╚██████╔╝██████╔╝███████╗
-    ╚═════╝ ╚══════╝╚══════╝╚═╝      ╚═════╝ ╚═════╝ ╚═════╝ ╚══════╝</pre>
-</td>
-</tr>
-</table>
+<p align="center">
+  <img src="assets/logo.svg" width="120" height="120" alt="DeepCode" />
+</p>
 
 <div align="center">
 <a href="https://trendshift.io/repositories/14665?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-14665" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/14665" alt="HKUDS%2FDeepCode | Trendshift" width="250" height="55"/></a>
 <a href="https://trendshift.io/repositories/14665?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-14665" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/14665/daily?language=Python" alt="HKUDS%2FDeepCode | Trendshift" width="250" height="55"/></a>
 </div>
 
-<!-- <img src="https://readme-typing-svg.herokuapp.com?font=Russo+One&size=28&duration=2000&pause=800&color=06B6D4&background=00000000&center=true&vCenter=true&width=800&height=50&lines=%E2%9A%A1+OPEN+AGENTIC+CODING+%E2%9A%A1" alt="DeepCode Tech Subtitle" style="margin-top: 5px; filter: drop-shadow(0 0 12px #06B6D4) drop-shadow(0 0 24px rgba(6,182,212,0.4));"/> -->
+<a id="deepcode-开源智能体编程"></a>
 
-# <img src="https://github.com/Zongwei9888/Experiment_Images/raw/43c585dca3d21b8e4b6390d835cdd34dc4b4b23d/DeepCode_images/title_logo.svg" alt="DeepCode Logo" width="32" height="32" style="vertical-align: middle; margin-right: 8px;"/> DeepCode: 开源智能体编程
+# DeepCode 编程智能体
 
-### *基于多智能体系统推进代码生成技术*
+开源，支持本地和云端模型。<br>
+在项目里改代码、跑测试，中断后也能继续。
 
 <p align="center">
   <a href="#快速开始"><img alt="快速开始 — 立即开始" src="https://img.shields.io/badge/快速开始-立即开始-00d9ff?style=for-the-badge&logo=rocket&logoColor=white&labelColor=1a1a2e"></a>
@@ -45,475 +34,299 @@
   <a href="https://github.com/HKUDS/DeepCode/issues/11"><img alt="微信群组" src="https://img.shields.io/badge/微信-群组-07c160?style=flat-square&logo=wechat&logoColor=white&labelColor=1a1a2e"></a>
 </p>
 
-<!-- <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.0.0-00d4ff?style=for-the-badge&logo=rocket&logoColor=white" alt="Version">
-
-  <img src="https://img.shields.io/badge/License-MIT-4ecdc4?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="License">
-  <img src="https://img.shields.io/badge/AI-Multi--Agent-9b59b6?style=for-the-badge&logo=brain&logoColor=white" alt="AI">
-  <img src="https://img.shields.io/badge/HKU-Data_Intelligence_Lab-f39c12?style=for-the-badge&logo=university&logoColor=white" alt="HKU">
-</p> -->
-
-<div align="center">
-  <div style="width: 100%; height: 2px; margin: 20px 0; background: linear-gradient(90deg, transparent, #00d9ff, transparent);"></div>
-</div>
-
-DeepCode 提供 TUI、Desktop 和 Web 三种客户端，连接同一个本地共享后台，
-共用 Project、Session 历史、模型、Skills、权限、Goals 与 Automations。
-分别使用 `deepcode`、`deepcode desktop` 和 `deepcode web` 启动；安装及首次任务
-见[快速开始](#快速开始)。
-
----
-
-<p align="center">
-  <a href="https://github.com/HKUDS/DeepCode/blob/main/assets/readme/stargazer-orgs.png"><img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/stargazer-orgs.png" width="900" alt="为 DeepCode 点过 Star 的用户来自这些公司、高校和研究机构" /></a>
-</p>
-
-<div align="center">
-
-### 🎬 **介绍视频**
-
-<div style="margin: 20px 0;">
-  <a href="https://youtu.be/TxwBHRQoaBw" target="_blank">
-    <img src="https://img.youtube.com/vi/TxwBHRQoaBw/maxresdefault.jpg"
-         alt="DeepCode Introduction Video"
-         width="75%"
-         style="border-radius: 12px; box-shadow: 0 8px 25px rgba(0,0,0,0.15); transition: transform 0.3s ease;"/>
-  </a>
-</div>
-
-*🎯 **观看 DeepCode V2 介绍** - 100 秒看完长程任务、循环工程、Agent Harness 与自我进化*
-
-<p>
-  <a href="https://youtu.be/TxwBHRQoaBw" target="_blank">
-    <img src="https://img.shields.io/badge/▶️_观看视频-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch Video"/>
-  </a>
-</p>
+[![在 YouTube 观看 DeepCode 2.5 发布短片（1 分 34 秒，英文字幕）](assets/readme/deepcode-2.5.jpg)](https://youtu.be/TQ77G5EGuGs)
 
 </div>
 
----
+<a id="最近更新"></a>
 
-> *"AI智能体将创意转化为生产就绪代码的地方"*
+## 📰 新闻
 
-</div>
+- **2026-12-23** 🧩 **OpenRouter 上的 Claude 也能收到 Skill** — 通过 OpenRouter、Requesty 或 Opper 使用 Claude 时，你选的 Skill 可能没有随请求发出。现在它会和你的消息一起发给模型。([#415](https://github.com/HKUDS/DeepCode/pull/415))
 
----
+- **2026-12-22** ✂️ **改代码不再误删中间的行** — 模型要替换的两行之间如果还隔着一行，DeepCode 可能会把那一行悄悄删掉。现在会拒绝这次修改，让模型重新核对文件。([#407](https://github.com/HKUDS/DeepCode/pull/407))
 
-## 📑 目录
+- **2026-12-21** 🔧 **工具调用不再丢参数** — 有些使用 OpenAI Responses 接口的服务只在流式输出中发送工具参数。DeepCode 现在能把参数对应到正确的工具调用，工具不会再收到空参数。([#406](https://github.com/HKUDS/DeepCode/pull/406))
 
-- [📰 最近更新](#最近更新)
-- [🧠 DeepCode 中的 Deep](#deepcode-中的-deep)
-- [💡 为什么选 DeepCode](#为什么选-deepcode)
-- [⚡ 快速开始](#快速开始)
-- [🖥️ 选择客户端](#选择客户端)
-- [📋 运行要求与支持平台](#运行要求与支持平台)
-- [🚀 核心功能](#核心功能)
-- [🔒 安全与数据](#安全与数据)
-- [📚 文档](#文档)
-- [🔬 研究起源](#研究起源)
-- [🎬 实时演示](#live-demonstrations)
-- [🤝 参与贡献](#参与贡献)
-- [💬 支持](#支持)
-- [⭐ 星标历史](#star-history)
-- [🙏 致谢](#contributors)
-- [📖 引用](#citation)
-- [📄 许可证](#license)
+<details>
+<summary>更早的新闻</summary>
+
+- **2026-12-20** 🧹 **恢复会话更干净** — 恢复会话时，DeepCode 的内部提醒不再显示成你发过的消息。([#418](https://github.com/HKUDS/DeepCode/pull/418))
+
+- **2026-12-19** 🔎 **遇到打不开的文件夹，搜索依然很快** — 有文件夹打不开时，`grep` 继续使用 ripgrep，不再退回会忽略 `.gitignore` 的慢速扫描。([#419](https://github.com/HKUDS/DeepCode/pull/419))
+
+- **2026-12-18** 🧠 **Claude 的思考内容跨工具调用保留** — DeepCode 现在会把 Claude 加密的思考内容随下一次请求发回。以前漏发时，工具调用后的下一次请求可能报 400 错误。([#413](https://github.com/HKUDS/DeepCode/pull/413))
+
+- **2026-12-17** 🎬 **[DeepCode 2.5 发布短片上线](https://youtu.be/TQ77G5EGuGs)** — 从提出需求到实际操作，看 DeepCode 如何搭建三维古堡漫游应用、从开普勒数据中找出系外行星的信号，再让模拟绘图机画出手绘曲线。
+
+- **2026-12-16** 🧭 **官网与文档改版** — [DeepCode 官网](https://hkuds.github.io/DeepCode/)新增中文首页。[中文指南](docs/guide/zh.md)和[英文教程](docs/guide/getting-started.md)带你安装 DeepCode、连接模型并完成第一个编程任务。
+
+- **2026-12-15** 📬 **DeepCode v2.5.0 发布 · 飞书审批与工具权限**
+  - **手机审批** — [社区集成](docs/integrations/FEISHU_APPROVALS.md)会把工具调用请求发送到飞书，你可以直接在卡片上审批。
+  - **工具权限** — [智能体预设](docs/guide/configuration.md#agent-presets)禁用 `bash` 时，也会禁用 `code`、`bash_output` 和 `bash_kill`。
+
+- **2026-12-14** 🗃️ **记忆分类与工作流预览** — 可以给记忆笔记分类，开启分步提示，还能[预览工作流的执行顺序](docs/guide/goals-and-headless.md#preview-workflow-files)，预览时不会运行任何步骤。
+
+- **2026-12-10** 🛂 **项目权限与 MCP 变更提醒** — 项目配置只能收紧权限。MCP 服务器更改工具定义时，DeepCode 会提醒你。
+
+- **2026-12-05** 🔭 **搜索与命令行工具** — 支持联网搜索、编辑 Notebook、在后台运行命令和更多 `grep` 选项。还可以在命令行搜索会话、处理审批。
+
+- **2026-12-03** 🧪 **命令规则文件加载时自测规则，子智能体的工具不超出父级范围**
+
+- **2026-12-01** ⌨️ **桌面端输入框不再每敲一个字就重新测量高度**
+
+- **2026-11-29** 🪪 **记录 MCP 工具定义的指纹，Hook 输出不再撑满上下文**
+
+- **2026-11-26** ⏳ **模型响应慢不再中断 Paper2Code**
+
+- **2026-11-23** 🩺 **连接诊断** — `deepcode mcp test --all`、命令被拦下时提示更清楚、Python 包更精简
+
+- **2026-11-17** 🧵 **长会话连续性** — 长会话压缩后保留你的原话、格式有误的工具调用不再卡住会话、识别通过链接指向受保护文件的命令、新的 README 框架图
+
+- **2026-11-16** 🏷️ **DeepCode v2.4.0** — 社区修复后，GPT-5 与 o 系列模型在默认设置下可用、`file:` 链接按受保护路径检查、整理记忆不再丢主题链接
+
+- **2026-11-02** 🎯 **目标验收** — DeepCode 自行运行你确认的检查，支持独立审查、时间上限和自动停止。
+
+- **2026-10-31** 📖 **长任务阅读体验** — Web 端长任务更好读、Web 与 Desktop 界面更精致、终端界面中文按字换行
+
+- **2026-10-29** 🗂️ **上下文与文件浏览** — 更轻的上下文压缩、Goal 完成前先检查、Web 端可浏览文件夹、审批更清楚
+
+- **2026-10-28** 🚦 **工具权限** — Agent 预设可以去掉工具、文件工具写 hook 前先询问、标出没有固定版本的 MCP 包
+
+- **2026-10-21** 🔕 **Windows 后台服务** — Windows 后台服务不再弹窗、代码可单独设字体，以及社区修复
+
+- **2026-10-14** 🌏 **中文界面** — 会话保住历史、沙箱更严，Desktop 与 Web 有了中文界面
+
+- **2026-10-13** 🌊 **流式输出更顺、后台服务自我管理、Web 登录更安全**
+
+- **2026-10-12** 📑 **DeepCode v2.3.1** — TUI 边输出边渲染 Markdown、Windows 后台服务不再自行退出、`/compact` 能压缩写代码的会话，以及社区修复
+
+- **2026-10-10** ✍️ **终端草稿** — 回答只显示一次，按键不丢草稿，`/compact` 不再提前执行。
+
+- **2026-09-28** 🎙️ **DeepCode v2.3.0** — 语音输入、Opper 与 Bedrock、Desktop 细节打磨，以及可选的安全加固
+
+- **2026-09-09** 🛰️ **TUI、Desktop 与 Web 共用一个本地后台**
+
+- **2026-09-06** 🗜️ **DeepCode v2.2.0** — Session 上下文窗口上限、会留下记忆的压缩，以及完整本地化的 Desktop
+
+- **2026-09-03** 🏁 **桌面端目录** — 修复目录竞态、改进命令筛查、GLM-5.2 与两项依赖升级
+
+- **2026-08-28** 🗝️ **插件凭据警告与更完整的简体中文桌面界面**
+
+- **2026-08-25** 🚧 **命令执行器堵上两个绕过**
+
+- **2026-08-23** 🤝 **五个经修复的贡献一起落地**
+
+- **2026-08-19** 🪟 **经得住恢复、压缩与第二个窗口的 Session**
+
+- **2026-08-18** 🎭 **运行时的上下文处理更稳，TUI 有了面孔**
+
+- **2026-08-17** 🔎 **对新设置与 TUI 工作的一轮审查修复**
+
+- **2026-08-16** 🎛️ **TUI 对每个裸命令都给出选择器**
+
+- **2026-08-15** ⚙️ **新的设置对话框、声明式模型与更安全的配置**
+
+- **2026-08-14** 🪢 **子代理运行时、压缩与单向持久化**
+
+- **2026-08-13** 🎨 **Desktop 的排版、主题与原生控件**
+
+- **2026-08-12** 🗄️ **MCP 目录** — 经审查的上游核心 Skills、MCP 模板目录、OAuth 与真实连接测试
+
+- **2026-08-10** 📦 **通用 MCP 运行时与可移植的本地 Plugins**
+
+- **2026-08-09** 📜 **Skills 有了真正的运行时契约**
+
+- **2026-08-07** 💭 **思考强度控制、更多模型服务商、可调的 Desktop**
+
+- **2026-08-04** 🧳 **让 Skills 在每一种工作方式中保持一致**
+
+- **2026-08-03** 🎉 **DeepCode v2.0 正式发布**
+
+- **2026-07-31** ⚓ **CLI 与 Desktop 共用统一执行模型**
+
+- **2026-07-21** 📌 **持久化 Goals 与安全的 Session 生命周期**
+
+- **2026-07-20** 🎚️ **Session 级模型控制与共享 Skills**
+
+- **2026-07-17** ⏪ **持久化 Session 导航与回放**
+
+- **2026-07-10** 🔀 **Loop Engineering 与并行 Agent**
+
+- **2026-07-08** 💾 **会话与记忆** — 通用 Coding Agent、持久化 Sessions 与记忆
+
+- **2026-07-04** 🧱 **Agent Harness 基础**
+
+- 更早的历史：[旧版 README](docs/archive/README_ZH_LEGACY_2026-07-20.md)
+
+</details>
+
+[完整更新记录](CHANGELOG_ZH.md)
+
+<a id="deepcode-中的-deep"></a>
+
+## 为什么选 DeepCode
+
+遇到需要多轮修改的任务，可以给 DeepCode 设一个目标（Goal）。例如，让库存模块符合规格说明，并为每条规则补上测试。
+
+1. **用检查结果验收。** 你先确认检查清单。智能体报告完成时，DeepCode 会运行检查，把失败结果交回智能体继续修复。你还可以开启独立审查，逐条核对证据。
+2. **长任务也能随时调整。** 压缩上下文时保留你的原话。你可以设置时间或令牌预算、中途修改目标或暂停任务。任务停滞或反复执行相同操作时，DeepCode 会停下来。
+3. **换个窗口接着做。** 在终端开始，在浏览器里查看改动。会话、审批和检查清单都保存在本地。服务重启后，用 `/goal resume` 恢复暂停的目标。
+
+另一个库存项目中，DeepCode 修复了两个缺陷并补齐测试。[查看独立审查逐条核对需求和证据的验收报告](https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/web-ui.zh.png)。
+
+### 架构与 DeepCode 的四种“深度”
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/overview.png" alt="DeepCode 框架：TUI、桌面、网页和脚本连到同一个本地服务。高亮的是 DeepCode 新增的部分：由 DeepCode 亲自运行检查、可选独立审查来验证完成；保留你原话的上下文和自动停止；跨重启保留的 Goal。自进化在规划中。" width="1080" />
 </p>
 
----
+| 维度 | DeepCode 如何工作 |
+|---|---|
+| **Deep Context** | 结合项目结构、工程规则、技能、会话历史和记忆理解任务。 |
+| **Deep Execution** | 搜索文件、应用补丁、运行命令，展示每一步的执行过程。 |
+| **Deep Verification** | 用测试、构建、诊断、代码差异和任务产物核验结果。 |
+| **Deep Continuity** | 保留决策、工具记录和证据，换目录、客户端或模型后仍可继续。 |
 
-## 最近更新
+从已验证的任务中自动学习并生成记忆和技能的能力仍在规划中，尚未发布。
 
-- **2026-11-23** — `deepcode mcp test --all` 一次检查所有已启用的 MCP 服务器；
-  命令被安全规则拦下时，智能体会改用更稳妥的命令或询问你，而不再去找并不存在的
-  豁免变量；Python 包只打包 DeepCode 自己的模块；README 加上了 Star 用户所在
-  机构的图。
-- **2026-11-17** — 长会话压缩后仍保留你的原话；格式有误的工具调用不再卡住会话；
-  通过链接指向受保护文件的命令会被识别；README 换上了展示 DeepCode 特点的新框架图。
-- **2026-11-16** — DeepCode v2.4.0 发布，含社区修复：GPT-5 与 o 系列模型在默认
-  设置下可用；`file:` 链接也按受保护路径检查；整理记忆不再丢主题链接；Paper2Code
-  不再把连续读多个文件当成死循环，也不会在代码块里的注释处切分章节。
-<details>
-<summary><strong>更早的更新</strong></summary>
-
-- **2026-11-02** — Goal 的"完成"更可信：DeepCode 自己运行确认过的检查、可选独立审查、时间上限与自动停止
-- **2026-10-31** — Web 端长任务更好读、Web 与 Desktop 界面更精致、终端界面中文按字换行
-- **2026-10-29** — 更轻的上下文压缩、Goal 完成前先检查、Web 端可浏览文件夹、审批更清楚
-- **2026-10-28** — Agent 预设可以去掉工具、文件工具写 hook 前先询问、标出没有固定版本的 MCP 包
-- **2026-10-21** — Windows 后台服务不再弹窗、代码可单独设字体，以及社区修复
-- **2026-10-14** — 会话保住历史、沙箱更严，Desktop 与 Web 有了中文界面
-- **2026-10-13** — 流式输出更顺、后台服务自我管理、Web 登录更安全
-- **2026-10-12** — DeepCode v2.3.1：TUI 边输出边渲染 Markdown、Windows 后台服务不再自行退出、`/compact` 能压缩写代码的会话，以及社区修复
-- **2026-10-10** — 更稳的终端界面：回答只显示一次、按键不丢草稿、`/compact` 不再抢跑
-- **2026-09-28** — DeepCode v2.3.0：语音输入、Opper 与 Bedrock、Desktop 细节打磨，以及可选的安全加固
-- **2026-09-09** — TUI、Desktop 与 Web 共用一个本地后台
-- **2026-09-06** — DeepCode v2.2.0：Session 上下文窗口上限、会留下记忆的压缩，以及完整本地化的 Desktop
-- **2026-09-03** — Desktop 目录竞态、更诚实的命令筛查、GLM-5.2 与两项依赖升级
-- **2026-08-28** — 社区修复：插件凭据警告与更完整的简体中文 Desktop
-- **2026-08-25** — 命令执行器堵上两个绕过
-- **2026-08-23** — 五个经修复的贡献一起落地
-- **2026-08-19** — 经得住恢复、压缩与第二个窗口的 Session
-- **2026-08-18** — 运行时的上下文处理更稳，TUI 有了面孔
-- **2026-08-17** — 对新设置与 TUI 工作的一轮审查修复
-- **2026-08-16** — TUI 对每个裸命令都给出选择器
-- **2026-08-15** — 设置长大了：新的设置对话框、声明式模型与更安全的配置
-- **2026-08-14** — 子代理运行时、压缩与单向持久化
-- **2026-08-13** — Desktop 的排版、主题与原生控件
-- **2026-08-12** — 经审查的上游核心 Skills、MCP 模板目录、OAuth 与真实连接测试
-- **2026-08-10** — 通用 MCP 运行时与可移植的本地 Plugins
-- **2026-08-09** — Skills 有了真正的运行时契约
-- **2026-08-07** — 思考强度控制、更多模型服务商、可调的 Desktop
-- **2026-08-04** — 让 Skills 在每一种工作方式中保持一致
-- **2026-08-03** — 🎉 DeepCode v2.0 正式发布
-- **2026-07-31** — CLI 与 Desktop 共用统一执行模型
-- **2026-07-21** — 持久化 Goals 与安全的 Session 生命周期
-- **2026-07-20** — Session 级模型控制与共享 Skills
-- **2026-07-17** — 持久化 Session 导航与回放
-- **2026-07-10** — Loop Engineering 与并行 Agent
-- **2026-07-08** — 通用 Coding Agent、持久化 Sessions 与记忆
-- **2026-07-04** — Agent Harness 基础
-- 更早的历史：[旧版 README](docs/archive/README_ZH_LEGACY_2026-07-20.md)
-
-</details>
-
-全部更新见 [CHANGELOG_ZH.md](CHANGELOG_ZH.md)。
-
----
-
-## DeepCode 中的 Deep
-
-大多数 Coding Agent 都能生成代码。真正困难的是：理解一个真实项目、在正确的边界内完成修改、根据运行结果持续修正，并让用户清楚地知道结果为什么可信。
-
-DeepCode 是一个面向真实软件工程的开源 Coding Agent。你可以把一个简单修改交给它，也可以给它一个需要持续数十个步骤的目标。它能够理解项目、操作代码、运行工具、验证结果，并在中断、重启或模型切换之后继续工作。
-
-“Deep”代表四种贯穿任务始终的深度：
-
-| 深度                  | 对用户意味着什么                                                                                         |
-| --------------------- | -------------------------------------------------------------------------------------------------------- |
-| **Deep Context**      | 不只读取当前文件，还结合项目结构、工程规则、Skills、Session 历史和长期记忆理解任务。                     |
-| **Deep Execution**    | 不只提出建议，而是实际搜索、编辑、运行命令、执行测试，并展示正在发生的工作。                             |
-| **Deep Verification** | 不把一段听起来合理的回答当作完成，而是使用测试、构建、诊断、Diff 和任务产物检查结果。                    |
-| **Deep Continuity**   | 保存对话、决策、工具记录和验证证据，让任务可以跨时间、目录、客户端和模型继续。                           |
-
-DeepCode 最特别的地方可以归纳为三点，编号与上方框架图一致：
-
-- **① 完成要经过验证。** 智能体说 Goal 完成时，DeepCode 会自己运行你确认的检查清单；还可以开启独立审查，逐条用证据证明需求。没达标的完成声明会带着缺什么退回给智能体。
-- **② 长时间运行不跑偏。** 压缩上下文时保留你的原话，而不只是摘要。卡住、原地打转、预算或时间用完时，Goal 会自己停下；运行中你也可以补充要求、修订目标、暂停或停止，而不必丢掉已经完成的工作。
-- **③ 持久的 Goal。** Goal、会话、检查清单和审批由本地后台服务保存，重启或关掉窗口都不会丢，换任何客户端都能接着做。
-
-下一步，DeepCode 会从经过验证的运行中学习，把有效的做法沉淀为记忆和 Skills。这项自进化能力还在规划中，尚未发布。
-
-DeepCode 的目标不是让 Agent 显得更忙，而是帮助你更可靠地完成真正的软件工程工作。
-
----
-
-## 为什么选 DeepCode
-
-- **一个会话，四种客户端。** 回合在本地后台服务里运行，而不是在启动它的窗口里。
-  TUI、Desktop、Web 和 `deepcode exec` 共用同一批项目、会话、模型、Skills 和
-  权限设置：关掉 TUI，在浏览器里打开同一个会话，在那里处理待批准的操作。
-- **能做什么由你决定。** 文件夹要先信任，Agent 才会在里面工作。每个会话使用
-  Ask、Read only 或 Full access 之一；Ask 下 shell 命令在系统沙箱里运行；仓库
-  里的 hook 要经过你批准。每处修改都以 diff 呈现，每个 Goal 都保留工具调用和
-  验收记录。
-- **模型随你选。** 可以用 14 个内置服务商、你自己的 OpenAI 或 Anthropic 兼容
-  端点，或本地模型。
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/web-ui.zh.png" alt="一个真实 Goal 完成后的 DeepCode 网页客户端：智能体修好了代码并补了测试，Goal 卡片上是通过的验收结果，逐条列出需求和证据" width="100%" />
-</p>
-
-<p align="center"><sub>一个真实 Goal 完成后的网页客户端：智能体修好两个 bug 并补了测试，
-DeepCode 自己运行了确认过的检查，独立审查逐条证明需求后，Goal 才记为完成。</sub></p>
+<a id="运行要求与支持平台"></a>
 
 ## 快速开始
 
-**1. 安装。** 使用 [uv](https://docs.astral.sh/uv/)：
+支持 macOS、Linux 和 Windows。准备好 [uv](https://docs.astral.sh/uv/)、Git 和支持工具调用的模型。
+Linux 的命令沙箱还需要 `bubblewrap`。详见[运行要求](docs/guide/zh.md#运行要求)。
+
+**1. 安装并初始化 DeepCode**
 
 ```console
 uv tool install --python 3.12 deepcode-hku
 deepcode init
 ```
 
-`deepcode init` 会创建 `~/.deepcode`，并把默认访问权限设为 **Ask**。如果终端
-找不到 `deepcode`，运行 `uv tool update-shell` 后重新打开终端。Windows 上可以用
-`winget install --id astral-sh.uv --exact` 安装 uv。
+初始化会创建 `~/.deepcode`，默认权限为 **Ask**。如果终端找不到 `deepcode`，
+运行 `uv tool update-shell` 后重新打开终端。
 
-**2. 添加模型。** 下面以 OpenRouter 为例，其他[支持的服务商](#模型与服务商)
-用法相同。输入密钥时不会回显，密钥保存在 `~/.deepcode/credentials.json`。
+<a id="模型与服务商"></a>
+
+**2. 连接模型**
+
+下面以 OpenRouter 为例，也可以使用[本地模型或其他服务商](docs/guide/zh.md#模型连接)。
 
 ```console
 deepcode provider set my-openrouter --template openrouter --api-key
 deepcode provider models my-openrouter --refresh
-deepcode provider test my-openrouter --model MODEL_ID
 ```
 
-把 `MODEL_ID` 换成列表里的模型。在 Desktop 或 Web 中，也可以在
-**设置 → 模型** 里完成同样的操作。
+根据提示输入密钥，输入时不会回显。从列表中选一个模型，把下文的 `MODEL_ID` 换成它的完整 ID。
+使用网页端或桌面端时，也可以在 **设置 → 模型** 中完成配置。
 
-<div align="center">
-  <img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/settings-models.zh.png" alt="DeepCode 设置里的模型连接" width="100%" style="border-radius: 10px; box-shadow: 0 8px 20px rgba(45,55,72,0.2); margin: 15px 0;"/>
-</div>
-
-**3. 在项目里运行。**
+**3. 测试连接，打开你信任的项目**
 
 ```console
+deepcode provider test my-openrouter --model MODEL_ID
 cd /path/to/your-project
 deepcode --trust --connection my-openrouter --model MODEL_ID
 ```
 
-每个项目只需要一次 `--trust`。之后在该目录运行 `deepcode`，用 `/model` 切换
-模型。可以先试这样一个任务：
+每个项目只需信任一次。以后进入项目目录直接运行 `deepcode`，用 `/model` 切换模型。
+可以先请它熟悉项目。
 
 ```text
-Explain how this project is organized and how to run its tests.
-Do not change any files yet.
+请解释这个项目的目录结构，找出运行测试的命令。
+先不要修改任何文件。
 ```
 
-完整的分步教程见 [Your first coding task](docs/guide/getting-started.md)。
-
-## 选择客户端
-
-所有客户端都连接同一个本地服务，在一个客户端里开始的会话可以在任何其他客户端
-里继续。
-
-| 客户端 | 启动命令 | 适合 |
-|---|---|---|
-| **TUI** | `deepcode` | 在终端里工作。见 [The terminal UI](docs/guide/the-tui.md)。 |
-| **Web** | `deepcode web` | 在浏览器里使用完整工作台（diff、文件、终端、Goal），同一次安装即可。见 [Web client](docs/WEB_CLIENT.md)。 |
-| **Desktop** | `deepcode desktop` | 同样的工作台，原生应用。目前需从源码运行，见[下文](#desktop)。 |
-| **无界面** | `deepcode exec "<task>"` | 在脚本或 CI 中运行一个回合；`--json` 以 NDJSON 输出事件。`deepcode loop "<goal>"` 运行 Goal。见 [Headless and automation](docs/HEADLESS_AND_AUTOMATION.md)。 |
-
-`deepcode web --no-open` 只打印登录链接，不打开浏览器。链接只能用一次，60 秒
-后失效。
-
-### Desktop
-
-Releases 页面目前没有 Desktop 安装包。Desktop 需要从源码运行，并且需要
-Node.js 22+、Rust（stable）以及对应平台的
-[Tauri 2 前置依赖](https://v2.tauri.app/start/prerequisites/)：
-
-```console
-git clone https://github.com/HKUDS/DeepCode.git
-cd DeepCode
-npm --prefix desktop ci
-npm --prefix desktop run build:web
-uv tool install --python 3.12 --force .
-deepcode init
-deepcode desktop
-```
-
-首次启动会构建应用所需资源，需要几分钟；Desktop 运行期间请保持终端开启。
-Windows 工具链和排错见 [Desktop 指南](desktop/README.md)。
-
-### 后台服务
-
-启动任何客户端时，如果服务没在运行就会自动启动。关闭客户端后，已接受的工作
-继续运行；待批准的操作会等你处理，电脑需要保持唤醒。
-
-| 要做的事 | 命令 |
-|---|---|
-| 查看是否在运行 | `deepcode service status` |
-| 查看最近日志 | `deepcode service logs --lines 100` |
-| 等当前工作完成后停止 | `deepcode service stop --drain --timeout 60` |
-| 登录系统时自动启动 | `deepcode service install --at-login` |
-
-升级与备份：[Upgrading DeepCode](docs/UPGRADE_AND_RESTORE.md)。
-遇到问题：[Troubleshooting](docs/guide/troubleshooting.md)。
-
-## 运行要求与支持平台
-
-| | |
-|---|---|
-| Python | 3.12 或更高（CI 测试 3.12、3.13、3.14） |
-| 操作系统 | macOS、Linux、Windows |
-| 工具 | Git，用于审阅改动和 worktree。Linux 上的命令沙箱需要 bubblewrap（`bwrap`）。 |
-| 模型 | 一个支持的服务商的 API key，或本地 Ollama、vLLM 服务。模型需要支持工具调用，可用 `deepcode provider test <id> --agent` 检查。 |
-| Web 客户端 | 同一台电脑上的新版浏览器 |
-| Desktop | Node.js 22+、Rust 和 Tauri 前置依赖（源码构建） |
+[中文使用指南](docs/guide/zh.md) · [第一个任务](docs/guide/zh.md#第一个任务) · [故障排查](docs/guide/troubleshooting.md)
 
 ## 核心功能
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/goal-loop.png" alt="一个 Goal 如何走到完成：多个回合的工作、完成声明，然后是规则检查、你确认的检查和独立审查；只要还缺东西，声明就被打回" width="1080" />
-</p>
+<a id="desktop"></a>
+<a id="后台服务"></a>
 
-- **在仓库里干活。** 读取、搜索、编辑文件，应用补丁，运行命令和测试，每处改动
-  都以 diff 呈现。[Getting started](docs/guide/getting-started.md)
-- **Goal。** 在 TUI 中用 `/goal <objective>`，在 Desktop 和 Web 中用 Goal 面板。
-  Goal 跨回合继续，重启后仍然保留。完成要经过验收：DeepCode 运行你确认的检查清单，
-  还可以开启独立审查逐条证明需求（设置 → 通用）。token 预算或时间上限可以给它
-  设边界。[Goals and automation](docs/guide/goals-and-headless.md)
-- **会话与上下文。** 每个会话连同工具调用、批准记录和 Goal 状态一起保存。
-  `/resume`、`/compact` 和会话级上下文上限让长任务能继续下去。
-  [Sessions](docs/guide/sessions.md)
-- **项目说明与记忆。** 读取 `AGENTS.md` 和 `CLAUDE.md`，项目笔记保存在
-  `.deepcode/memory/`。[Skills and memory](docs/guide/skills-and-memory.md)
-- **模型与服务商。** 命名连接、按会话选择模型和推理强度，使用前可检查连接。
-  [Models and providers](docs/guide/models.md)
-- **Skills 与插件。** 从 `.agents/skills` 和 `~/.agents/skills` 加载可复用的
-  说明，内置 8 个 Skills 和一个 Skill 创建器。插件可以打包 Skills 和 MCP 服务器。
-  [Skills](docs/guide/skills-and-memory.md) · [Local plugins](docs/LOCAL_PLUGINS.md)
-- **MCP。** 支持 stdio、SSE 和 Streamable HTTP 服务器，内置模板目录和 OAuth
-  登录。`deepcode mcp serve` 把 DeepCode 本身作为 MCP 服务器提供。
-  [MCP guide](docs/integrations/MCP.md)
-- **Agent 预设与子代理。** 预设设定角色并收窄可用工具。子代理可以在独立的 Git
-  worktree 里工作。[Configuration](docs/guide/configuration.md#agent-presets)
-- **自动化。** 按计划运行保存好的指令，使用同样的 Agent、权限和历史记录。
-  [Automations](docs/guide/goals-and-headless.md#persistent-interval-automations)
-- **语音输入。** Desktop 和 Web 的输入框可选开启听写。
-  [Voice dictation](docs/guide/dictation.md)
-- **Paper2Code。** 把论文或技术文档变成代码库。[Paper2Code](docs/paper2code.zh-CN.md)
+### 选择客户端
 
-### 模型与服务商
+四种入口共用项目、会话、模型、技能、权限、目标和自动化配置。
 
-内置模板：OpenRouter、Requesty、Opper、Forge、Amazon Bedrock、Anthropic、
-OpenAI、DeepSeek、Gemini、智谱 AI（Zhipu AI）、DashScope、MiniMax、Ollama 和
-vLLM。**Custom** 连接可以指向任何支持 OpenAI Chat Completions、OpenAI Responses
-或 Anthropic Messages API 的端点。`deepcode provider list` 会列出它们以及哪些
-已经可用。
+| 客户端 | 启动命令 | 适用场景 |
+|---|---|---|
+| [终端](docs/guide/the-tui.md) | `deepcode` | 在当前代码库里工作。 |
+| [Web](docs/WEB_CLIENT.md) | `deepcode web` | 在浏览器里查看文件、代码差异、测试和目标。 |
+| [Desktop](docs/guide/zh.md#桌面端源码安装) | `deepcode desktop` | 使用原生工作台，目前需从源码构建。 |
+| [脚本与 CI](docs/HEADLESS_AND_AUTOMATION.md) | `deepcode exec "<task>"` | 执行单次任务，持续任务用 `deepcode loop "<goal>"`。 |
 
-## 安全与数据
+[本地后台服务](docs/guide/zh.md#后台服务)按需启动。关闭客户端后，只要电脑保持唤醒，
+已接受的任务就会继续运行，需要审批的操作会等待你处理。
 
-- **数据留在你的电脑上。** 设置、会话、状态和日志都在 `~/.deepcode`（或
-  `$DEEPCODE_HOME`）下，项目笔记在 `<project>/.deepcode/memory/`。DeepCode
-  没有账号系统，也不发送任何统计数据。
-- **本地服务。** 后台服务只监听 `127.0.0.1`（默认端口 3081，被占用时换一个空闲
-  端口）。原生客户端用私有令牌认证，Web 客户端用一次性链接登录。
-- **项目信任。** Agent 不会在未信任的文件夹里运行。项目自己的配置不能选择 Full
-  access、关闭沙箱或改变模型请求的去向。
-- **访问预设与批准。** **Ask** 在编辑和执行命令前询问，并在系统沙箱里运行 shell
-  命令；**Read only** 拒绝一切改动；**Full access** 去掉批准和沙箱。你设置的
-  `deny` 规则在所有预设下都生效。
-- **Hooks。** 仓库声明的 hook 要经你批准才会运行；改动过的 hook 要等
-  `deepcode hooks approve`。
-- **凭据。** API key 保存在 `~/.deepcode/credentials.json`，只有当前用户可读，
-  不会返回给任何客户端。shell 命令也看不到这些密钥。
-- **模型服务商会收到什么。** 系统提示词、项目说明、工具定义、对话内容和工具结果
-  （文件内容、命令输出）会发送到你所选连接的端点。`providers.egress` 可以限制
-  允许的主机。使用本地模型时，所有内容都留在本机。
+<a id="文档"></a>
 
-详情见 [Security and data](docs/guide/security.md)。报告安全漏洞请看
-[SECURITY.md](SECURITY.md)。
+### 在项目中工作
 
-## 文档
+- **长任务**　在终端用 `/goal`，或在桌面端和网页端使用 Goal 面板。[设置验收条件](docs/guide/zh.md#任务验收)、[定时运行](docs/guide/goals-and-headless.md#persistent-interval-automations)，或[恢复会话和压缩上下文](docs/guide/sessions.md)。
+- **项目知识**　在 `AGENTS.md` 或 `CLAUDE.md` 中写下项目规范，用[技能和记忆](docs/guide/skills-and-memory.md)复用经验。内置 8 个技能，包括技能创建器。
+- **工具和智能体**　接入 [MCP 服务器](docs/integrations/MCP.md)、安装[本地插件](docs/LOCAL_PLUGINS.md)，用[智能体预设](docs/guide/configuration.md#agent-presets)限制工具。子代理可在独立的 Git 工作树中工作。
+- **模型与输入**　可选 14 个[服务商模板](docs/guide/zh.md#模型连接)、自定义端点或本地模型。每个会话可单独调节推理强度，桌面端和网页端还支持[语音输入](docs/guide/dictation.md)。
 
-| 主题 | 指南 |
-|---|---|
-| 第一个任务，分步说明 | [Getting started](docs/guide/getting-started.md) |
-| 终端界面的按键与命令 | [The terminal UI](docs/guide/the-tui.md) |
-| 恢复、压缩和管理会话 | [Sessions](docs/guide/sessions.md) |
-| 服务商、本地模型、推理强度 | [Models and providers](docs/guide/models.md) |
-| 项目说明、记忆、Skills | [Skills and memory](docs/guide/skills-and-memory.md) |
-| Goal、自动化、无界面运行 | [Goals and automation](docs/guide/goals-and-headless.md) |
-| 配置文件与环境变量 | [Configuration](docs/guide/configuration.md) |
-| 数据、沙箱、批准 | [Security and data](docs/guide/security.md) |
-| 启动和连接问题 | [Troubleshooting](docs/guide/troubleshooting.md) |
-| 脚本、CI 与管理命令 | [Headless and automation](docs/HEADLESS_AND_AUTOMATION.md) |
-| MCP 服务器 | [MCP guide](docs/integrations/MCP.md) |
-| 后台服务 | [Local background service](docs/SERVICE_RUNTIME.md) |
-| 升级与备份 | [Upgrading DeepCode](docs/UPGRADE_AND_RESTORE.md) |
-| 从源码运行 Desktop | [Desktop 指南](desktop/README.md) |
-| Paper2Code | [Paper2Code](docs/paper2code.zh-CN.md) |
+### 安全与数据
 
-## 研究起源
+**Ask** 在编辑和执行命令前请求批准，Shell 命令在沙箱中运行。**Read only** 拒绝修改。
+**Full access** 取消审批和沙箱。请先审阅仓库声明的钩子，再决定是否批准。
 
-DeepCode 起源于 Paper2Code：一个把研究论文变成可运行代码的多智能体系统。在
-[PaperBench](https://openai.com/index/paperbench/) 的人类专家子集上，它取得
-75.9%，高于论文报告的最佳人类基线（72.4%）。方法见论文
-[DeepCode: Open Agentic Coding](https://arxiv.org/abs/2512.07921)。Paper2Code
-仍可在 Desktop 和 Web 中使用，见 [Paper2Code](docs/paper2code.zh-CN.md)。
+会话保存在本机，DeepCode 不发送产品使用统计。你选择的模型端点会收到提示词和工具结果，
+其中可能包含源码和命令输出。如需在本机推理，请选择本地模型。
 
-<p align="center">
-  <img src="assets/result_main02.jpg" alt="DeepCode PaperBench 结果" width="920" />
-</p>
+[安全与数据](docs/guide/zh.md#安全与数据) · [升级与备份](docs/UPGRADE_AND_RESTORE.md) · [中文使用指南](docs/guide/zh.md)
 
+<a id="研究起源"></a>
 <a id="live-demonstrations"></a>
 
-## 🎬 实时演示
+## 研究与论文复现
 
-下面的录像展示了早期 DeepCode 工作流生成的项目结果。它们是输出案例，
-不是当前 Desktop 界面的截图。
+DeepCode 起源于 **Paper2Code**，一个把论文和技术文档转化为代码库的多智能体工作流。
+在桌面端或网页端打开项目，输入 `/paper` 即可体验。
 
-<table align="center" width="100%">
-<tr>
-<td width="33%" align="center">
+[原论文](https://arxiv.org/abs/2512.07921)报告的 [PaperBench](https://openai.com/index/paperbench/)
+人类专家子集得分为 **75.9%**，同一研究中最佳人类基线为 **72.4%**。
 
-#### 📄 Paper2Code
+[Paper2Code 中文指南](docs/paper2code.zh-CN.md) · [研究结果](docs/paper2code.zh-CN.md#研究结果) · [三个早期演示](docs/paper2code.zh-CN.md#早期演示)
 
-**从研究到实现**
+### PaperBench 结果对比
 
-<a href="https://www.youtube.com/watch?v=MQZYpLkzsbw">
-  <img src="https://img.youtube.com/vi/MQZYpLkzsbw/maxresdefault.jpg" alt="Paper2Code 演示" width="100%" />
-</a>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/result_main02.jpg" alt="DeepCode PaperBench 结果" width="920" />
+</p>
 
-**[▶ 观看演示](https://www.youtube.com/watch?v=MQZYpLkzsbw)**
+<a id="参与贡献"></a>
+<a id="支持"></a>
 
-<sub>将研究论文复现为可以执行的工程项目。</sub>
+## 社区
 
-</td>
-<td width="33%" align="center">
+[反馈问题](https://github.com/HKUDS/DeepCode/issues) · [参与贡献](CONTRIBUTING.md) · [私下报告安全漏洞](SECURITY.md) · [飞书与微信](https://github.com/HKUDS/.github/blob/main/profile/README.md) · [微信群](https://github.com/HKUDS/DeepCode/issues/11) · [Discord](https://discord.gg/yF2MmDJyGJ)
 
-#### 🖼️ 生成式视觉项目
+以下机构来自为 DeepCode 点过 Star 的用户在 GitHub 公开资料中填写的单位。
 
-**图像工作流案例**
+<p align="center">
+  <a href="https://github.com/HKUDS/DeepCode/blob/main/assets/readme/stargazer-orgs.png"><img src="https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/stargazer-orgs.png" width="900" alt="为 DeepCode 点过 Star 的用户来自这些公司、高校和研究机构" /></a>
+</p>
 
-<a href="https://www.youtube.com/watch?v=nFt5mLaMEac">
-  <img src="https://img.youtube.com/vi/nFt5mLaMEac/maxresdefault.jpg" alt="生成的图像处理项目" width="100%" />
-</a>
+<a id="contributors"></a>
 
-**[▶ 观看演示](https://www.youtube.com/watch?v=nFt5mLaMEac)**
+### 贡献者与致谢
 
-<sub>查看早期 DeepCode 生成的图像处理工作流。</sub>
+感谢每一位反馈问题、参与讨论或提交代码的社区成员。[完整贡献者名单](CONTRIBUTORS.md)
+也包含 v2.0 重构之前提交过 PR、因而可能没有出现在下图中的贡献者。
 
-</td>
-<td width="33%" align="center">
-
-#### 🌐 生成式 Web 项目
-
-**前端实现案例**
-
-<a href="https://www.youtube.com/watch?v=78wx3dkTaAU">
-  <img src="https://img.youtube.com/vi/78wx3dkTaAU/maxresdefault.jpg" alt="生成的前端项目" width="100%" />
-</a>
-
-**[▶ 观看演示](https://www.youtube.com/watch?v=78wx3dkTaAU)**
-
-<sub>从想法开始，查看完整前端项目的实现结果。</sub>
-
-</td>
-</tr>
-</table>
-
-[DeepCode V2 介绍视频](https://youtu.be/TxwBHRQoaBw)提供更完整的产品说明。
-
----
-
-## 参与贡献
-
-开发环境、检查项和 PR 规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。所有提交过
-PR 的贡献者都列在 [CONTRIBUTORS.md](CONTRIBUTORS.md) 中。
-
-## 支持
-
-- 问题反馈与功能建议：[GitHub Issues](https://github.com/HKUDS/DeepCode/issues)
-- 安全漏洞：[SECURITY.md](SECURITY.md)
-- 社区：飞书群和微信群见
-  [HKUDS 主页](https://github.com/HKUDS/.github/blob/main/profile/README.md)
-
----
+<p align="center">
+  <a href="https://github.com/HKUDS/DeepCode/graphs/contributors">
+    <img src="https://contrib.rocks/image?repo=HKUDS/DeepCode&max=999" alt="DeepCode contributors" />
+  </a>
+</p>
 
 <a id="star-history"></a>
 
-## ⭐ 星标历史
+### 星标历史
 
-<div align="center">
-
-*社区增长轨迹*
-
+<p align="center">
   <a href="https://star-history.com/#HKUDS/DeepCode&Date">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=HKUDS/DeepCode&type=Date&theme=dark" />
@@ -521,12 +334,7 @@ PR 的贡献者都列在 [CONTRIBUTORS.md](CONTRIBUTORS.md) 中。
       <img src="https://api.star-history.com/svg?repos=HKUDS/DeepCode&type=Date" alt="DeepCode 星标历史图" width="900" />
     </picture>
   </a>
-
-</div>
-
----
-
-### 🚀 准备好使用 DeepCode 了吗？
+</p>
 
 <div align="center">
 
@@ -538,34 +346,12 @@ PR 的贡献者都列在 [CONTRIBUTORS.md](CONTRIBUTORS.md) 中。
 
 </div>
 
----
-
-<a id="contributors"></a>
-
-## 🙏 致谢
-
-感谢开源社区的每一位——你们的 star、issue、pull request 和讨论，
-共同塑造了 DeepCode 的走向。
-
-<div align="center">
-
-<a href="https://github.com/HKUDS/DeepCode/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=HKUDS/DeepCode&max=999" alt="DeepCode contributors" />
-</a>
-
-</div>
-
-所有提交过 pull request 的贡献者都记录在
-[CONTRIBUTORS.md](CONTRIBUTORS.md) 中，其中也包含早于 v2.0 重构、
-因而未体现在上方贡献图中的那些贡献。
-
----
-
 <a id="citation"></a>
+<a id="license"></a>
 
-## 📖 引用
+## 引用与许可证
 
-如果 DeepCode 对您的研究有所帮助，请引用：
+### 引用 DeepCode（BibTeX）
 
 ```bibtex
 @misc{li2025deepcodeopenagenticcoding,
@@ -578,12 +364,6 @@ PR 的贡献者都列在 [CONTRIBUTORS.md](CONTRIBUTORS.md) 中。
   url           = {https://arxiv.org/abs/2512.07921}
 }
 ```
-
----
-
-<a id="license"></a>
-
-## 📄 许可证
 
 <div align="center">
 

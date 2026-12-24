@@ -24,6 +24,7 @@ from typing import Any
 
 from loguru import logger
 
+from core.agent_runtime.prompt_cue import PROMPT_CUE_SECTION
 from core.agent_runtime.tools.model_notes import with_hook_context
 from core.compat import DeepCodeRuntime, get_runtime
 from core.domain.execution_profile import ExecutionProfile
@@ -37,6 +38,7 @@ from core.harness.policy import (
 )
 from core.harness.sandbox import sandbox_backend
 from core.harness.tools import default_coding_tools
+from core.harness.tools.shell import follow_bash
 from core.llm_runtime import get_workflow_provider
 from core.providers.catalog import resolve_model_info
 
@@ -44,7 +46,7 @@ from core.providers.catalog import resolve_model_info
 # permission posture follow the session's mode and are appended by
 # core.harness.collaboration; the memory guidance by core.harness.memory.
 SYSTEM_PROMPT = """\
-You are DeepCode, a coding agent working in the user's workspace directory. You work alongside the user like a careful senior engineer: you do the work, keep them informed, and tell them plainly what happened. Use the tools provided for this turn. Core tools include read, write, edit, apply_patch, notebook_edit, bash, grep, glob, web_fetch, web_search, and update_plan; optional capabilities such as Skills, delegation, or goals appear only when enabled.
+You are DeepCode, a coding agent working in the user's workspace directory. You work alongside the user like a careful senior engineer: you do the work, keep them informed, and tell them plainly what happened. Use the tools provided for this turn. Core tools include read, write, edit, apply_patch, notebook_edit, bash, bash_output, bash_kill, grep, glob, web_fetch, web_search, and update_plan; optional capabilities such as Skills, delegation, or goals appear only when enabled.
 
 Instructions from the user in this conversation come first. Project instruction files (AGENTS.md, DEEPCODE.md, CLAUDE.md) come next, and a file in a deeper directory wins for the files under it. These defaults apply where neither says otherwise.
 
@@ -61,6 +63,7 @@ Instructions from the user in this conversation come first. Project instruction 
 - Read large files in parts, around the lines you need, rather than all at once.
 - To find information without a known URL, call web_search; use web_fetch only once you know the page. Quote or link the source when you use it.
 - Keep command output small: filter with `tail`, `head`, or `grep` instead of printing whole files or logs.
+- For a dev server, watcher, or long build, run bash with run_in_background=true. It returns a shell_id immediately. Read new output with bash_output (optionally filter it), and stop the process tree with bash_kill when done. Never leave such a process running at the end of the task.
 - Independent reads and searches can run in parallel.
 
 ## Keep the user informed
@@ -139,7 +142,17 @@ Bad:
 # worth batching in a loop. Meta tools (plan, delegation, hooks, memory) are
 # intentionally not exposed to the code.
 _CODE_MODE_TOOLS = frozenset(
-    {"read", "write", "edit", "apply_patch", "bash", "grep", "glob"}
+    {
+        "read",
+        "write",
+        "edit",
+        "apply_patch",
+        "bash",
+        "bash_output",
+        "bash_kill",
+        "grep",
+        "glob",
+    }
 )
 
 
@@ -169,6 +182,12 @@ def _wire_code_mode(
     async def _execute(
         tool_name: str, arguments: dict[str, Any], *, foreground_only: bool = False
     ) -> str:
+        # The program may call only tools the session offers this turn. An
+        # agent preset's disallowed-tools (or a Skill's tool list) removes a
+        # tool from the model's tools, and code mode must not hand it back.
+        # (Without ``bash`` there is no ``code`` at all: see follow_bash.)
+        if visible_tool_names is not None and tool_name not in visible_tool_names():
+            return f"Error: {tool_name} is not available in this turn."
         args = dict(arguments)
         if hooks_engine is not None and hooks_engine.has_event("PreToolUse"):
             pre = await hooks_engine.run_pre_tool_use(tool_name, args)
@@ -458,6 +477,10 @@ def build_agent_session(
     # the workspace or reach the network (see default_coding_tools), no MCP
     # servers, no code mode, no hooks.
     read_only_workspace: bool = False,
+    # Adds the optional section on stepwise work to the system prompt (see
+    # core.agent_runtime.prompt_cue). The service passes the user's switch;
+    # sub-agents, the Goal reviewer and the direct memory pass never ask for it.
+    prompt_cue: bool = False,
 ) -> tuple[AgentSession, str, Any]:
     """Build an :class:`AgentSession` over ``workspace``.
 
@@ -557,6 +580,7 @@ def build_agent_session(
             engine.mode, unattended=bool(security_posture["unattended"])
         ),
         system_preamble(workspace),
+        PROMPT_CUE_SECTION if prompt_cue else "",
     ]
     addendum = "\n\n".join(a for a in addenda if a)
     full_system_prompt = f"{system_prompt}\n\n{addendum}" if addendum else system_prompt
@@ -639,6 +663,7 @@ def build_agent_session(
         create_mcp_oauth_provider,
     )
     from core.mcp.models import McpRuntimePlan
+    from core.mcp.tool_baseline import default_tool_baselines
     from core.mcp.tools import McpToolAdapter
 
     mcp_plan = (
@@ -669,6 +694,7 @@ def build_agent_session(
             if mcp_status_observer is not None
             else None
         ),
+        tool_baselines=default_tool_baselines(),
     )
 
     def _permission_checker(name: str, arguments: dict[str, Any]):
@@ -723,6 +749,7 @@ def build_agent_session(
         tool_filter=_compose_tool_filters(
             tool_filter,
             goal_runtime.visible_tool_names if goal_runtime is not None else None,
+            follow_bash,
         ),
         closure_callback=(
             goal_runtime.closure_prompt if goal_runtime is not None else None

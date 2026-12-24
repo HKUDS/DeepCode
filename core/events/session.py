@@ -745,7 +745,7 @@ class AgentSession:
             # SessionEnd fires exactly once, here — at the real session
             # termination boundary — never per turn. Per-turn notifications
             # are the Stop event's job (see _EVENTS_WITHOUT_MATCHER).
-            await self._run_end_hook(reason="other")
+            await self.aclose()
             self._emit(ShutdownComplete())
         else:  # pragma: no cover - exhaustive guard
             self._emit(ErrorEvent(message=f"unknown op: {op!r}"))
@@ -831,16 +831,21 @@ class AgentSession:
             if self._session_end_fired:
                 return
             self._session_end_fired = True
-            # Spawned agents use their dedicated SubagentStop lifecycle.
-            if self._agent_context is not None:
-                return
             engine = self._hooks_engine
-            if engine is None or not engine.has_event("SessionEnd"):
+            if engine is None:
                 return
             try:
-                await engine.run_session_end(reason=reason)
+                if self._agent_context is None and engine.has_event("SessionEnd"):
+                    await engine.run_session_end(reason=reason)
             except Exception:  # noqa: BLE001 - hooks never crash a shutdown
                 logger.exception("session end hook failed")
+            finally:
+                drain = getattr(engine, "wait_for_background", None)
+                if drain is not None:
+                    try:
+                        await drain(timeout=2.0)
+                    except Exception:
+                        logger.exception("draining background hooks failed")
 
     async def _run_prompt_hooks(
         self, text: str, hook_contexts: list[str]
