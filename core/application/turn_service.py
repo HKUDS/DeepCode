@@ -1247,6 +1247,28 @@ class TurnService:
             raise ConflictError("cannot clear context while a Turn is active")
         self.session_runtimes.clear_live_history(thread_id)
 
+    def restore_checkpoint(self, thread_id: str, snapshot_id: str) -> dict[str, int]:
+        """Revert workspace files to a Turn's per-file checkpoint.
+
+        ``snapshot_id`` is the Turn id (what the user item carries). A legacy
+        short git revision is still accepted for workspaces that used the old
+        whole-tree snapshots.
+        """
+        if self.active_for_thread(thread_id) is not None:
+            raise ConflictError("cannot restore code while a Turn is active")
+        with self.database.read() as connection:
+            thread = ThreadRepository(connection).get(thread_id)
+        if thread is None:
+            raise ThreadNotFoundError(f"thread not found: {thread_id}")
+        if snapshot_id.startswith("turn_"):
+            from core.harness import checkpoints
+
+            return {"restored": checkpoints.restore(thread_id, snapshot_id)}
+        from core.harness.snapshot import Snapshotter
+
+        Snapshotter(thread.workspace_path).restore(snapshot_id)
+        return {"restored": -1}
+
     async def compact_live_context(self, thread_id: str) -> dict[str, Any]:
         """Summarize resident model context on demand (`/compact`).
 

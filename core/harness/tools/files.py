@@ -272,6 +272,7 @@ class WriteTool(Tool):
         diagnostics=run_diagnostics,
         *,
         allow_outside_workspace: bool = False,
+        checkpoint_capture=None,
     ):
         self._workspace = str(workspace)
         # Injected async post-write checker (default: the declarative
@@ -279,6 +280,7 @@ class WriteTool(Tool):
         # assert wiring.
         self._diagnostics = diagnostics
         self._allow_outside_workspace = allow_outside_workspace
+        self._checkpoint_capture = checkpoint_capture
 
     @property
     def name(self) -> str:
@@ -307,6 +309,10 @@ class WriteTool(Tool):
             )
         if refusal := _settings_refusal(target, file_path):
             return refusal
+        if self._checkpoint_capture is not None:
+            # Copy the original bytes before the first write of this Turn, so
+            # a later undo can put them back (or delete a created file).
+            self._checkpoint_capture(str(target))
         try:
             if self._allow_outside_workspace:
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -356,10 +362,12 @@ class EditTool(Tool):
         diagnostics=run_diagnostics,
         *,
         allow_outside_workspace: bool = False,
+        checkpoint_capture=None,
     ):
         self._workspace = str(workspace)
         self._diagnostics = diagnostics
         self._allow_outside_workspace = allow_outside_workspace
+        self._checkpoint_capture = checkpoint_capture
 
     @property
     def name(self) -> str:
@@ -392,6 +400,8 @@ class EditTool(Tool):
             )
         if refusal := _settings_refusal(target, file_path):
             return refusal
+        if self._checkpoint_capture is not None:
+            self._checkpoint_capture(str(target))
         try:
             opened = (
                 target.open("r+", encoding="utf-8")
