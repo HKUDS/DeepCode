@@ -4,6 +4,13 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-24 · 新安装也能正常使用 Claude
+
+- **API 密钥可以配合 2.x 版的 `anthropic` 包使用。** 新安装会装上 2.x 版，它不接受
+  DeepCode 同时传入的两种凭据，所以用 Anthropic API 密钥的每次请求都还没发出就
+  失败了。现在只传密钥本身，仍以 `x-api-key` 发送，只认这个请求头的网关也能读到，
+  并继续使用接受 `temperature` 参数的 API 版本。(#443)
+
 ## 2026-12-23 · 通过网关使用 Claude 时不再丢失 Skill 和环境信息
 
 - **相邻消息会合并，不再互相覆盖。** DeepCode 会把选中的 Skill 或环境信息放在你的

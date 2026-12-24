@@ -5,6 +5,14 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-24 · Claude works on a fresh install again
+
+- **An API key works with version 2 of the `anthropic` package.** A fresh
+  install gets version 2, which refuses the two credentials DeepCode passed, so
+  every request with an Anthropic API key failed before it was sent. DeepCode
+  now passes only the key. It still sends it as `x-api-key`, which gateways may
+  read, and keeps the API version that accepts a `temperature`. (#443)
+
 ## 2026-12-23 · Skills and context reach Claude through gateways
 
 - **Messages are joined, not replaced.** DeepCode puts a selected Skill or the
@@ -13,11 +21,6 @@ Released versions are named in the entry title; the version on PyPI is
   Requesty or Opper, the first of the two is marked for prompt caching, and
   your message replaced it. Both are now sent, and the cache mark stays.
   Messages that contain images are joined the same way. (#415)
-- **Claude works on a fresh install again.** Version 2 of the `anthropic`
-  package refuses the two credentials DeepCode passed, so every request with an
-  Anthropic API key failed before it was sent. DeepCode now passes only the
-  key. It still sends it as `x-api-key`, which gateways may read, and keeps the
-  API version that accepts a `temperature`. (#437)
 
 ## 2026-12-22 · Edits that do not swallow a line
 
