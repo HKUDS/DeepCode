@@ -23,6 +23,7 @@ from core.agent_setup import build_agent_session
 from core.events import UserInput
 from core.harness.hooks.trust import ProjectHookApproval
 from core.harness.memory import consolidate_pointer_index, memory_dir
+from core.loop import autodream_safety as safety
 
 _CONSOLIDATE_PROMPT = (
     "Consolidate your persistent memory. Use ONLY the `memory` tool — do not "
@@ -44,13 +45,18 @@ class AutodreamResult:
     # Whether the deterministic pointer-index pass changed MEMORY.md after the
     # model pass (see core.harness.memory.consolidate_pointer_index).
     index_consolidated: bool = False
+    # Safety envelope facts: the kept backup, what changed, and whether this
+    # was a no-write preview.
+    backup: str | None = None
+    changes: dict[str, list[str]] | None = None
+    preview: bool = False
 
 
 def _note_count(workspace: str) -> int:
     d = memory_dir(workspace)
     if not d.is_dir():
         return 0
-    return sum(1 for p in d.iterdir() if p.is_file())
+    return sum(1 for p in d.iterdir() if p.is_file() and p.name != safety.LOCK_NAME)
 
 
 async def consolidate_memory(
@@ -61,6 +67,7 @@ async def consolidate_memory(
     reasoning_effort: str | None = None,
     max_iterations: int = 20,
     prompt_runner: Callable[[str], Awaitable[tuple[str, str]]] | None = None,
+    preview: bool = False,
 ) -> AutodreamResult:
     """Run one memory-consolidation pass over ``workspace``.
 
@@ -70,39 +77,75 @@ async def consolidate_memory(
     if before == 0:
         return AutodreamResult(False, 0, 0, "no memory to consolidate")
 
+    directory = memory_dir(workspace)
+    lock = safety.acquire_lock(directory)
+    if lock is None:
+        return AutodreamResult(
+            False, before, before, "another consolidation is already running"
+        )
+    before_snapshot = safety.snapshot(directory, keep=not preview)
+    prompt = _CONSOLIDATE_PROMPT
+    if preview:
+        prompt = (
+            "PREVIEW ONLY: do not modify any file. Read the memory and reply "
+            "with the consolidation plan you would apply.\n\n" + prompt
+        )
     if prompt_runner is not None:
-        _stop_reason, final_text = await prompt_runner(_CONSOLIDATE_PROMPT)
-        summary = final_text
+        try:
+            _stop_reason, final_text = await prompt_runner(prompt)
+            summary = final_text
+        except BaseException:
+            safety.restore(before_snapshot, directory)
+            safety.release(lock)
+            raise
     else:
         # This direct pass has no Project, hence no hook approval to check:
         # it runs the user's own hooks but never the project's.
-        session, _model, _engine = build_agent_session(
-            workspace=workspace,
-            model=model,
-            connection_id=connection_id,
-            reasoning_effort=reasoning_effort,
-            max_iterations=max_iterations,
-            project_hook_approval=ProjectHookApproval(None),
-        )
         summary = ""
+        session = None
         try:
-            async for event in session.run_stream(UserInput(text=_CONSOLIDATE_PROMPT)):
+            session, _model, _engine = build_agent_session(
+                workspace=workspace,
+                model=model,
+                connection_id=connection_id,
+                reasoning_effort=reasoning_effort,
+                max_iterations=max_iterations,
+                project_hook_approval=ProjectHookApproval(None),
+            )
+            async for event in session.run_stream(UserInput(text=prompt)):
                 if event.msg.type == "task_complete":
                     summary = event.msg.final_text or ""
+        except BaseException:
+            safety.restore(before_snapshot, directory)
+            safety.release(lock)
+            raise
         finally:
-            await session.aclose()
+            if session is not None:
+                await session.aclose()
+
+    try:
+        index_consolidated = False
+        if not preview:
+            index_consolidated = consolidate_pointer_index(workspace)
+        changes = safety.diff(before_snapshot, directory)
+        if preview:
+            safety.restore(before_snapshot, directory)
+    finally:
+        safety.prune_backups(directory)
+        safety.release(lock)
     first_line = summary.strip().splitlines()[:1]
     summary = first_line[0] if first_line else ""
 
     # Deterministic follow-up: if the model left a pointer index, de-duplicate
     # it, add pointers for orphaned topic files and enforce the caps. A prose
     # index is left exactly as the model wrote it.
-    index_consolidated = consolidate_pointer_index(workspace)
-
     return AutodreamResult(
         ran=True,
         notes_before=before,
         notes_after=_note_count(workspace),
         summary=summary[:200],
         index_consolidated=index_consolidated,
+        backup=str(before_snapshot.backup) if before_snapshot.backup else None,
+        changes=changes,
+        preview=preview,
     )
