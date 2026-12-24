@@ -44,7 +44,9 @@ def test_read_only_tools_cannot_change_the_workspace(monkeypatch, tmp_path, fenc
         definition["function"]["name"] for definition in registry.get_definitions()
     }
     assert names == (
-        {"read", "grep", "glob", "bash"} if fenced else {"read", "grep", "glob"}
+        {"read", "grep", "glob", "recall_tool_result", "bash"}
+        if fenced
+        else {"read", "grep", "glob", "recall_tool_result"}
     )
 
 

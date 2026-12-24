@@ -334,6 +334,7 @@ def test_default_coding_tools_registry(tmp_path):
     reg = default_coding_tools(str(tmp_path))
     expected = {
         "read",
+        "recall_tool_result",
         "write",
         "edit",
         "apply_patch",
