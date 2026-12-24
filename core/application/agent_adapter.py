@@ -67,6 +67,7 @@ class AgentSessionFactory(Protocol):
         runtime_input_sink: TurnInputSink | None = None,
         goal_runtime: GoalRuntimeRouter | None = None,
         skill_runtime: SkillRuntime | None = None,
+        session_id: str | None = None,
     ) -> AgentSessionPort: ...
 
 
@@ -88,6 +89,9 @@ class ConfiguredAgentSessionFactory:
         ) = None
         self._plugin_revision_provider: Callable[[], str] | None = None
         self._mcp_status_observer: Callable[[str, tuple[Any, ...]], None] | None = None
+        self._user_input_ask_provider: (
+            Callable[[str, str | None, str, list[str] | None], Any] | None
+        ) = None
 
     def configure_plugin_mcp(
         self,
@@ -105,6 +109,13 @@ class ConfiguredAgentSessionFactory:
         observer: Callable[[str, tuple[Any, ...]], None],
     ) -> None:
         self._mcp_status_observer = observer
+
+    def configure_user_input_ask(
+        self,
+        provider: Callable[[str, str | None, str, list[str] | None], Any],
+    ) -> None:
+        """Attach the interactive ask channel: (session, turn, question, options)."""
+        self._user_input_ask_provider = provider
 
     def create(
         self,
@@ -125,6 +136,7 @@ class ConfiguredAgentSessionFactory:
         skill_runtime: SkillRuntime | None = None,
         agent_preset: AgentPresetSnapshot | None = None,
         project_hook_approval: ProjectHookApproval | None = None,
+        session_id: str | None = None,
     ) -> AgentSessionPort:
         options: dict[str, Any] = {}
         if self.max_iterations is not None:
@@ -150,6 +162,21 @@ class ConfiguredAgentSessionFactory:
             if self._plugin_mcp_provider is not None
             else ()
         )
+        ask_user_callback: Any | None = None
+        if self._user_input_ask_provider is not None and session_id is not None:
+            # ``session_id`` is captured once so a later Turn cannot redirect
+            # an in-flight question to a different Session.
+            provider = self._user_input_ask_provider
+
+            def _ask_user(question: str, options: list[str] | None = None) -> Any:
+                turn_id = (
+                    active_turn_id_provider()
+                    if active_turn_id_provider is not None
+                    else None
+                )
+                return provider(session_id, turn_id, question, options)
+
+            ask_user_callback = _ask_user
         session, _resolved_model, _engine = build_agent_session(
             workspace=workspace,
             model=model,
@@ -177,6 +204,7 @@ class ConfiguredAgentSessionFactory:
             project_hook_approval=project_hook_approval,
             plugin_mcp_servers=plugin_mcp_servers,
             mcp_status_observer=self._mcp_status_observer,
+            ask_user_callback=ask_user_callback,
             # Every Session the service runs, whichever client or command
             # asked for it. Sub-agents are built elsewhere and never get it.
             prompt_cue=prompt_cue_enabled(),
