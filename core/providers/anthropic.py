@@ -36,6 +36,10 @@ from core.reasoning import ReasoningChannel
 
 _ALNUM = string.ascii_letters + string.digits
 
+# The request bodies built here follow this API version. SDK 2.x sends
+# 2026-10-21 by default, which rejects any request with a temperature.
+_API_VERSION = "2023-06-01"
+
 
 def _gen_tool_id() -> str:
     return "toolu_" + "".join(secrets.choice(_ALNUM) for _ in range(22))
@@ -102,16 +106,19 @@ class AnthropicProvider(LLMProvider):
 
         client_kw: dict[str, Any] = {}
         if api_key:
+            # SDK 2.x accepts one credential, so do not pass an auth_token too.
             client_kw["api_key"] = api_key
-            client_kw["auth_token"] = ""
         if api_base:
             client_kw["base_url"] = api_base
-        if extra_headers:
-            client_kw["default_headers"] = extra_headers
+        client_kw["default_headers"] = {
+            "anthropic-version": _API_VERSION,
+            **self.extra_headers,
+        }
         # Keep retries centralized in LLMProvider._run_with_retry to avoid retry amplification.
         client_kw["max_retries"] = 0
         self._client = AsyncAnthropic(**client_kw)
         if api_key:
+            # Older SDKs also pick up ANTHROPIC_AUTH_TOKEN from the environment.
             self._client.auth_token = None
 
     async def aclose(self) -> None:
@@ -613,10 +620,27 @@ class AnthropicProvider(LLMProvider):
             if tc:
                 kwargs["tool_choice"] = tc
 
-        if self.extra_headers:
-            kwargs["extra_headers"] = self.extra_headers
+        if headers := self._request_headers():
+            kwargs["extra_headers"] = headers
 
         return kwargs
+
+    def _request_headers(self) -> dict[str, Any]:
+        """Send the key as ``x-api-key`` with every SDK generation.
+
+        SDK 2.x moved it to ``Authorization``, which gateways that read
+        ``x-api-key`` do not see. Configured extra headers still win.
+        """
+        import anthropic
+
+        headers: dict[str, Any] = {}
+        if self.api_key:
+            headers["X-Api-Key"] = self.api_key
+            # SDKs without ``omit`` never put an API key in Authorization.
+            if (omit := getattr(anthropic, "omit", None)) is not None:
+                headers["Authorization"] = omit
+        headers.update(self.extra_headers)
+        return headers
 
     @staticmethod
     def _uses_summarized_thinking(model_name: str, effort: str | None) -> bool:

@@ -5,8 +5,13 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
-## 2026-12-24 · `deepcode loop` no longer waits for an approval nobody can give
+## 2026-12-24 · Claude works on a fresh install again
 
+- **An API key works with version 2 of the `anthropic` package.** A fresh
+  install gets version 2, which refuses the two credentials DeepCode passed, so
+  every request with an Anthropic API key failed before it was sent. DeepCode
+  now passes only the key. It still sends it as `x-api-key`, which gateways may
+  read, and keeps the API version that accepts a `temperature`. (#443)
 - **Without a terminal, `loop` denies the approval and goes on.** In Ask mode a
   scripted `deepcode loop` stopped at the first tool call that needed approval
   and waited forever. It now denies the call and says so on stderr, like

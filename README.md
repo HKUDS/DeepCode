@@ -42,14 +42,16 @@ An open-source coding agent that edits code, runs tests and resumes interrupted 
 
 ## 📰 News
 
+- **2026-12-24** 🔑 **Claude works on a fresh install again** — A new install gets version 2 of the `anthropic` package, which rejected the way DeepCode passed your API key, so every request to Claude failed before it was sent. DeepCode now passes only the key, and requests go out as before. ([#443](https://github.com/HKUDS/DeepCode/pull/443))
+
 - **2026-12-23** 🧩 **Skills reach Claude on OpenRouter** — With a Claude model on OpenRouter, Requesty or Opper, the Skill you picked could be left out of the request. DeepCode now sends it along with your message. ([#415](https://github.com/HKUDS/DeepCode/pull/415))
 
 - **2026-12-22** ✂️ **Edits that do not swallow a line** — When the model asked to replace two lines that had another line between them, DeepCode could delete that line without a word. It now refuses the edit, so the model has to read the file again. ([#407](https://github.com/HKUDS/DeepCode/pull/407))
 
-- **2026-12-21** 🔧 **Tool calls that keep their arguments** — Some services that use the OpenAI Responses API send a tool's arguments only while streaming. DeepCode now matches them to the right call, so the tool no longer runs with empty arguments. ([#406](https://github.com/HKUDS/DeepCode/pull/406))
-
 <details>
 <summary>Earlier news</summary>
+
+- **2026-12-21** 🔧 **Tool calls that keep their arguments** — Some services that use the OpenAI Responses API send a tool's arguments only while streaming. DeepCode now matches them to the right call, so the tool no longer runs with empty arguments. ([#406](https://github.com/HKUDS/DeepCode/pull/406))
 
 - **2026-12-20** 🧹 **Cleaner resumed Sessions** — When you resume a Session, DeepCode's internal reminders no longer show up as messages you sent. ([#418](https://github.com/HKUDS/DeepCode/pull/418))
 

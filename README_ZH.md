@@ -42,14 +42,16 @@
 
 ## 📰 新闻
 
+- **2026-12-24** 🔑 **新安装也能正常使用 Claude** — 新安装会装上 2.x 版的 `anthropic` 包，它不接受 DeepCode 传入 API 密钥的方式，每次请求 Claude 都还没发出就失败了。现在 DeepCode 只传密钥本身，请求和以前一样发出。([#443](https://github.com/HKUDS/DeepCode/pull/443))
+
 - **2026-12-23** 🧩 **OpenRouter 上的 Claude 也能收到 Skill** — 通过 OpenRouter、Requesty 或 Opper 使用 Claude 时，你选的 Skill 可能没有随请求发出。现在它会和你的消息一起发给模型。([#415](https://github.com/HKUDS/DeepCode/pull/415))
 
 - **2026-12-22** ✂️ **改代码不再误删中间的行** — 模型要替换的两行之间如果还隔着一行，DeepCode 可能会把那一行悄悄删掉。现在会拒绝这次修改，让模型重新核对文件。([#407](https://github.com/HKUDS/DeepCode/pull/407))
 
-- **2026-12-21** 🔧 **工具调用不再丢参数** — 有些使用 OpenAI Responses 接口的服务只在流式输出中发送工具参数。DeepCode 现在能把参数对应到正确的工具调用，工具不会再收到空参数。([#406](https://github.com/HKUDS/DeepCode/pull/406))
-
 <details>
 <summary>更早的新闻</summary>
+
+- **2026-12-21** 🔧 **工具调用不再丢参数** — 有些使用 OpenAI Responses 接口的服务只在流式输出中发送工具参数。DeepCode 现在能把参数对应到正确的工具调用，工具不会再收到空参数。([#406](https://github.com/HKUDS/DeepCode/pull/406))
 
 - **2026-12-20** 🧹 **恢复会话更干净** — 恢复会话时，DeepCode 的内部提醒不再显示成你发过的消息。([#418](https://github.com/HKUDS/DeepCode/pull/418))
 
