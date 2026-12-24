@@ -24,20 +24,68 @@ class ToolRegistry:
         self._cached_definitions: list[dict[str, Any]] | None = None
         self._exit_stack: AsyncExitStack = AsyncExitStack()
         self._owned_server_stacks: dict[str, AsyncExitStack] = {}
+        # Deferred tool names the model has loaded this session. The
+        # registry owns this rather than a single run so a disclosure stays
+        # valid across Turns of the same conversation.
+        self._discovered_deferred: set[str] = set()
+        self._discovery_version = 0
+        self._cached_visible: tuple[int, list[dict[str, Any]]] | None = None
 
     def register(self, tool: Tool) -> None:
         self._tools[tool.name] = tool
         self._cached_definitions = None
+        self._cached_visible = None
 
     def unregister(self, name: str) -> None:
         self._tools.pop(name, None)
         self._cached_definitions = None
+        self._cached_visible = None
 
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 
     def has(self, name: str) -> bool:
         return name in self._tools
+
+    def deferred_tool_names(self) -> frozenset[str]:
+        return frozenset(name for name, tool in self._tools.items() if tool.deferred)
+
+    def discovered_deferred_names(self) -> frozenset[str]:
+        return frozenset(self._discovered_deferred)
+
+    @property
+    def discovery_version(self) -> int:
+        return self._discovery_version
+
+    def mark_discovered(self, names: list[str] | tuple[str, ...]) -> None:
+        added = {name for name in names if name in self._tools}
+        if not added - self._discovered_deferred:
+            return
+        self._discovered_deferred |= added
+        self._discovery_version += 1
+        self._cached_definitions = None
+        self._cached_visible = None
+
+    def visible_definitions(self) -> list[dict[str, Any]]:
+        """Full schemas for non-deferred tools plus discovered deferred ones."""
+        if (
+            self._cached_visible is not None
+            and self._cached_visible[0] == self._discovery_version
+        ):
+            return self._cached_visible[1]
+        deferred = self.deferred_tool_names()
+        visible = [
+            schema
+            for schema in self.get_definitions()
+            if self._schema_name(schema) not in deferred
+            or self._schema_name(schema) in self._discovered_deferred
+        ]
+        self._cached_visible = (self._discovery_version, visible)
+        return visible
+
+    def undiscovered_deferred_names(self) -> list[str]:
+        deferred = self.deferred_tool_names()
+        return sorted(deferred - self._discovered_deferred)
 
     @staticmethod
     def _schema_name(schema: dict[str, Any]) -> str:
