@@ -178,4 +178,130 @@ def _log_call(
         logger.debug("Unable to record MCP call telemetry: {}", type(exc).__name__)
 
 
-__all__ = ["McpToolAdapter"]
+class McpListResourcesTool(Tool):
+    """List resources from the connected MCP servers."""
+
+    def __init__(
+        self,
+        runtime: Any,
+        *,
+        visible_name: str = "mcp_list_resources",
+    ) -> None:
+        self._runtime = runtime
+        self._name = visible_name
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def description(self) -> str:
+        return (
+            "List the resources advertised by connected MCP servers. Each "
+            "entry names the server, URI, MIME type and description. Use "
+            "mcp_read_resource to read one."
+        )
+
+    @property
+    def parameters(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "server": {
+                    "type": "string",
+                    "description": "Optional server id to filter by.",
+                }
+            },
+            "required": [],
+        }
+
+    @property
+    def read_only(self) -> bool:
+        return True
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        server = kwargs.get("server")
+        server_id = str(server).strip() if server is not None else None
+        resources = await self._runtime.list_resources(server_id or None)
+        if not resources:
+            return ToolResult(
+                "No MCP resources found.",
+                metadata={"resources": []},
+            )
+        return ToolResult(
+            json.dumps(resources, ensure_ascii=False, indent=2),
+            metadata={"resources": resources},
+        )
+
+
+class McpReadResourceTool(Tool):
+    """Read one resource from a connected MCP server."""
+
+    def __init__(
+        self,
+        runtime: Any,
+        *,
+        visible_name: str = "mcp_read_resource",
+    ) -> None:
+        self._runtime = runtime
+        self._name = visible_name
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def description(self) -> str:
+        return (
+            "Read one MCP resource by server id and URI. Text content is "
+            "returned inline; binary blobs are saved to .deepcode/mcp-resources "
+            "and the path is returned instead."
+        )
+
+    @property
+    def parameters(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "server": {
+                    "type": "string",
+                    "description": "The MCP server id.",
+                },
+                "uri": {
+                    "type": "string",
+                    "description": "The resource URI to read.",
+                },
+            },
+            "required": ["server", "uri"],
+        }
+
+    @property
+    def read_only(self) -> bool:
+        return True
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        server_id = str(kwargs.get("server") or "").strip()
+        uri = str(kwargs.get("uri") or "").strip()
+        if not server_id or not uri:
+            return ToolResult(
+                "Error: server and uri are required.",
+                is_error=True,
+            )
+        result = await self._runtime.read_resource(server_id, uri)
+        if isinstance(result, dict) and result.get("error"):
+            return ToolResult(
+                str(result["error"]),
+                is_error=True,
+                metadata=result,
+            )
+        return ToolResult(
+            json.dumps(result, ensure_ascii=False, indent=2),
+            metadata=result if isinstance(result, dict) else {},
+        )
+
+
+__all__ = [
+    "McpListResourcesTool",
+    "McpReadResourceTool",
+    "McpToolAdapter",
+]

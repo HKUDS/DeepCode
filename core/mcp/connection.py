@@ -54,6 +54,7 @@ class McpConnection:
         self._session: Any | None = None
         self._active_calls: set[asyncio.Task[Any]] = set()
         self._tools: tuple[Any, ...] = ()
+        self.resources_supported = False
         self.resource_count = 0
         self.prompt_count = 0
         self.instructions: str | None = None
@@ -113,6 +114,31 @@ class McpConnection:
         finally:
             self._active_calls.discard(call)
 
+    async def list_resources(self) -> tuple[Any, ...]:
+        """List the resources this server currently advertises."""
+        session = self._session
+        if session is None or not self.ready:
+            detail = self.last_error or "connection is not ready"
+            raise RuntimeError(f"MCP server {self.server.name!r}: {detail}")
+        timeout = self.server.definition.tool_timeout_seconds
+        result = await asyncio.wait_for(
+            session.list_resources(),
+            timeout=timeout,
+        )
+        return tuple(getattr(result, "resources", ()) or ())
+
+    async def read_resource(self, uri: str) -> Any:
+        """Read one resource by URI from this server."""
+        session = self._session
+        if session is None or not self.ready:
+            detail = self.last_error or "connection is not ready"
+            raise RuntimeError(f"MCP server {self.server.name!r}: {detail}")
+        timeout = self.server.definition.tool_timeout_seconds
+        return await asyncio.wait_for(
+            session.read_resource(uri),
+            timeout=timeout,
+        )
+
     async def close(self) -> None:
         task = self._task
         if task is None:
@@ -158,6 +184,8 @@ class McpConnection:
                     getattr(initialized, "instructions", None)
                 )
                 capabilities = getattr(initialized, "capabilities", None)
+                resources_capability = getattr(capabilities, "resources", None)
+                self.resources_supported = resources_capability is not None
                 self._tools = (
                     await _list_all_tools(session)
                     if getattr(capabilities, "tools", None) is not None
@@ -170,7 +198,7 @@ class McpConnection:
                         limit=MAX_DISCOVERED_RESOURCES,
                         label="resources",
                     )
-                    if getattr(capabilities, "resources", None) is not None
+                    if resources_capability is not None
                     else 0
                 )
                 self.prompt_count = (
