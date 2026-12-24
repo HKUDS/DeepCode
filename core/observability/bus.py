@@ -55,6 +55,36 @@ if TYPE_CHECKING:
     from core.config import LoggerConfig
 
 
+def _redacted_preview(value: Any, limit: int) -> str | None:
+    """Cap and redact one log preview.
+
+    Redaction runs *before* truncation: a credential whose tail is cut off no
+    longer matches the rule and its prefix would survive in the log. The
+    record's full-content hashes are computed from the original text, so
+    forensic comparisons are unaffected. ``DEEPCODE_REDACT_LOGS=0`` disables
+    this independently of outbound redaction — a user who lets the model see a
+    credential may still not want it in a log file.
+    """
+    if value is None:
+        return None
+    if os.environ.get("DEEPCODE_REDACT_LOGS", "").strip().lower() in {
+        "0",
+        "false",
+        "off",
+        "no",
+    }:
+        return truncate(value, limit)
+    from core.harness.redaction import redact_text
+
+    if not isinstance(value, str):
+        try:
+            value = json.dumps(value, ensure_ascii=False, default=str)
+        except Exception:  # noqa: BLE001 - logging must never break the caller
+            value = str(value)
+    redacted, _hits = redact_text(value)
+    return truncate(redacted, limit)
+
+
 class _StdlibBridgeHandler(logging.Handler):
     """Route stdlib ``logging`` records through loguru's configured sinks.
 
@@ -328,11 +358,11 @@ def log_llm_call(
         status=status,
         finish_reason=finish_reason,
         usage=usage,
-        request_preview=truncate(request, _LLM_PREVIEW_CHARS),
-        response_preview=truncate(response, _LLM_PREVIEW_CHARS),
-        reasoning_preview=truncate(reasoning, _LLM_PREVIEW_CHARS),
+        request_preview=_redacted_preview(request, _LLM_PREVIEW_CHARS),
+        response_preview=_redacted_preview(response, _LLM_PREVIEW_CHARS),
+        reasoning_preview=_redacted_preview(reasoning, _LLM_PREVIEW_CHARS),
         tool_calls=tool_calls,
-        error=truncate(error, _LLM_PREVIEW_CHARS),
+        error=_redacted_preview(error, _LLM_PREVIEW_CHARS),
         endpoint_host=endpoint_host,
         endpoint_class=endpoint_class,
         request_nonce=request_nonce,
@@ -360,9 +390,9 @@ def log_mcp_call(
         tool=tool,
         duration_ms=duration_ms,
         status=status,
-        arguments_preview=truncate(arguments, _MCP_PREVIEW_CHARS),
-        result_preview=truncate(result, _MCP_PREVIEW_CHARS),
-        error=truncate(error, _MCP_PREVIEW_CHARS),
+        arguments_preview=_redacted_preview(arguments, _MCP_PREVIEW_CHARS),
+        result_preview=_redacted_preview(result, _MCP_PREVIEW_CHARS),
+        error=_redacted_preview(error, _MCP_PREVIEW_CHARS),
     )
     _write_jsonl(_resolve_channel_path(record.task_id, "mcp.jsonl"), record.to_jsonl())
 
