@@ -7,7 +7,8 @@ offline converter, not a runtime hook: it reads one ``session.jsonl``, keeps
 the turn that first failed, redacts credentials and personal paths, and writes
 a small JSON trace plus a README next to it.
 
-The trace is human-reviewed before it is committed. It contains tool inputs
+The fixture goes to a local folder outside the repository by default, so a
+person reads it before anything is committed. The trace contains tool inputs
 and error signatures, not a model conversation, so a future test can replay
 the calls against the current registry and compare the failure signature.
 """
@@ -35,22 +36,74 @@ _PRIVATE_KEY = re.compile(
     r"-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----",
     re.DOTALL,
 )
-_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
-    _PRIVATE_KEY,
-    re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{10,}"),
-    re.compile(r"(?i)\b(Authorization\s*:\s*)[^\s]+(?:\s+[^\s]+)?"),
-    re.compile(
-        r"(?i)\b([A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD|PASSWD|"
-        r"CREDENTIAL|AUTH)[A-Z0-9_]*\s*=\s*)(['\"]?)([^\s'\"]+)\2"
-    ),
-    re.compile(r"(?i)(https?://)[^/\s:@]+:[^/\s@]+@"),
-    re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),
-    re.compile(r"(?i)\b[A-Z]:\\Users\\[^\\\s]+"),
-    re.compile(r"(?i)/(?:home|Users)/[^/\s]+"),
+_JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b")
+_SLACK_TOKEN = re.compile(
+    r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b|\bxapp-\d-[A-Za-z0-9-]{10,}\b"
+)
+_SLACK_WEBHOOK = re.compile(r"(https://hooks\.slack\.com/services/)[A-Za-z0-9/]+")
+_OPENAI_KEY = re.compile(r"\b(?:sk|rk)-[A-Za-z0-9_-]{12,}\b")
+_GITHUB_TOKEN = re.compile(
+    r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"
+)
+_AWS_KEY = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
+_OTHER_KEYS = re.compile(
+    r"\bAIza[0-9A-Za-z_-]{30,}\b"
+    r"|\bnpm_[A-Za-z0-9]{20,}\b"
+    r"|\b[sr]k_(?:live|test)_[A-Za-z0-9]{10,}\b"
+    r"|\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b"
+)
+_BEARER = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]{10,}")
+_AUTH_HEADER = re.compile(
+    r"(?i)\b(Authorization\s*:\s*)(?:(?:Bearer|Basic|Token)\s+)?[^\s]+"
+)
+_URL_CREDENTIALS = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@")
+_ENV_SECRET = re.compile(
+    r"(?i)\b([A-Za-z0-9_]*(?:API_KEY|APIKEY|ACCESS_KEY|SECRET_KEY|PRIVATE_KEY|"
+    r"SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIALS?|AUTH)\s*=\s*)"
+    r"(['\"]?)(?!<redacted>)([^\s'\"]+)\2"
+)
+_YAML_SECRET = re.compile(
+    r"(?i)\b((?:password|passwd|secret|token|api[_-]?key|apikey|"
+    r"access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|"
+    r"private[_-]?key)\"?\s*:\s*)(['\"]?)(?!<redacted>)([^\s\"',}\]]+)\2"
+)
+_CLI_FLAG = re.compile(
+    r"(?i)(--(?:token|password|passwd|secret|api-key|apikey|access-token|"
+    r"auth-token|client-secret)(?:=|(?:[ \t]+)))(?![<\s])(\S+)"
+)
+_WINDOWS_USER_PATH = re.compile(r"(?i)\b[A-Z]:\\Users\\[^\\\s]+")
+_WINDOWS_PATH = re.compile(r"(?i)\b[A-Z]:\\(?!Users\\)[^\s\"'<>|,;]+")
+_UNC_PATH = re.compile(r"\\\\[A-Za-z0-9._-]+\\[^\s\"'<>|,;]+")
+_POSIX_PATH = re.compile(
+    r"(?<![\w:/])/(?:home|Users|root|srv|opt|mnt|media|data|var|private|"
+    r"projects|workspace|workspaces|repos)/[^\s\"'`,;:)\]]+"
+)
+_EMAIL = re.compile(
+    r"\b[A-Za-z0-9._%+-]+@(?:[A-Za-z][A-Za-z0-9-]*\.)+[A-Za-z]{2,}\b(?!:)"
+)
+
+# ``(pattern, replacement)`` in the order they are applied. Specific formats
+# run before the generic ones that would otherwise eat part of them.
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (_PRIVATE_KEY, "<redacted>"),
+    (_JWT, "<redacted>"),
+    (_SLACK_TOKEN, "<redacted>"),
+    (_SLACK_WEBHOOK, r"\1<redacted>"),
+    (_OPENAI_KEY, "<redacted>"),
+    (_GITHUB_TOKEN, "<redacted>"),
+    (_AWS_KEY, "<redacted>"),
+    (_OTHER_KEYS, "<redacted>"),
+    (_BEARER, r"\1<redacted>"),
+    (_AUTH_HEADER, r"\1<redacted>"),
+    (_URL_CREDENTIALS, r"\1<redacted>@"),
+    (_ENV_SECRET, r"\1\2<redacted>\2"),
+    (_YAML_SECRET, r"\1\2<redacted>\2"),
+    (_CLI_FLAG, r"\1<redacted>"),
+    (_WINDOWS_USER_PATH, "<redacted>"),
+    (_WINDOWS_PATH, "<path>"),
+    (_UNC_PATH, "<path>"),
+    (_POSIX_PATH, "<path>"),
+    (_EMAIL, "<redacted>"),
 )
 _SECRET_KEY = re.compile(
     r"(?i)(key|token|secret|password|passwd|credential|authorization)$"
@@ -74,8 +127,8 @@ class Redactor:
             if old in value:
                 value = value.replace(old, new)
                 self.count += 1
-        for pattern in _SECRET_PATTERNS:
-            value, hits = pattern.subn("<redacted>", value)
+        for pattern, replacement in _SECRET_PATTERNS:
+            value, hits = pattern.subn(replacement, value)
             self.count += hits
         return value
 
@@ -334,9 +387,16 @@ def render_readme(trace: dict[str, Any], filename: str) -> str:
         f"Load `{filename}` and feed each assistant `tool_calls` entry to the same\n"
         "tool registry in order. The failing call should still produce the recorded\n"
         "signature; a changed signature is the regression signal.\n\n"
+        "What the trace does not carry: the project files the command ran against,\n"
+        "and the real paths. `<workspace>` and `<home>` are placeholders and other\n"
+        "paths are replaced, so a command such as `cd <workspace> && pytest` cannot\n"
+        "run as written; place it in a project of your own first. Read the recorded\n"
+        "arguments as the shape of the failing call, not as a runnable script.\n\n"
         "## Review before committing\n\n"
         "- No credentials, tokens, emails, private paths, or customer data.\n"
         "- Tool arguments are still meaningful enough to reproduce the failure.\n"
+        "- Fixtures are written outside the repository by default; read the JSON\n"
+        "  first, then copy it into `tests/fixtures/session_failures` yourself.\n"
         "- If the trace contains anything you cannot share, keep it local and do not\n"
         "  add it to the repository.\n"
     )
@@ -356,6 +416,18 @@ def write_fixture(
     with readme_path.open("w", encoding="utf-8", newline="\n") as handle:
         handle.write(render_readme(trace, json_path.name))
     return json_path, readme_path
+
+
+def _default_out_dir() -> Path:
+    """A local folder outside the repository, under DeepCode's home."""
+
+    home = Path(os.environ.get("DEEPCODE_HOME") or Path.home() / ".deepcode")
+    return home / "session_failures"
+
+
+def _inside_git_tree(path: Path) -> bool:
+    resolved = path.resolve()
+    return any((parent / ".git").exists() for parent in (resolved, *resolved.parents))
 
 
 def _resolve_session(value: str) -> Path:
@@ -382,8 +454,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--out",
-        default="tests/fixtures/session_failures",
-        help="Fixture directory (default: tests/fixtures/session_failures)",
+        default=None,
+        help=(
+            "Fixture directory (default: session_failures under $DEEPCODE_HOME "
+            "or ~/.deepcode, outside the repository)"
+        ),
     )
     parser.add_argument(
         "--include-user-text",
@@ -416,8 +491,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps(trace, ensure_ascii=False, indent=2))
         return 0
+    out_dir = Path(args.out) if args.out else _default_out_dir()
+    if _inside_git_tree(out_dir):
+        print(
+            f"note: {out_dir} is inside a git repository; "
+            "review the files before committing them.",
+            file=sys.stderr,
+        )
     try:
-        json_path, readme_path = write_fixture(trace, Path(args.out), force=args.force)
+        json_path, readme_path = write_fixture(trace, out_dir, force=args.force)
     except FileExistsError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

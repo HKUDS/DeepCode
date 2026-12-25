@@ -153,6 +153,81 @@ def test_redactor_replaces_secret_named_keys():
     }
 
 
+def test_redactor_covers_the_shapes_review_named():
+    redactor = Redactor({})
+    jwt = (
+        "eyJhbGciOiJIUzI1NiJ9."
+        "eyJzdWIiOiIxMjM0NTY3ODkwIn0."
+        "dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    )
+    slack = "xox" + "b-" + "1234567890" + "abcdefghij"
+    text = redactor.text(
+        f"slack {slack}\n"
+        f"jwt {jwt}\n"
+        "setting password: hunter2\n"
+        "cli run.sh --token abcdef123456 --dry-run\n"
+        "db postgres://app:s3cretpw@db.internal:5432/app\n"
+        "path /srv/acme/private/key.txt\n"
+        "win D:\\clients\\acme\\notes.md\n"
+        "google AIza" + "b" * 35 + "\n"
+    )
+    assert slack not in text
+    assert jwt not in text
+    assert "hunter2" not in text
+    assert "abcdef123456" not in text
+    assert "s3cretpw" not in text
+    assert "/srv/acme" not in text
+    assert "D:\\clients" not in text
+    assert "AIza" not in text
+    assert "--dry-run" in text
+
+
+def test_redactor_keeps_benign_lookalikes():
+    redactor = Redactor({})
+    text = redactor.text(
+        "npm install react@18.2.0\n"
+        "git clone git@github.com:raymondginger2018-sudo/DeepCode.git\n"
+        "TOKEN_BUDGET=4096\n"
+        "MAX_TOKENS=2048\n"
+    )
+    assert text == (
+        "npm install react@18.2.0\n"
+        "git clone git@github.com:raymondginger2018-sudo/DeepCode.git\n"
+        "TOKEN_BUDGET=4096\n"
+        "MAX_TOKENS=2048\n"
+    )
+
+
+def test_main_default_out_is_outside_the_repository(tmp_path, monkeypatch):
+    home = tmp_path / "deepcode-home"
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    monkeypatch.chdir(tmp_path)
+    session = _write_session(tmp_path / "src" / "abc12345" / "session.jsonl")
+
+    assert main(["--session", str(session)]) == 0
+    assert (home / "session_failures" / "abc12345.json").is_file()
+    assert not (tmp_path / "tests").exists()
+
+
+def test_main_warns_when_out_is_inside_a_git_repository(tmp_path, capsys):
+    session = _write_session(tmp_path / "abc12345" / "session.jsonl")
+    out = tmp_path / "repo" / "tests" / "fixtures"
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+
+    assert main(["--session", str(session), "--out", str(out)]) == 0
+    assert "inside a git repository" in capsys.readouterr().err
+
+
+def test_readme_states_what_replay_does_not_carry(tmp_path):
+    session = _write_session(tmp_path / "abc12345" / "session.jsonl")
+    out = tmp_path / "fixtures"
+    assert main(["--session", str(session), "--out", str(out)]) == 0
+    readme = (out / "abc12345.md").read_text(encoding="utf-8")
+    assert "does not carry" in readme
+    assert "<workspace>" in readme
+    assert "outside the repository" in readme
+
+
 def test_main_writes_json_and_readme(tmp_path, capsys):
     session = _write_session(tmp_path / "abc12345" / "session.jsonl")
     out = tmp_path / "fixtures"
