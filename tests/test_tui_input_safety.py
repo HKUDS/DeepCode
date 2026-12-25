@@ -126,6 +126,40 @@ def test_ctrl_c_clears_a_draft_before_it_interrupts(monkeypatch, tmp_path) -> No
         asyncio.run(_prompt(monkeypatch, tmp_path, ["\x03"]))
 
 
+@pytest.mark.parametrize(
+    ("keys", "expected"),
+    [
+        (["中文", "z", "\x7f\x7f"], "中"),
+        (["\x1b[200~中文\x1b[201~", "\x08"], "中"),
+        (["ab中文", "\x15", "fresh"], "fresh"),
+    ],
+)
+def test_edit_committed_cjk(monkeypatch, tmp_path, keys, expected) -> None:
+    # The pipe starts after IME composition. Check the actual submitted text.
+    assert asyncio.run(_prompt(monkeypatch, tmp_path, [*keys, "\r"])) == expected
+
+
+def test_input_probe_reports_edits_without_history(monkeypatch, tmp_path) -> None:
+    from scripts.probe_tui_input import probe
+
+    monkeypatch.setattr(sys, "stdin", _TtyStdin())
+    monkeypatch.setattr(tui_input, "_HISTORY_PATH", tmp_path / "history")
+
+    async def scenario():
+        with (
+            create_pipe_input() as pipe,
+            create_app_session(input=pipe, output=DummyOutput()),
+        ):
+            # Control bytes inside a paste are literal data, not edit events.
+            pipe.send_text("ab中文\x7f\x15\x1b[200~\x01\x02中文\x1b[201~\x08\r")
+            return await asyncio.wait_for(probe(), 5)
+
+    assert asyncio.run(scenario()) == (
+        "chars=3 cursor=3 backspace=2 ctrl-u=1 paste=1 controls=2"
+    )
+    assert not (tmp_path / "history").exists()
+
+
 # -- nested confirmation and Ctrl-C while a command runs ------------------------
 
 
