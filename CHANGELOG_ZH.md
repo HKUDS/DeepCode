@@ -22,6 +22,9 @@ English: [CHANGELOG.md](CHANGELOG.md).
 
 ## 2026-12-24 · 新安装也能正常使用 Claude
 
+- **不再跳过 Word 内容控件。** 在没有安装 Docling 时转换 `.docx` 文件，Word
+  用内容控件包裹的段落、表格、行和单元格（例如目录或模板字段）会被遗漏。
+
 - **API 密钥可以配合 2.x 版的 `anthropic` 包使用。** 新安装会装上 2.x 版，它不接受
   DeepCode 同时传入的两种凭据，所以用 Anthropic API 密钥的每次请求都还没发出就
   失败了。现在只传密钥本身，仍以 `x-api-key` 发送，只认这个请求头的网关也能读到，

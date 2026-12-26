@@ -16,6 +16,7 @@ import os
 import re
 import uuid
 import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
@@ -341,7 +342,7 @@ def _docx_to_markdown(path: Path) -> str:
         raise DocumentConversionError("DOCX document body is missing")
 
     blocks: list[str] = []
-    for child in body:
+    for child in _docx_children(body):
         name = _local_name(child.tag)
         if name == "p":
             paragraph = _docx_paragraph(child)
@@ -352,6 +353,16 @@ def _docx_to_markdown(path: Path) -> str:
             if table:
                 blocks.append(table)
     return "\n\n".join(blocks)
+
+
+def _docx_children(node: ElementTree.Element) -> Iterator[ElementTree.Element]:
+    """Yield child elements, looking through content controls and custom XML."""
+
+    for child in node:
+        if _local_name(child.tag) in {"sdt", "sdtContent", "customXml"}:
+            yield from _docx_children(child)
+        else:
+            yield child
 
 
 def _docx_paragraph(node: ElementTree.Element) -> str:
@@ -378,16 +389,16 @@ def _docx_paragraph(node: ElementTree.Element) -> str:
 
 def _docx_table(node: ElementTree.Element) -> str:
     rows: list[list[str]] = []
-    for row in node:
+    for row in _docx_children(node):
         if _local_name(row.tag) != "tr":
             continue
         cells: list[str] = []
-        for cell in row:
+        for cell in _docx_children(row):
             if _local_name(cell.tag) != "tc":
                 continue
             value = " ".join(
                 text
-                for paragraph in cell
+                for paragraph in _docx_children(cell)
                 if _local_name(paragraph.tag) == "p"
                 and (text := _docx_text(paragraph).strip())
             )

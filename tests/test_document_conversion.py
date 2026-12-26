@@ -94,6 +94,36 @@ def test_converts_docx_headings_paragraphs_and_tables(tmp_path: Path) -> None:
     assert "| Seed | 42 |" in output
 
 
+def test_converts_docx_text_wrapped_in_content_controls(tmp_path: Path) -> None:
+    def paragraph(text: str) -> str:
+        return f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
+
+    def control(content: str) -> str:
+        return f"<w:sdt><w:sdtPr/><w:sdtContent>{content}</w:sdtContent></w:sdt>"
+
+    cell = f"<w:tc>{control(paragraph('Seed'))}</w:tc>"
+    row = f"<w:tr>{cell}{control(f'<w:tc>{paragraph(42)}</w:tc>')}</w:tr>"
+    body = (
+        control(paragraph("Abstract") + control(paragraph("Nested control")))
+        + f"<w:customXml>{paragraph('Custom XML block')}</w:customXml>"
+        + f"<w:tbl>{control(row)}</w:tbl>"
+    )
+    source = tmp_path / "template.docx"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+            f'wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>',
+        )
+
+    output = convert_to_markdown(source).output_file.read_text(encoding="utf-8")
+
+    assert output == (
+        "Abstract\n\nNested control\n\nCustom XML block\n\n"
+        "| Seed | 42 |\n| --- | --- |\n"
+    )
+
+
 def test_detects_html_returned_under_a_pdf_filename(tmp_path: Path) -> None:
     source = tmp_path / "paper.pdf"
     source.write_text("<!doctype html><h1>Web paper</h1>", encoding="utf-8")
