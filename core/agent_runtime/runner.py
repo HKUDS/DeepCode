@@ -600,6 +600,8 @@ class AgentRunner:
         async def record_response(
             response: LLMResponse,
             context: AgentHookContext,
+            *,
+            observed_messages: list[dict[str, Any]] | None = None,
         ) -> dict[str, int]:
             """Account a provider response before any cancellable tool work."""
 
@@ -607,9 +609,10 @@ class AgentRunner:
             response_ordinal += 1
             raw_usage = self._with_total(self._usage_dict(response.usage))
             self._accumulate_usage(usage, raw_usage)
-            # The provider just priced this exact history; that number is a
-            # better anchor than any estimate of it (§9.1).
-            spec.token_meter.observe(raw_usage, messages)
+            # Only the main request prices the view the next iteration extends.
+            # Summaries and tool-free replies still count toward total usage.
+            if observed_messages is not None:
+                spec.token_meter.observe(raw_usage, observed_messages)
             context.response_ordinal = response_ordinal
             context.response = response
             context.usage = dict(raw_usage)
@@ -758,7 +761,9 @@ class AgentRunner:
             response = await self._request_model(
                 spec, messages_for_model, hook, context
             )
-            raw_usage = await record_response(response, context)
+            raw_usage = await record_response(
+                response, context, observed_messages=messages_for_model
+            )
 
             # A call that names no function cannot run, and replaying it would
             # make the provider reject every later request: drop it here and

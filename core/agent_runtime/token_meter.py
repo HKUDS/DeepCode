@@ -28,7 +28,7 @@ gap, and every response carries one.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Mapping, Protocol
 
 from core.agent_runtime.helpers import (
@@ -98,6 +98,7 @@ class _Anchor:
 
     prompt_tokens: int
     shape: tuple[tuple[str, int], ...]
+    messages: list[dict[str, Any]] = field(repr=False)
 
 
 class ProviderAnchoredTokenMeter:
@@ -127,9 +128,11 @@ class ProviderAnchoredTokenMeter:
         if prompt_tokens <= 0:
             return
         # A cached read is still part of the prompt the window has to hold.
+        body = _body(messages)
         self._anchor = _Anchor(
             prompt_tokens=prompt_tokens,
-            shape=_shape(_body(messages)),
+            shape=_shape(body),
+            messages=[message.copy() for message in body],
         )
 
     def measure(
@@ -142,9 +145,11 @@ class ProviderAnchoredTokenMeter:
         anchor = self._anchor
         if anchor is not None:
             body = _body(messages)
-            shape = _shape(body)
             anchored = len(anchor.shape)
-            if len(shape) >= anchored and shape[:anchored] == anchor.shape:
+            prefix = body[:anchored]
+            # A snipped tail can have the same roles and lengths as the
+            # original prefix, even with very different tool arguments.
+            if _shape(prefix) == anchor.shape and prefix == anchor.messages:
                 delta = sum(
                     estimate_message_tokens(message) for message in body[anchored:]
                 )

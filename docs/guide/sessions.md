@@ -101,7 +101,11 @@ summary is done. If there is nothing worth compacting yet, DeepCode says so and
 leaves the conversation unchanged.
 
 DeepCode also compacts automatically as the conversation approaches the model's
-context limit. To use a smaller limit, see [context settings](models.md#context-window-cap).
+context limit. When the provider reports a prompt size, DeepCode uses it to
+estimate how much room is left. That count covers the messages sent to the
+model, including active Skills. If a request left out older messages, its
+smaller count doesn't apply to the full conversation.
+To use a smaller limit, see [context settings](models.md#context-window-cap).
 
 ## Housekeeping
 

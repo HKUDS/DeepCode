@@ -71,6 +71,39 @@ def test_a_rewritten_history_drops_the_anchor() -> None:
     assert meter.measure(None, "m", compacted) == measured
 
 
+def test_a_snipped_tail_is_not_an_equal_length_prefix() -> None:
+    meter = ProviderAnchoredTokenMeter()
+    history = [
+        {"role": "user", "content": "old question"},
+        {"role": "assistant", "content": "answer"},
+        {"role": "user", "content": "new question"},
+    ]
+    meter.observe({"prompt_tokens": 500}, history[-1:])
+    assert meter.measure(None, "m", history) == HeuristicTokenMeter().measure(
+        None, "m", history
+    )
+
+
+def test_repeated_prompts_with_different_tool_arguments_do_not_match() -> None:
+    def exchange(arguments: str) -> list[dict[str, object]]:
+        return [
+            {"role": "user", "content": "continue"},
+            {
+                "role": "assistant",
+                "tool_calls": [{"function": {"arguments": arguments}}],
+            },
+            {"role": "tool", "content": "ok"},
+        ]
+
+    meter = ProviderAnchoredTokenMeter()
+    tail = exchange('{"text":"done"}')
+    history = exchange('{"text":"' + "old " * 1000 + '"}') + tail
+    meter.observe({"prompt_tokens": 50}, tail)
+    assert meter.measure(None, "m", history) == HeuristicTokenMeter().measure(
+        None, "m", history
+    )
+
+
 def test_a_report_without_a_prompt_size_is_ignored() -> None:
     meter = ProviderAnchoredTokenMeter()
     messages = _conversation(2)
