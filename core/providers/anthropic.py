@@ -117,6 +117,8 @@ class AnthropicProvider(LLMProvider):
         # Keep retries centralized in LLMProvider._run_with_retry to avoid retry amplification.
         client_kw["max_retries"] = 0
         self._client = AsyncAnthropic(**client_kw)
+        # Clear any ambient ANTHROPIC_AUTH_TOKEN picked up by older anthropic 0.x SDKs
+        # without passing auth_token="" to __init__, which anthropic>=2.0.0 rejects.
         if api_key:
             # Older SDKs also pick up ANTHROPIC_AUTH_TOKEN from the environment.
             self._client.auth_token = None

@@ -531,6 +531,56 @@ async def test_anthropic_wire_keeps_selected_key_and_capability_overrides(
             await provider.aclose()
 
 
+def test_anthropic_provider_does_not_pass_auth_token_alongside_api_key(monkeypatch):
+    """anthropic>=2.0.0 rejects passing both api_key= and auth_token=."""
+    import anthropic
+    from core.providers.anthropic import AnthropicProvider
+
+    captured: dict[str, object] = {}
+
+    class _StrictAsyncAnthropic:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+            if (
+                kwargs.get("api_key") is not None
+                and kwargs.get("auth_token") is not None
+            ):
+                raise ValueError(
+                    "Pass at most one of `api_key=`, `auth_token=`. "
+                    "Received `api_key=`, `auth_token=`."
+                )
+            self.api_key = kwargs.get("api_key")
+            # Simulate legacy anthropic 0.x reading ANTHROPIC_AUTH_TOKEN from env.
+            self.auth_token = "ambient-from-env"
+
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", _StrictAsyncAnthropic)
+
+    provider = AnthropicProvider(
+        api_key="selected-key", default_model="claude-sonnet-4-6"
+    )
+
+    assert captured["api_key"] == "selected-key"
+    assert "auth_token" not in captured
+    assert provider._client.auth_token is None
+
+
+def test_anthropic_provider_init_with_api_key_and_ambient_auth_token_env(monkeypatch):
+    from core.providers.anthropic import AnthropicProvider
+
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "ambient-must-not-be-used")
+
+    provider = AnthropicProvider(
+        api_key="selected-key", default_model="claude-sonnet-4-6"
+    )
+
+    assert provider._client.api_key == "selected-key"
+    assert provider._client.auth_token is None
+    assert all(
+        "ambient-must-not-be-used" not in str(value)
+        for value in provider._client.default_headers.values()
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("relay", [None, "Bearer relay-token"])
 async def test_anthropic_key_header_survives_an_sdk_that_sends_bearer_keys(
