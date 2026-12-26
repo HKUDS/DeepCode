@@ -24,7 +24,8 @@ A CLI installed from a local checkout launches that checkout and prepares
 missing development resources. Use `deepcode desktop --source /path/to/DeepCode`
 to choose a checkout explicitly, or
 `deepcode desktop --app /path/to/application` to open an app you built
-yourself. The [main README](../README.md#desktop) has the short version.
+yourself. The first launch can take a few minutes. Keep the terminal open
+while Desktop runs.
 
 ## Run from source
 
@@ -102,10 +103,12 @@ window or pressing Ctrl+C closes the client; the shared service remains running.
 
 ### macOS and Linux
 
-Install the platform dependencies from the Tauri prerequisite guide. From the
-repository root, install the current checkout once:
+Install the platform dependencies from the Tauri prerequisite guide. If you
+already have a checkout, open its root and skip the first two commands.
 
 ```bash
+git clone https://github.com/HKUDS/DeepCode.git
+cd DeepCode
 npm --prefix desktop ci
 npm --prefix desktop run build:web
 uv tool install --python 3.12 --force .

@@ -3,3 +3,6 @@ dist/
 .astro/
 # generated from ../docs/guide by scripts/sync-guides.mjs — never edit by hand
 src/content/docs/guide/
+
+# Copies of the repository logo and screenshots made by npm run sync
+public/deepcode/

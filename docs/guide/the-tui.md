@@ -5,6 +5,14 @@ plain language, then use the commands below to choose a model, attach files,
 and control the conversation. New to DeepCode? Follow
 [Your first coding task](getting-started.md) for setup.
 
+## First session
+
+Run `deepcode` at the shell prompt in a trusted project. Once the terminal
+UI opens, type `/model` to check the connection, then ask a question such as
+“Which test covers this function?” Use `/rename` followed by a title to
+make the session easy to find later. Enter slash commands in the conversation
+and run commands beginning with `deepcode` in your shell.
+
 ## Keys
 
 | Key | What it does |
@@ -109,9 +117,9 @@ the whole command and where it runs, or the change an edit would make:
 ```text
 ◆ Approval needed · Run a command
   Running a command needs your approval.
-    $ rm -rf build && echo removed
+    $ git status --short
     in ~/projects/app
-  y allow once · a always allow `rm …` and `echo …` this Session · n deny
+  y allow once · a always allow `git status …` this Session · n deny
 ```
 
 While it waits, the status line stops and says `◆ Waiting for your approval`,

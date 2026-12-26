@@ -6,18 +6,20 @@ recurring task. Choose the option that fits your work:
 
 | What you want to do | Use |
 |---|---|
-| Keep working toward an objective across several Turns | `/goal` in a conversation, or `deepcode loop` from the shell |
-| Run one task from a script | `deepcode exec` |
-| Run a recurring task after you close the interface | An Automation |
-| Repeat a task while a scheduling command stays open | `deepcode schedule` |
+| Keep working across turns | `/goal` in a conversation, with [completion checks](#check-completion-claims) |
+| Run a Goal from your shell | [`deepcode loop`](#work-on-a-goal-from-the-shell-deepcode-loop) |
+| Run a single turn from a script | [`deepcode exec`](#one-task-scripted-deepcode-exec) |
+| Repeat a task after you close the client | [An Automation](#persistent-interval-automations) |
+| Repeat a task while a scheduling command stays open | [`deepcode schedule`](#foreground-schedules) |
+| Check a workflow without executing it | [`deepcode loop-spec`](#preview-workflow-files) |
 
 ## Goals — an objective the Session keeps
 
 A Goal keeps an objective attached to your conversation as DeepCode works on it.
-Describe the outcome you want, including how it should be checked. In the TUI:
+For the [first exercise](getting-started.md), try this in the terminal UI.
 
 ```text
-/goal migrate the config loader off pyyaml, keeping every test green
+/goal Refactor greet without changing its behavior. Run python -m unittest discover -v and keep every test green.
 ```
 
 Use `/goal show` to see progress. If you need a break, enter `/goal pause`;
@@ -37,6 +39,8 @@ its changes and test results before accepting the outcome. Additional controls
 include `/goal continue`, `/goal wait`, `/goal reopen`, and `/goal clear`.
 `/goal wait` follows the Goal until it finishes; press `Ctrl+C` to stop
 waiting while the Goal keeps working.
+
+### Limits, interruptions and restarts
 
 A Goal can have a token budget, a time limit (its active time, set in the
 Desktop Goal editor or with `deepcode loop --time-budget MINUTES`), or both.
@@ -70,6 +74,8 @@ during the Turn starts the count again.
 
 ## Check completion claims
 
+![DeepCode runs confirmed checks and can ask an independent reviewer to check each requirement. Failed checks return the Goal to the agent.](https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/goal-loop.png)
+
 By default the agent decides when a Goal is complete: before it says so, it is
 asked to check every requirement of the Goal against the workspace. A claim
 made while sub-agents it started are still running is not recorded: the agent
@@ -80,13 +86,19 @@ to check the claim as well, and they work together.
 
 ### A checklist you confirm
 
-Early in a Goal the agent proposes a checklist: the Goal's requirements, each
-with the command that proves it where one exists. Nothing runs until you
-confirm it. In Desktop the proposal appears on the Goal card with **Use these
-checks** and **Dismiss**; in the TUI, `/goal checks` shows it, `/goal checks
-confirm` uses the list you were shown (if the agent replaced it meanwhile, you
-are shown the new one first), `/goal checks dismiss` drops it, `/goal checks add
-COMMAND` adds a command of your own and `/goal checks clear` removes them all.
+The agent can propose commands to verify the requirements. Read the commands
+before confirming them. Until you confirm, the proposal is not used for
+automatic completion checks. In Desktop, choose **Use these checks** or
+**Dismiss** on the Goal card. In the terminal use the following commands.
+
+| Command | Effect |
+|---|---|
+| `/goal checks` | Review the proposed and confirmed checks. |
+| `/goal checks confirm` | Accept the proposal you saw. If it changed, inspect the new proposal first. |
+| `/goal checks dismiss` | Drop the proposal. |
+| `/goal checks add COMMAND` | Add your own check, such as `/goal checks add python -m unittest discover -v`. |
+| `/goal checks clear` | Remove all checks. |
+
 After you dismiss a proposal the agent is not asked for another. With
 `deepcode loop`, `--test-cmd` and each `--check COMMAND` become confirmed checks
 of the new Goal.
@@ -142,11 +154,12 @@ when you open the card; `/goal show` prints the latest one.
 
 ## Work on a Goal from the shell: `deepcode loop`
 
-For the trusted demo workspace from [Getting started](getting-started.md), replace
-`MODEL_ID` with your configured model. Run this as one line in your shell:
+Open a shell **inside** the trusted `deepcode-demo` folder from
+[Getting started](getting-started.md). Replace `MODEL_ID` with the model you
+tested and use the same Python command as in the exercise.
 
 ```console
-deepcode loop "Refactor greet without changing its tested behavior" --workspace ./deepcode-demo --connection my-openrouter --model MODEL_ID --test-cmd "python -m unittest discover -v" --token-budget 200000
+deepcode loop "Refactor greet without changing its tested behavior" --workspace . --connection my-openrouter --model MODEL_ID --test-cmd "python -m unittest discover -v" --token-budget 200000
 ```
 
 Use the Python command available in your project. `--test-cmd` tells the agent
@@ -219,10 +232,10 @@ to start the service automatically after signing into your computer.
 ## Foreground schedules
 
 `deepcode schedule` is a foreground scheduling client. For example, from the
-parent of the trusted demo workspace:
+same trusted demo folder:
 
 ```console
-deepcode schedule loop "Check greet and fix any regressions" --workspace ./deepcode-demo --connection my-openrouter --model MODEL_ID --test-cmd "python -m unittest discover -v" --every 86400 --max-runs 30
+deepcode schedule loop "Check greet and fix any regressions" --workspace . --connection my-openrouter --model MODEL_ID --test-cmd "python -m unittest discover -v" --every 86400 --max-runs 30
 ```
 
 Closing this scheduling client stops future submissions; already accepted work

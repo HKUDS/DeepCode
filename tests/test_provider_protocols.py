@@ -495,6 +495,7 @@ async def test_anthropic_wire_keeps_selected_key_and_capability_overrides(
                 headers["x-api-key"] == "selected-key"
                 and "authorization" not in headers
             )
+            assert headers["anthropic-version"] == "2023-06-01"
             assert "thinking" not in seen[0]["body"]
             assert ("temperature" in seen[0]["body"]) == (
                 temperature_override is not False
@@ -528,6 +529,67 @@ async def test_anthropic_wire_keeps_selected_key_and_capability_overrides(
             assert response.finish_reason == "error" and len(seen) == 1
         finally:
             await provider.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("relay", [None, "Bearer relay-token"])
+async def test_anthropic_key_header_survives_an_sdk_that_sends_bearer_keys(
+    monkeypatch, relay
+):
+    import anthropic
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from core.providers.anthropic import AnthropicProvider
+
+    class BearerKeyClient(anthropic.AsyncAnthropic):
+        """Credential rules of Anthropic SDK 2.x, whichever SDK is installed."""
+
+        def __init__(self, *, api_key=None, auth_token=None, **kwargs):
+            if api_key is not None and auth_token is not None:
+                raise ValueError("Pass at most one of `api_key=`, `auth_token=`")
+            super().__init__(api_key=api_key, auth_token=auth_token, **kwargs)
+
+        @property
+        def auth_headers(self):
+            return {"Authorization": f"Bearer {self.api_key}"}
+
+    seen = []
+
+    async def handler(request):
+        seen.append(
+            (request.headers.get("X-Api-Key"), request.headers.get("Authorization"))
+        )
+        return web.json_response(
+            {
+                "id": "msg",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-sonnet-4-6",
+                "content": [{"type": "text", "text": "OK"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            }
+        )
+
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", BearerKeyClient)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    application = web.Application()
+    application.router.add_post("/v1/messages", handler)
+    async with TestServer(application) as server:
+        provider = AnthropicProvider(
+            api_key="first-key",
+            api_base=str(server.make_url("/")),
+            default_model="claude-sonnet-4-6",
+            extra_headers={"Authorization": relay} if relay else None,
+        )
+        try:
+            messages = [{"role": "user", "content": "hello"}]
+            assert (await provider.chat(messages)).content == "OK"
+            provider._set_runtime_credential("rotated-key")
+            assert (await provider.chat(messages)).content == "OK"
+        finally:
+            await provider.aclose()
+    assert seen == [("first-key", relay), ("rotated-key", relay)]
 
 
 @pytest.mark.asyncio
@@ -683,3 +745,57 @@ async def test_auto_reasoning_temperature_compatibility(
         assert ("temperature" in bodies[0]) is has_temperature
     finally:
         await provider._client.close()
+
+
+def _request_text(message):
+    content = message["content"]
+    if isinstance(content, str):
+        return content
+    return "\n".join(block.get("text", "") for block in content)
+
+
+def test_cache_marked_gateway_request_keeps_every_user_message():
+    # The runner places Turn context (a selected Skill) right before the user's
+    # request, so the last two messages are both user messages. On a gateway
+    # with prompt caching, messages[-2] becomes a cache_control block list, and
+    # merging the two user messages must keep both of them.
+    provider = object.__new__(OpenAICompatProvider)
+    provider.default_model = "anthropic/claude-sonnet-4.5"
+    provider._spec = find_by_name("openrouter")
+    provider.compat = ProviderCompat()
+    history = [
+        {"role": "system", "content": "instructions"},
+        {"role": "user", "content": "<skill>\nAlways add type hints.\n</skill>"},
+        {"role": "user", "content": "Refactor utils.py"},
+    ]
+
+    body = provider._build_kwargs(history, None, None, 128, 0.2, None, None)
+
+    users = [m for m in body["messages"] if m["role"] == "user"]
+    assert len(users) == 1
+    text = _request_text(users[0])
+    assert "Always add type hints." in text
+    assert "Refactor utils.py" in text
+    assert users[0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("look at this", [{"type": "image_url", "image_url": {"url": "data:x"}}]),
+        ([{"type": "text", "text": "look at this"}], "and this"),
+    ],
+)
+def test_role_alternation_merges_block_content_instead_of_dropping(first, second):
+    merged = OpenAICompatProvider._enforce_role_alternation(
+        [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": first},
+            {"role": "user", "content": second},
+        ]
+    )
+
+    assert [m["role"] for m in merged] == ["system", "user"]
+    content = merged[1]["content"]
+    assert isinstance(content, list) and len(content) == 2
+    assert content[0] == {"type": "text", "text": "look at this"}

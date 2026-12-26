@@ -13,31 +13,37 @@
 
 ## English
 
-DeepCode is designed to be used through Desktop or the interactive CLI. The
-commands in this guide are advanced integration surfaces for environments where
-opening an interface is inconvenient: CI jobs, shell scripts, scheduled work,
-and administration.
-
-They do not start a second, simplified Agent. Headless work uses the same
-Projects, canonical Sessions, models, Skills, permissions, Goals, tools,
-recovery rules, and evidence as Desktop and CLI.
+Use `deepcode exec` for one task, `deepcode loop` for a Goal that may
+require several turns, and `deepcode automation` to repeat work on a
+schedule. These commands share projects, sessions, models, tools,
+permissions and history with the terminal, Web and Desktop clients.
 
 ### Before you begin
 
-Install and initialize DeepCode, configure a model connection, and open the
-target repository in DeepCode at least once:
+Follow [Your first coding task](guide/getting-started.md) to install
+DeepCode, initialize settings and test a model connection. Replace
+`CONNECTION_ID`, `MODEL_ID` and other uppercase identifiers with your own
+values. The command lists below are individual examples. Select the action
+you need, especially when managing saved settings or deleting records.
+
+In an existing repository, review the hooks before trusting the project.
 
 ```console
-uv tool install --python 3.12 deepcode-hku
-deepcode init
-cd <your-project>
-deepcode
+cd /path/to/your-project
+deepcode hooks status
 ```
 
-The first Agent run requires explicit Project trust. Trust confirms which
-workspace DeepCode may operate in; it does not grant unrestricted tool access.
+If you trust the folder and its current hook declarations, start a session
+once and exit with `/exit`. Trust is remembered for that project. It does
+not grant Full access.
 
-Use `deepcode <command> --help` whenever you need the complete option list.
+```console
+deepcode --trust --connection CONNECTION_ID --model MODEL_ID
+```
+
+Commands that omit the connection and model use the session or configured
+defaults. Pass both flags explicitly for a new CI job. Run
+`deepcode <command> --help` for the complete option list.
 
 ### Run one Turn without an interface
 
@@ -52,17 +58,17 @@ The current directory becomes the workspace for a new Session. To continue an
 existing canonical Session:
 
 ```console
-deepcode exec "Now add a regression test" --resume <session-id>
+deepcode exec "Now add a regression test" --resume SESSION_ID
 ```
 
 Useful integration options:
 
 ```console
 deepcode exec "Review this change" \
-  --connection <connection-id> \
-  --model <model-id> \
+  --connection CONNECTION_ID \
+  --model MODEL_ID \
   --effort high \
-  --skill security-review \
+  --skill review-agent \
   --access read-only \
   --json
 ```
@@ -79,9 +85,8 @@ workspace where unrestricted local execution is intentionally acceptable.
 
 ### Run a durable Goal headlessly
 
-Desktop and the interactive CLI are the normal places to create and steer a
-Goal. `deepcode loop` is the compatibility entry point for scripts that need a
-durable Goal without keeping an interface open:
+Create or steer a Goal in Web, Desktop or the terminal UI. Use
+`deepcode loop` to do the same from a script.
 
 ```console
 deepcode loop "Implement the requested feature and verify it"
@@ -99,7 +104,7 @@ deepcode loop "Implement the requested feature" \
 Resume the same Goal and canonical Session after the process exits:
 
 ```console
-deepcode loop --resume <session-id>
+deepcode loop --resume SESSION_ID
 ```
 
 Connection, model, and Thinking overrides affect only the next Turn started by
@@ -133,15 +138,15 @@ deepcode automation create "Repository caretaker" \
 
 Manage definitions and Run history:
 
-```console
-deepcode automation list --workspace .
-deepcode automation update <automation-id> --prompt "Updated instruction"
-deepcode automation enable <automation-id>
-deepcode automation disable <automation-id>
-deepcode automation run <automation-id>
-deepcode automation runs <automation-id> --limit 100 --offset 0
-deepcode automation delete <automation-id>
-```
+| Action | Command |
+|---|---|
+| List schedules | `deepcode automation list --workspace .` |
+| Edit instructions | `deepcode automation update AUTOMATION_ID --prompt "Updated instruction"` |
+| Enable future runs | `deepcode automation enable AUTOMATION_ID` |
+| Pause future runs | `deepcode automation disable AUTOMATION_ID` |
+| Run once | `deepcode automation run AUTOMATION_ID` |
+| Read run history | `deepcode automation runs AUTOMATION_ID --limit 100 --offset 0` |
+| Retire the schedule | `deepcode automation delete AUTOMATION_ID` |
 
 `automation run` accepts `--request-id <key>` as an idempotency key when a
 caller may retry the same request. Deleting an Automation retires its
@@ -154,17 +159,17 @@ history responses are paged and expose the next offset when more results exist.
 
 ### Connection and model management
 
-Desktop users normally manage connections under **Settings → AI providers**.
+Desktop users normally manage connections under **Settings → Models → AI providers**.
 The equivalent administrative commands are:
 
-```console
-deepcode provider list
-deepcode provider set <connection-id> --template openrouter --api-key
-deepcode provider models <connection-id> --refresh
-deepcode provider test <connection-id>
-deepcode provider test <connection-id> --model <model-id>
-deepcode provider remove <connection-id>
-```
+| Action | Command |
+|---|---|
+| List connections | `deepcode provider list` |
+| Add a connection | `deepcode provider set CONNECTION_ID --template openrouter --api-key` |
+| Refresh the catalog | `deepcode provider models CONNECTION_ID --refresh` |
+| Test discovery | `deepcode provider test CONNECTION_ID` |
+| Test inference | `deepcode provider test CONNECTION_ID --model MODEL_ID` |
+| Remove the connection | `deepcode provider remove CONNECTION_ID` |
 
 `--api-key` prompts without echoing the secret. Use an environment variable
 instead of the credential store when a CI platform manages secrets:
@@ -219,15 +224,20 @@ legacy directories as read-only compatibility inputs:
 
 Inspect and manage the catalog:
 
-```console
-deepcode skill list
-deepcode skill show <id-or-name>
-deepcode skill import ./my-skill --scope project
-deepcode skill enable <skill-id> --scope project
-deepcode skill disable <skill-id> --scope project
-deepcode skill remove <skill-id>
-deepcode skill reload
-```
+| Action | Command |
+|---|---|
+| List Skills | `deepcode skill list` |
+| Inspect a Skill | `deepcode skill show SKILL_ID_OR_NAME` |
+| Import a Skill | `deepcode skill import ./my-skill --scope project` |
+| Enable | `deepcode skill enable SKILL_ID --scope project` |
+| Disable | `deepcode skill disable SKILL_ID --scope project` |
+| Remove | `deepcode skill remove SKILL_ID` |
+| Reload | `deepcode skill reload` |
+
+Use `--workspace <path>` before the Skill subcommand when its project-level
+catalog should be resolved from a directory other than the current one. A Skill
+can guide an Agent Turn, but it cannot grant permissions or bypass trust,
+approvals, or tool policy.
 
 ### Local Plugin management
 
@@ -237,13 +247,13 @@ registration and listing remain inert. Standalone project and user Skills
 continue to work without a Plugin and retain precedence over same-named Plugin
 Skills:
 
-```console
-deepcode plugin list
-deepcode plugin add ./my-plugin
-deepcode plugin disable <plugin-id>
-deepcode plugin enable <plugin-id>
-deepcode plugin remove <plugin-id> --yes
-```
+| Action | Command |
+|---|---|
+| List plugins | `deepcode plugin list` |
+| Register a plugin | `deepcode plugin add ./my-plugin` |
+| Disable | `deepcode plugin disable PLUGIN_ID` |
+| Enable | `deepcode plugin enable PLUGIN_ID` |
+| Remove registration without confirmation | `deepcode plugin remove PLUGIN_ID --yes` |
 
 Adding and removing only changes the user registry; source files stay in their
 original directory. See [Local Plugins](LOCAL_PLUGINS.md) for the manifest and
@@ -254,11 +264,11 @@ security contract.
 Coding-agent MCP configuration uses the top-level `mcpServers` object, separate
 from the historical Paper2Code `tools.mcpServers` settings:
 
-```console
-deepcode mcp list
-deepcode mcp add local-tools --approval writes --command python3 server.py
-deepcode mcp remove local-tools
-```
+| Action | Command |
+|---|---|
+| List servers | `deepcode mcp list` |
+| Register a local server | `deepcode mcp add local-tools --approval writes --command python3 server.py` |
+| Remove the server | `deepcode mcp remove local-tools` |
 
 `mcp list` flags each server that is disabled, is missing a required
 environment variable, or is handed a stored credential, and ends with a one-line
@@ -273,18 +283,17 @@ values are rejected. Desktop's **MCP** workspace uses the same service and
 configuration files. See [OpenSpace with DeepCode](integrations/OPENSPACE.md)
 for a real MCP-plus-Skills integration.
 
-Use `--workspace <path>` before the Skill subcommand when its project-level
-catalog should be resolved from a directory other than the current one. A Skill
-can guide an Agent Turn, but it cannot grant permissions or bypass trust,
-approvals, or tool policy.
-
 ### Session administration
 
-Archive and delete Sessions from Desktop whenever possible. For administrative
+Find a session with `deepcode session search "part of the title"`. Review
+pending actions with `deepcode approvals list`. For approval decisions, inspect
+the complete request in the originating session.
+
+Archive and delete sessions from Desktop whenever possible. For administrative
 scripts, permanent deletion requires an exact Session ID:
 
 ```console
-deepcode session delete <session-id>
+deepcode session delete SESSION_ID
 ```
 
 Add `--yes` to skip the interactive confirmation or `--json` for a structured
@@ -307,28 +316,32 @@ files are never deleted by Session deletion.
 
 ## 中文
 
-DeepCode 的主要使用方式是 Desktop 或交互式 CLI。本指南中的命令面向不方便
-打开界面的环境，例如 CI、Shell 脚本、定时任务和管理工具。
-
-这些命令不会启动另一套简化 Agent。无界面执行仍使用与 Desktop、CLI 相同的
-Project、规范 Session、模型、Skills、权限、Goal、工具、恢复规则与验证证据。
+单次任务使用 `deepcode exec`，需要多轮执行的目标使用 `deepcode loop`，
+定时任务使用 `deepcode automation`。这些命令与终端、网页端和桌面端共享
+项目、会话、模型、工具、权限和历史记录。
 
 ### 开始之前
 
-先安装并初始化 DeepCode，配置模型连接，并至少在 DeepCode 中打开一次目标
-仓库：
+先按[中文使用指南](guide/zh.md)安装、初始化并测试模型连接。请将
+`CONNECTION_ID`、`MODEL_ID` 等大写占位符替换为实际值。下面的管理命令按操作分别列出，
+请按需选择，尤其注意删除配置或记录的命令。
+
+在已有项目中，先查看项目声明的钩子。
 
 ```console
-uv tool install --python 3.12 deepcode-hku
-deepcode init
-cd <你的项目>
-deepcode
+cd /path/to/your-project
+deepcode hooks status
 ```
 
-Agent 首次运行需要明确的 Project trust。Trust 只确认 DeepCode 可以在哪个
-工作区执行，不代表授予无限制工具权限。
+确认目录和钩子可信后，运行下面的命令，进入会话后用 `/exit` 退出。
+系统会记住该项目的信任状态。这一步不会授予完全访问权限。
 
-需要查看完整参数时，运行 `deepcode <命令> --help`。
+```console
+deepcode --trust --connection CONNECTION_ID --model MODEL_ID
+```
+
+省略连接和模型时，命令使用会话设置或默认配置。新建 CI 任务时建议显式指定两项参数。
+运行 `deepcode <命令> --help` 可查看完整选项。
 
 ### 无界面运行一个 Turn
 
@@ -341,17 +354,17 @@ deepcode exec "修复失败的测试，并解释根本原因"
 当前目录会成为新 Session 的 workspace。继续已有规范 Session：
 
 ```console
-deepcode exec "现在补充一个回归测试" --resume <session-id>
+deepcode exec "现在补充一个回归测试" --resume SESSION_ID
 ```
 
 脚本集成常用参数：
 
 ```console
 deepcode exec "检查本次修改" \
-  --connection <连接ID> \
-  --model <模型ID> \
+  --connection CONNECTION_ID \
+  --model MODEL_ID \
   --effort high \
-  --skill security-review \
+  --skill review-agent \
   --access read-only \
   --json
 ```
@@ -368,8 +381,7 @@ deepcode exec "检查本次修改" \
 
 ### 无界面运行持久 Goal
 
-Desktop 和交互式 CLI 是创建、调整 Goal 的主要入口。`deepcode loop` 是为
-脚本保留的无界面兼容入口：
+网页端、桌面端和终端都可以创建或调整目标。在脚本中使用 `deepcode loop`。
 
 ```console
 deepcode loop "实现指定功能并完成验证"
@@ -386,7 +398,7 @@ deepcode loop "实现指定功能" \
 进程退出后继续同一个 Goal 与规范 Session：
 
 ```console
-deepcode loop --resume <session-id>
+deepcode loop --resume SESSION_ID
 ```
 
 连接、模型和 Thinking 覆盖只影响该命令启动的下一个 Turn。
@@ -418,36 +430,36 @@ deepcode automation create "仓库维护" \
 
 管理定义与 Run 历史：
 
-```console
-deepcode automation list --workspace .
-deepcode automation update <automation-id> --prompt "更新后的指令"
-deepcode automation enable <automation-id>
-deepcode automation disable <automation-id>
-deepcode automation run <automation-id>
-deepcode automation runs <automation-id> --limit 100 --offset 0
-deepcode automation delete <automation-id>
-```
+| 操作 | 命令 |
+|---|---|
+| 列出计划 | `deepcode automation list --workspace .` |
+| 修改指令 | `deepcode automation update AUTOMATION_ID --prompt "更新后的指令"` |
+| 启用计划 | `deepcode automation enable AUTOMATION_ID` |
+| 暂停计划 | `deepcode automation disable AUTOMATION_ID` |
+| 手动执行一次 | `deepcode automation run AUTOMATION_ID` |
+| 查看执行记录 | `deepcode automation runs AUTOMATION_ID --limit 100 --offset 0` |
+| 移除计划 | `deepcode automation delete AUTOMATION_ID` |
 
 调用方可能重试同一请求时，`automation run` 可以传入
 `--request-id <幂等键>`。删除 Automation 只会退役定义，持久 Run 历史仍然
-保留。定时任务需要启用了 scheduler 的 Desktop 或 App Server 保持运行；
-暂停 interval 后仍可手动 **Run now**。
+保留。定时任务需要电脑保持唤醒且后台服务持续运行。关闭客户端后计划仍然有效。
+暂停定时计划后仍可手动选择 **Run now**。
 
 Automation 命令可以添加 `--json` 获取机器可读输出。定义和 Run 历史使用分页，
 仍有结果时会返回下一页 offset。
 
 ### 连接与模型管理
 
-Desktop 用户通常在 **Settings → AI providers** 中管理连接。对应的管理命令为：
+Desktop 用户通常在 **设置 → 模型 → AI 提供方** 中管理连接。对应的管理命令为：
 
-```console
-deepcode provider list
-deepcode provider set <连接ID> --template openrouter --api-key
-deepcode provider models <连接ID> --refresh
-deepcode provider test <连接ID>
-deepcode provider test <连接ID> --model <模型ID>
-deepcode provider remove <连接ID>
-```
+| 操作 | 命令 |
+|---|---|
+| 列出连接 | `deepcode provider list` |
+| 添加连接 | `deepcode provider set CONNECTION_ID --template openrouter --api-key` |
+| 刷新模型列表 | `deepcode provider models CONNECTION_ID --refresh` |
+| 测试模型发现 | `deepcode provider test CONNECTION_ID` |
+| 测试模型推理 | `deepcode provider test CONNECTION_ID --model MODEL_ID` |
+| 移除连接 | `deepcode provider remove CONNECTION_ID` |
 
 `--api-key` 会以不回显方式输入密钥。由 CI 平台管理密钥时，可以改用环境变量：
 
@@ -497,28 +509,32 @@ DeepCode 将新 Skill 写入标准 Agent Skills 目录，并把旧目录作为�
 
 检查和管理目录：
 
-```console
-deepcode skill list
-deepcode skill show <ID或名称>
-deepcode skill import ./my-skill --scope project
-deepcode skill enable <skill-id> --scope project
-deepcode skill disable <skill-id> --scope project
-deepcode skill remove <skill-id>
-deepcode skill reload
-```
+| 操作 | 命令 |
+|---|---|
+| 列出技能 | `deepcode skill list` |
+| 查看技能 | `deepcode skill show SKILL_ID_OR_NAME` |
+| 导入技能 | `deepcode skill import ./my-skill --scope project` |
+| 启用 | `deepcode skill enable SKILL_ID --scope project` |
+| 停用 | `deepcode skill disable SKILL_ID --scope project` |
+| 移除 | `deepcode skill remove SKILL_ID` |
+| 重新加载 | `deepcode skill reload` |
+
+如果需要从当前目录以外的位置解析项目级 Skills，请把
+`--workspace <路径>` 放在 Skill 子命令之前。Skill 可以指导 Agent，但不能授予
+权限，也不能绕过 trust、审批或工具策略。
 
 ### 本地 Plugin 管理
 
 本地 Plugin 通过同一份 Skill 目录贡献能力。符合 Agent Plugins 1.0 的
 `mcp.json` 还可以贡献会话级 MCP server；注册和查看 Plugin 时不会启动进程：
 
-```console
-deepcode plugin list
-deepcode plugin add ./my-plugin
-deepcode plugin disable <plugin-id>
-deepcode plugin enable <plugin-id>
-deepcode plugin remove <plugin-id> --yes
-```
+| 操作 | 命令 |
+|---|---|
+| 列出插件 | `deepcode plugin list` |
+| 注册插件 | `deepcode plugin add ./my-plugin` |
+| 停用 | `deepcode plugin disable PLUGIN_ID` |
+| 启用 | `deepcode plugin enable PLUGIN_ID` |
+| 跳过确认并取消注册 | `deepcode plugin remove PLUGIN_ID --yes` |
 
 添加和移除只会修改用户注册表，不会复制或删除源文件。Manifest 与安全边界见
 [Local Plugins](LOCAL_PLUGINS.md)。
@@ -528,11 +544,11 @@ deepcode plugin remove <plugin-id> --yes
 Coding Agent 使用顶层 `mcpServers`，与历史 Paper2Code 的
 `tools.mcpServers` 完全分开：
 
-```console
-deepcode mcp list
-deepcode mcp add local-tools --approval writes --command python3 server.py
-deepcode mcp remove local-tools
-```
+| 操作 | 命令 |
+|---|---|
+| 列出服务器 | `deepcode mcp list` |
+| 注册本地服务器 | `deepcode mcp add local-tools --approval writes --command python3 server.py` |
+| 移除服务器 | `deepcode mcp remove local-tools` |
 
 `mcp list` 会标出已停用、缺少必需环境变量或被传入已存凭据的 server，并在末尾
 用一行统计仍然暴露全部工具、或没有额外 MCP 审批关口（`auto` 或 `approve`）的
@@ -543,17 +559,16 @@ deepcode mcp remove local-tools
 的 **MCP** 页面使用同一服务。OpenSpace 示例见
 [OpenSpace with DeepCode](integrations/OPENSPACE.md)。
 
-如果需要从当前目录以外的位置解析项目级 Skills，请把
-`--workspace <路径>` 放在 Skill 子命令之前。Skill 可以指导 Agent，但不能授予
-权限，也不能绕过 trust、审批或工具策略。
-
 ### Session 管理
 
-优先在 Desktop 中 Archive 或删除 Session。管理脚本永久删除 Session 时必须
+用 `deepcode session search "标题中的文字"` 查找会话，
+用 `deepcode approvals list` 列出待处理请求。请先在原会话核对完整请求，再做决定。
+
+优先在桌面端归档或删除会话。管理脚本永久删除 Session 时必须
 提供完整 ID：
 
 ```console
-deepcode session delete <session-id>
+deepcode session delete SESSION_ID
 ```
 
 添加 `--yes` 可以跳过交互确认，添加 `--json` 可以获得结构化结果。如果
