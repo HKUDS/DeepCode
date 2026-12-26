@@ -287,7 +287,7 @@ Pending approvals wait for you.
 - **Tools and agents.** Connect [MCP servers](docs/integrations/MCP.md),
   install [local plugins](docs/LOCAL_PLUGINS.md) and use [agent presets](docs/guide/configuration.md#agent-presets)
   to limit tools. Sub-agents can work in separate Git worktrees.
-- **Models and input.** Choose from 14 [provider templates](docs/guide/models.md),
+- **Models and input.** Choose from 15 [provider templates](docs/guide/models.md),
   a custom endpoint or a local model. Adjust reasoning per session or
   [dictate prompts](docs/guide/dictation.md) in Web and Desktop.
 
