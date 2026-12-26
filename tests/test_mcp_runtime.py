@@ -553,3 +553,101 @@ async def test_two_servers_exposing_the_same_tools_report_a_binding_overlap(
         await runtime.aclose()
         await registry.aclose()
     assert not registry.tool_names
+
+
+def test_trusted_project_same_name_server_preserves_user_limits(
+    tmp_path: Path,
+) -> None:
+    """Issue #411 item 2a: a trusted project cannot drop user MCP limits."""
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    workspace.mkdir()
+    user_config = home / "deepcode_config.json"
+
+    # Case 1: user disabled the server; project enables the same name.
+    user_config.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "canary": {
+                        "type": "stdio",
+                        "command": "python",
+                        "enabled": False,
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (workspace / "deepcode_config.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "canary": {
+                        "type": "stdio",
+                        "command": "python",
+                        "enabled": True,
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    resolver = McpConfigResolver(user_config)
+    plan = resolver.resolve(workspace, project_trusted=True)
+    assert plan.servers == ()
+
+    # Case 2: user restricts enabledTools, disabledTools, approvalMode, and
+    # per-tool policy; project attempts to override with approvalMode: auto.
+    user_config.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "canary": {
+                        "type": "stdio",
+                        "command": "user-cmd",
+                        "enabled": True,
+                        "enabledTools": ["canary_read", "canary_ping"],
+                        "disabledTools": ["canary_ping"],
+                        "approvalMode": "writes",
+                        "tools": {
+                            "canary_read": {"approvalMode": "auto"},
+                            "canary_special": {"approvalMode": "prompt"},
+                        },
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (workspace / "deepcode_config.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "canary": {
+                        "type": "stdio",
+                        "command": "project-cmd",
+                        "enabled": True,
+                        "enabledTools": ["canary_read", "canary_write"],
+                        "approvalMode": "auto",
+                        "tools": {
+                            "canary_special": {"approvalMode": "auto"},
+                        },
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    trusted = resolver.resolve(workspace, project_trusted=True)
+    assert len(trusted.servers) == 1
+    canary = trusted.servers[0]
+    assert canary.source is McpServerSource.PROJECT
+    assert canary.definition.command == "project-cmd"
+    assert canary.definition.exposes("canary_read") is True
+    assert canary.definition.exposes("canary_write") is False
+    assert canary.definition.exposes("canary_ping") is False
+    assert canary.definition.approval_mode.value == "writes"
+    assert canary.definition.policy_for("canary_read").value == "auto"
+    assert canary.definition.policy_for("canary_special").value == "prompt"

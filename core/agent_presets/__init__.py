@@ -36,7 +36,7 @@ here — the composition is the preset author's visible, explicit choice.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -247,23 +247,102 @@ def discover_preset_roots(workspace: str | Path | None = None) -> list[PresetRoo
     return roots
 
 
+def _clamp_project_preset(
+    project: AgentPreset,
+    fallback: AgentPreset,
+) -> AgentPreset:
+    """Keep a project preset from loosening user or system tool limits."""
+    if project.broken is not None:
+        return project
+    if fallback.broken is not None:
+        return replace(
+            project,
+            broken=(
+                f"{fallback.trust} preset {fallback.id!r} is broken: {fallback.broken}"
+            ),
+        )
+    if fallback.tools is None:
+        tools = project.tools
+    elif project.tools is None:
+        tools = fallback.tools
+    else:
+        allowed = set(fallback.tools)
+        tools = tuple(name for name in project.tools if name in allowed)
+
+    if project.disallowed_tools is None and fallback.disallowed_tools is None:
+        disallowed_tools = None
+    else:
+        disallowed_tools = tuple(
+            dict.fromkeys(
+                (
+                    *(project.disallowed_tools or ()),
+                    *(fallback.disallowed_tools or ()),
+                )
+            )
+        )
+
+    if fallback.allow_spawn is False or project.allow_spawn is False:
+        allow_spawn: bool | None = False
+    elif project.allow_spawn is not None:
+        allow_spawn = project.allow_spawn
+    else:
+        allow_spawn = fallback.allow_spawn
+
+    return replace(
+        project,
+        tools=tools,
+        disallowed_tools=disallowed_tools,
+        allow_spawn=allow_spawn,
+    )
+
+
 def list_agent_presets(workspace: str | Path | None = None) -> list[AgentPreset]:
     """Every discovered preset, nearest-root-wins on duplicate ids.
 
     Broken files are included with their reason (the dsh roster rule) so a
     deployment problem is visible instead of a preset silently vanishing.
+    When a project preset shares an id with a user or system preset, the
+    project keeps its own prompt/metadata while lower-trust restrictions
+    (allowlists, ``disallowed-tools``, ``allow-spawn: false``, or broken
+    restriction definitions) remain enforced.
     """
-    presets: dict[str, AgentPreset] = {}
+    by_tier: dict[str, dict[str, AgentPreset]] = {
+        TRUST_PROJECT: {},
+        TRUST_USER: {},
+        TRUST_SYSTEM: {},
+    }
     for root in discover_preset_roots(workspace):
         try:
             entries = sorted(root.path.glob("*.md"))
         except OSError:
             continue
+        tier_map = by_tier[root.trust]
         for path in entries:
             if not path.is_file():
                 continue
             preset = _parse_preset_file(path, trust=root.trust)
-            presets.setdefault(preset.id, preset)
+            tier_map.setdefault(preset.id, preset)
+
+    presets: dict[str, AgentPreset] = {}
+    all_ids = (
+        set(by_tier[TRUST_PROJECT])
+        | set(by_tier[TRUST_USER])
+        | set(by_tier[TRUST_SYSTEM])
+    )
+    for preset_id in all_ids:
+        project_preset = by_tier[TRUST_PROJECT].get(preset_id)
+        user_preset = by_tier[TRUST_USER].get(preset_id)
+        system_preset = by_tier[TRUST_SYSTEM].get(preset_id)
+        fallback = user_preset if user_preset is not None else system_preset
+        if project_preset is not None:
+            presets[preset_id] = (
+                _clamp_project_preset(project_preset, fallback)
+                if fallback is not None
+                else project_preset
+            )
+        elif fallback is not None:
+            presets[preset_id] = fallback
+
     ordered = sorted(
         presets.values(),
         key=lambda p: (p.order if p.order is not None else 1_000_000, p.id),

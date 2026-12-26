@@ -29,7 +29,7 @@ from core.agent_runtime.tools.model_notes import with_hook_context
 from core.compat import DeepCodeRuntime, get_runtime
 from core.domain.execution_profile import ExecutionProfile
 from core.domain.execution_security import ExecutionSecurityProfile
-from core.events import AgentSession
+from core.events import AgentSession, ErrorEvent
 from core.harness.permissions import PermissionMode
 from core.harness.policy import (
     build_permission_engine,
@@ -164,6 +164,7 @@ def _wire_code_mode(
     execution_security_profile: ExecutionSecurityProfile | None = None,
     approval_callback: Any | None = None,
     visible_tool_names: Callable[[], tuple[str, ...]] | None = None,
+    warning_sink: Callable[[str], None] | None = None,
 ) -> None:
     """Register the ``code`` tool (C5b): a Python program that orchestrates the
     file/shell/search tools in one turn. Each tool call the code makes is run in
@@ -191,6 +192,9 @@ def _wire_code_mode(
         args = dict(arguments)
         if hooks_engine is not None and hooks_engine.has_event("PreToolUse"):
             pre = await hooks_engine.run_pre_tool_use(tool_name, args)
+            if warning_sink is not None:
+                for warning in getattr(pre, "warnings", ()) or ():
+                    warning_sink(warning)
             if pre.block:
                 return f"Error: blocked by PreToolUse hook: {pre.block_reason}"
             if pre.updated_input:
@@ -223,6 +227,9 @@ def _wire_code_mode(
         result = await tool_registry.execute(tool_name, args)
         if hooks_engine is not None and hooks_engine.has_event("PostToolUse"):
             post = await hooks_engine.run_post_tool_use(tool_name, args, result)
+            if warning_sink is not None:
+                for warning in getattr(post, "warnings", ()) or ():
+                    warning_sink(warning)
             if post.additional_contexts:
                 annotated = with_hook_context(str(result), post.additional_contexts)
                 result = (
@@ -654,6 +661,9 @@ def build_agent_session(
             resolved_security_profile,
             approval_callback,
             visible_tool_names=lambda: session.visible_tool_names(),
+            warning_sink=lambda message: session._emit(
+                ErrorEvent(message=message, warning=True)
+            ),
         )
     _wire_tool_permissions(tool_registry, engine)
 
