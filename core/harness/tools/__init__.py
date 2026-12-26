@@ -180,7 +180,8 @@ def default_coding_tools(
         GrepTool(workspace, protect_sensitive_paths=protect_sensitive_paths),
         GlobTool(workspace, protect_sensitive_paths=protect_sensitive_paths),
         MemoryTool(workspace),
-        UpdatePlanTool(),  # the agent's self-driven TODO plan
+        # the agent's self-driven TODO plan
+        UpdatePlanTool(visible_tools=lambda: registry.tool_names),
         WebFetchTool(),
         WebSearchTool(),
         BashOutputTool(background_shells),
