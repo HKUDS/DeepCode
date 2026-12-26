@@ -345,10 +345,11 @@ def _acl_sweep_is_fresh(base: Path) -> bool:
         stamp = (base / _ACL_SWEEP_STAMP_NAME).lstat()
     except OSError:
         return False
-    return (
-        stat.S_ISREG(stamp.st_mode)
-        and 0 <= time.time() - stamp.st_mtime < _ACL_SWEEP_INTERVAL_SECONDS
-    )
+    # Before Python 3.13, time.time() on Windows advances in steps of about 16 ms
+    # and file times do not, so a stamp written just now can look a little newer
+    # than the clock.
+    age = time.time() - stamp.st_mtime
+    return stat.S_ISREG(stamp.st_mode) and -1 <= age < _ACL_SWEEP_INTERVAL_SECONDS
 
 
 def _mark_acl_sweep(base: Path) -> None:
