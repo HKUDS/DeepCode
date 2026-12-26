@@ -80,18 +80,23 @@ def _emit_human(event, transcript_mode: TranscriptMode) -> None:
         print(f"· done ({msg.stop_reason})", flush=True)
 
 
+def deny_unanswerable_approval(approval: Approval) -> ApprovalStatus:
+    tool = str(approval.request.get("toolName") or "tool")
+    print(
+        f"! denied approval for {tool}: non-interactive Ask mode; use "
+        "--access full-access only if unrestricted execution is intended",
+        file=sys.stderr,
+        flush=True,
+    )
+    return ApprovalStatus.DENIED
+
+
 def _approval_decider(approval: Approval) -> ApprovalStatus:
+    if not sys.stdin.isatty():
+        return deny_unanswerable_approval(approval)
     request = approval.request
     tool = str(request.get("toolName") or "tool")
     reason = str(request.get("reason") or "sensitive operation")
-    if not sys.stdin.isatty():
-        print(
-            f"! denied approval for {tool}: non-interactive Ask mode; use "
-            "--access full-access only if unrestricted execution is intended",
-            file=sys.stderr,
-            flush=True,
-        )
-        return ApprovalStatus.DENIED
     target = requested_session_target(request)
     print(
         f"\nApproval required for {tool}: {reason}\n"

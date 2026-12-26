@@ -26,6 +26,9 @@ English: [CHANGELOG.md](CHANGELOG.md).
   DeepCode 同时传入的两种凭据，所以用 Anthropic API 密钥的每次请求都还没发出就
   失败了。现在只传密钥本身，仍以 `x-api-key` 发送，只认这个请求头的网关也能读到，
   并继续使用接受 `temperature` 参数的 API 版本。(#443)
+- **没有终端时，`loop` 会拒绝审批并继续执行。** 在 Ask 模式下，脚本里的
+  `deepcode loop` 遇到第一个需要审批的工具调用就会停住，一直等下去。现在它会拒绝该
+  调用，并在 stderr 中说明，与 `deepcode exec` 一致。在终端中运行时没有变化。(#444)
 
 ## 2026-12-23 · 通过网关使用 Claude 时不再丢失 Skill 和环境信息
 

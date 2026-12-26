@@ -32,6 +32,10 @@ Released versions are named in the entry title; the version on PyPI is
   every request with an Anthropic API key failed before it was sent. DeepCode
   now passes only the key. It still sends it as `x-api-key`, which gateways may
   read, and keeps the API version that accepts a `temperature`. (#443)
+- **Without a terminal, `loop` denies the approval and goes on.** In Ask mode a
+  scripted `deepcode loop` stopped at the first tool call that needed approval
+  and waited forever. It now denies the call and says so on stderr, like
+  `deepcode exec`. In a terminal nothing changes. (#444)
 
 ## 2026-12-23 · Skills and context reach Claude through gateways
 
