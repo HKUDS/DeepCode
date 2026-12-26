@@ -392,6 +392,41 @@ def render_pointer_index(text: str) -> str:
     return "\n".join(out)
 
 
+def _drop_index_pointers(index_path: Path, name: str) -> int:
+    """Remove the pointer line(s) that target ``name`` from the index.
+
+    Deleting a note must not leave the injected index advertising a file that
+    is gone. Only pointer-shaped lines are considered, so prose facts in a
+    mixed index are kept. The target is compared on its basename with any
+    ``#anchor`` ignored.
+    """
+    try:
+        text = index_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0
+    wanted = Path(name).name
+    kept: list[str] = []
+    removed = 0
+    for line in text.splitlines():
+        pointer = parse_memory_pointer(line)
+        if pointer is not None:
+            target = pointer.target.split("#", 1)[0].strip()
+            if Path(target).name == wanted:
+                removed += 1
+                continue
+        kept.append(line)
+    if not removed:
+        return 0
+    new_text = "\n".join(kept)
+    if text.endswith("\n") and new_text:
+        new_text += "\n"
+    try:
+        index_path.write_text(new_text, encoding="utf-8")
+    except OSError:
+        return 0
+    return removed
+
+
 def memory_index(workspace: str | Path) -> str:
     """Return the persistent MEMORY.md index, if the agent has written one.
 
@@ -1315,6 +1350,13 @@ class MemoryTool(Tool):
                 target.unlink()
             except OSError as exc:
                 return f"Error: could not delete memory {name}: {exc}"
-            return f"Deleted memory: {name}."
+            pointer_note = ""
+            if not _is_index(name):
+                removed = _drop_index_pointers(self._dir / _INDEX_FILE, target.name)
+                if removed:
+                    pointer_note = (
+                        f" Removed {removed} index pointer(s) from {_INDEX_FILE}."
+                    )
+            return f"Deleted memory: {name}.{pointer_note}"
 
         return f"Error: unknown action: {action}"
