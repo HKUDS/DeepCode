@@ -104,6 +104,32 @@ def test_detects_html_returned_under_a_pdf_filename(tmp_path: Path) -> None:
     )
 
 
+def test_converts_docx_as_it_reads_with_tracked_changes_accepted(
+    tmp_path: Path,
+) -> None:
+    def run(text: str) -> str:
+        return f"<w:r><w:t>{text}</w:t></w:r>"
+
+    deleted = "<w:r><w:delText>0.5</w:delText><w:tab/></w:r>"
+    body = (
+        f"<w:p>{run('Threshold is ')}<w:del>{deleted}</w:del>"
+        f"<w:ins>{run('0.9')}</w:ins></w:p>"
+        f"<w:p><w:moveFrom>{run('Moved sentence.')}</w:moveFrom></w:p>"
+        f"<w:p><w:moveTo>{run('Moved sentence.')}</w:moveTo></w:p>"
+    )
+    source = tmp_path / "reviewed.docx"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+            f'wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>',
+        )
+
+    output = convert_to_markdown(source).output_file.read_text(encoding="utf-8")
+
+    assert output == "Threshold is 0.9\n\nMoved sentence.\n"
+
+
 def test_rejects_legacy_doc_instead_of_advertising_a_broken_format(
     tmp_path: Path,
 ) -> None:

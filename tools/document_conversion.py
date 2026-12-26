@@ -405,9 +405,18 @@ def _docx_table(node: ElementTree.Element) -> str:
 
 def _docx_text(node: ElementTree.Element) -> str:
     parts: list[str] = []
+    # Read tracked changes as accepted: skip deleted and moved-away content.
+    removed = {
+        inner
+        for outer in node.iter()
+        if _local_name(outer.tag) in {"del", "moveFrom"}
+        for inner in outer.iter()
+    }
     for descendant in node.iter():
+        if descendant in removed:
+            continue
         name = _local_name(descendant.tag)
-        if name in {"t", "delText"} and descendant.text:
+        if name == "t" and descendant.text:
             parts.append(descendant.text)
         elif name == "tab":
             parts.append("\t")
