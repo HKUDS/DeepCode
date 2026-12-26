@@ -5,6 +5,26 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-26 · Edits keep a file's line endings
+
+- **Lines outside the edit stay as they are.** `edit` read a file with its line
+  endings converted and wrote it back with the system's own. On macOS and Linux
+  a file with Windows line endings (CRLF) lost them on every line, and on
+  Windows a file with LF gained CRLF, so a one-line change showed up as a change
+  to the whole file. New lines now follow a file that uses CRLF throughout, and
+  a file with mixed endings keeps them outside the edit. (#442)
+- **The Windows permission check recognizes the mark it has just written.** The
+  file's time could be a few milliseconds ahead of the clock, so the mark was
+  ignored. This made DeepCode's own Windows tests fail now and then.
+
+## 2026-12-25 · No guessing which line to edit
+
+- **Text that appears more than once is refused.** When the same text was in a
+  file twice at different indentation, such as two `return None` lines, the
+  loose matching took the more indented one as the only match, changed it and
+  dropped its indentation. DeepCode now asks for more surrounding text, unless
+  the model chose to replace every match. (#441)
+
 ## 2026-12-24 · Claude works on a fresh install again
 
 - **An API key works with version 2 of the `anthropic` package.** A fresh
