@@ -4,6 +4,11 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-26 · 禁用 JavaScript 也能使用官网导航
+
+- 浏览器拦截首页脚本时，中英文首页都直接显示导航链接，窄屏也能看到。
+  复制和切换主题按钮在脚本就绪后才显示。(#408)
+
 ## 2026-12-24 · 新安装也能正常使用 Claude
 
 - **API 密钥可以配合 2.x 版的 `anthropic` 包使用。** 新安装会装上 2.x 版，它不接受

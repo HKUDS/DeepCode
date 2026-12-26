@@ -5,6 +5,12 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-26 · Website navigation without JavaScript
+
+- When a browser blocks the homepage script, the English and Chinese pages
+  show navigation links directly, even on narrow screens. Copy and theme
+  buttons appear after the script initializes. (#408)
+
 ## 2026-12-24 · Claude works on a fresh install again
 
 - **An API key works with version 2 of the `anthropic` package.** A fresh

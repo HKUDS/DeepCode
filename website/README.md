@@ -23,6 +23,19 @@ WEBSITE_BASE=/DeepCode npm run build
 WEBSITE_BASE=/DeepCode npm run preview
 ```
 
+### Check the homepage with and without JavaScript
+
+Try both languages at a narrow width (390 px) and a desktop width.
+
+- Disable JavaScript and reload. Follow **Quick start** in the navigation
+  and expand each step. The commands should be readable, and the copy and
+  theme buttons should be hidden.
+- Enable JavaScript and serve the built site with the response header
+  `Content-Security-Policy: script-src 'self'` to block inline scripts.
+  Check that the same links and commands are still available.
+- Remove the policy and reload. On narrow screens, open the menu and follow
+  **Quick start**. Verify that copying a command and switching themes work.
+
 ## Where to edit
 
 | Change | Source |
