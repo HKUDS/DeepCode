@@ -182,6 +182,19 @@ class TuiCompleter(Completer):
                 return
 
 
+def _open_history() -> FileHistory:
+    history_path = _HISTORY_PATH or deepcode_home() / "tui_history"
+    ensure_private_directory(history_path.parent)
+    if not history_path.exists():
+        descriptor = open_private_file(
+            history_path,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+        )
+        os.close(descriptor)
+    ensure_private_file(history_path)
+    return FileHistory(str(history_path))
+
+
 class InputReader:
     """One awaitable ``read()`` for both interactive and piped stdin."""
 
@@ -213,15 +226,6 @@ class InputReader:
         # waits), consumed by the next read.
         self._draft = ""
         if self.interactive:
-            history_path = _HISTORY_PATH or deepcode_home() / "tui_history"
-            ensure_private_directory(history_path.parent)
-            if not history_path.exists():
-                descriptor = open_private_file(
-                    history_path,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                )
-                os.close(descriptor)
-            ensure_private_file(history_path)
             bindings = KeyBindings()
             menu_open = has_completions
             empty_draft = Condition(lambda: not get_app().current_buffer.text)
@@ -250,7 +254,7 @@ class InputReader:
                 event.app.invalidate()
 
             self._prompt_session = PromptSession(
-                history=FileHistory(str(history_path)),
+                history=_open_history(),
                 completer=self._completer,
                 complete_while_typing=True,
                 # Candidates can come from the service (Session ids, Skills);
