@@ -240,6 +240,23 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         # route, so the prefix must survive rather than be stripped.
     ),
     ProviderSpec(
+        name="ainestra",
+        keywords=("ainestra",),
+        env_key="AINESTRA_API_KEY",
+        display_name="Ainestra Cloud",
+        backend="openai_compat",
+        is_gateway=True,
+        endpoint_class="gateway",
+        detect_by_base_keyword="ainestracloud.com",
+        default_api_base="https://api.ainestracloud.com/v1",
+        # Bare model ids (e.g. ``deepseek-v4-pro``) route through the default
+        # group, while ``<route_slug>/<model>`` (e.g. ``glm/glm-5.2``) selects
+        # a specific route group, so the prefix must survive rather than be
+        # stripped. The default ``/v1`` endpoint serves OpenAI-compatible chat
+        # models; Claude models use native Anthropic Messages when the
+        # connection sets ``protocol="anthropic_messages"``.
+    ),
+    ProviderSpec(
         name="forge",
         keywords=("forge",),
         env_key="FORGE_API_KEY",
