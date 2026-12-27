@@ -162,6 +162,48 @@ async def test_edit_ambiguous_is_error_data(tmp_path):
     assert (tmp_path / "a.py").read_text() == "x = 1\nx = 1\n"
 
 
+async def _no_diagnostics(_path):
+    return []
+
+
+@pytest.mark.asyncio
+async def test_edit_keeps_crlf_on_lines_it_does_not_touch(tmp_path):
+    target = tmp_path / "a.py"
+    target.write_bytes(b"def f():\r\n    return 1\r\n\r\ndef g():\r\n    return 2\r\n")
+    e = EditTool(str(tmp_path), diagnostics=_no_diagnostics)
+    out = await e.execute(
+        file_path="a.py", old_string="return 2", new_string="return 3"
+    )
+    assert "Edited" in out
+    assert target.read_bytes() == (
+        b"def f():\r\n    return 1\r\n\r\ndef g():\r\n    return 3\r\n"
+    )
+
+
+@pytest.mark.asyncio
+async def test_edit_matches_lf_old_string_in_crlf_file_and_writes_crlf(tmp_path):
+    target = tmp_path / "a.py"
+    target.write_bytes(b"a = 1\r\nb = 2\r\nc = 3\r\n")
+    e = EditTool(str(tmp_path), diagnostics=_no_diagnostics)
+    out = await e.execute(
+        file_path="a.py",
+        old_string="a = 1\nb = 2\n",
+        new_string="a = 1\nb = 20\nb2 = 21\n",
+    )
+    assert "Edited" in out
+    assert target.read_bytes() == b"a = 1\r\nb = 20\r\nb2 = 21\r\nc = 3\r\n"
+
+
+@pytest.mark.asyncio
+async def test_edit_leaves_mixed_line_endings_outside_the_edit(tmp_path):
+    target = tmp_path / "a.txt"
+    target.write_bytes(b"one\r\ntwo\nthree\r\n")
+    e = EditTool(str(tmp_path), diagnostics=_no_diagnostics)
+    out = await e.execute(file_path="a.txt", old_string="two", new_string="TWO")
+    assert "Edited" in out
+    assert target.read_bytes() == b"one\r\nTWO\nthree\r\n"
+
+
 @pytest.mark.asyncio
 async def test_edit_missing_file_is_error(tmp_path):
     e = EditTool(str(tmp_path))
