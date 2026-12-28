@@ -96,7 +96,7 @@ async def consume_sse(
                     "name": item.get("name"),
                     "arguments": item.get("arguments") or "",
                 }
-        elif event_type == "response.output_text.delta":
+        elif event_type in {"response.output_text.delta", "response.refusal.delta"}:
             delta_text = event.get("delta") or ""
             content += delta_text
             if on_content_delta and delta_text:
@@ -196,6 +196,8 @@ def parse_response_output(response: Any) -> LLMResponse:
                     block = dump() if callable(dump) else vars(block)
                 if block.get("type") == "output_text":
                     content_parts.append(block.get("text") or "")
+                elif block.get("type") == "refusal":
+                    content_parts.append(block.get("refusal") or "")
         elif item_type == "reasoning":
             reasoning_items.append(dict(item))
             for s in item.get("summary") or []:
@@ -293,7 +295,7 @@ async def consume_sdk_stream(
                     "name": getattr(item, "name", None),
                     "arguments": getattr(item, "arguments", None) or "",
                 }
-        elif event_type == "response.output_text.delta":
+        elif event_type in {"response.output_text.delta", "response.refusal.delta"}:
             delta_text = getattr(event, "delta", "") or ""
             content += delta_text
             if on_content_delta and delta_text:
