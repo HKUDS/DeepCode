@@ -186,3 +186,56 @@ def test_catalog_fetch_follows_redirects_only_on_the_same_origin(
         "https://api.example.com/v1/models",
         "https://api.example.com/v1/models/",
     ]
+
+
+def test_catalog_error_envelope_does_not_replace_last_good_models(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = _connection(tmp_path)
+    service = ModelCatalogService(tmp_path / "cache.json")
+    payload = {"data": [{"id": "working"}], "error": None}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        "core.providers.catalog_service.httpx.Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    assert service.test_connection(connection)["ok"]
+    payload.update(
+        error={"message": "invalid key: catalog-test-secret"},
+        data=[{"id": "partial"}],
+    )
+    result = service.test_connection(connection)
+    assert not result["ok"]
+    assert "catalog-test-secret" not in result["error"]
+    assert [model.id for model in service.list_models(connection).models] == ["working"]
+
+    payload["data"] = []
+    with pytest.raises(ValueError, match="model catalog"):
+        service.probe(connection)
+
+
+def test_rotating_a_key_invalidates_catalog_but_not_turn_revision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = _connection(tmp_path)
+    rotated = replace(connection, api_key="rotated-test-secret")
+    service = ModelCatalogService(tmp_path / "cache.json")
+
+    def fetch(candidate):
+        model_id = "first" if candidate.api_key == connection.api_key else "second"
+        return (CatalogModel(model_id, model_id, 8192, 1024),)
+
+    monkeypatch.setattr(service, "_fetch", fetch)
+    service.list_models(connection)
+    assert ConnectionResolver.connection_revision(
+        connection
+    ) == ConnectionResolver.connection_revision(rotated)
+    assert service.cached_model(rotated, "first") is None
+    assert [model.id for model in service.list_models(rotated).models] == ["second"]
+    assert rotated.api_key not in service.path.read_text(encoding="utf-8")

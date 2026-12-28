@@ -4,6 +4,7 @@ import json
 import stat
 from pathlib import Path
 
+import httpx
 import pytest
 
 from core.application.config_store import ConfigStore
@@ -27,6 +28,43 @@ def _service(
         catalog=ModelCatalogService(home / "model_catalog_cache.json"),
     )
     return service, config, credentials
+
+
+def test_xindu_template_discovers_models_only_with_its_own_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEEPCODE_HOME", str(tmp_path))
+    monkeypatch.delenv("XINDU_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "unrelated-key")
+    service, _, _ = _service(tmp_path)
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"id": "gpt-6.3-astra"}]})
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        "core.providers.catalog_service.httpx.Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    templates = service.list_connections()["templates"]
+    template = next(item for item in templates if item["name"] == "xindu")
+    assert template["label"] == "Xindu"
+    assert template["apiKeyEnv"] == "XINDU_API_KEY"
+    assert template["defaultApiBase"] == "https://xindu.xyz/v1"
+    assert service.discover_models(template="xindu")["error"]
+    assert service.list_models("xindu", refresh=True)["error"]
+    assert not service.test("xindu")["ok"]
+    assert requests == []
+
+    monkeypatch.setenv("XINDU_API_KEY", "gateway-key")
+    result = service.discover_models(template="xindu")
+    assert [model["id"] for model in result["models"]] == ["gpt-6.3-astra"]
+    assert len(requests) == 1
+    assert requests[0].method == "GET"
+    assert str(requests[0].url) == "https://xindu.xyz/v1/models"
+    assert requests[0].headers["authorization"] == "Bearer gateway-key"
 
 
 def test_connection_write_separates_and_never_projects_secret(

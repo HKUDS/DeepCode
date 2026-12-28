@@ -4,6 +4,13 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-28 · 模型列表随 API 密钥更新
+
+- **更换密钥后，重新获取可用模型。** DeepCode 不再沿用旧密钥的模型列表。
+  服务商在 HTTP 200 响应中返回错误时，部分结果也不会覆盖上次成功获取的列表。
+- 在**设置 → 模型 → 添加提供方**中可以选择 **Xindu**，也可以使用
+  [命令行连接模板](docs/PROVIDER_CONNECTIONS.md#xindu)。
+
 ## 2026-12-26 · 改文件时保留原来的换行符
 
 - **没改到的行保持原样。** `edit` 读文件时会转换换行符，写回时又用系统自己的换行符。

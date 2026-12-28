@@ -340,6 +340,17 @@
   color: var(--signal);
 }
 
+.providerSummary > span {
+  display: grid;
+  gap: 2px;
+}
+
+.providerSummary small {
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+}
+
+.providerSummary a,
 .providerSummary button {
   display: inline-flex;
   min-height: 28px;
@@ -351,6 +362,13 @@
   font-size: var(--text-micro);
 }
 
+.providerSummary a {
+  color: var(--signal);
+  font-size: var(--text-xs);
+  text-underline-offset: 3px;
+}
+
+.providerSummary a:hover,
 .providerSummary button:hover {
   background: var(--surface-hover);
   color: var(--text-primary);

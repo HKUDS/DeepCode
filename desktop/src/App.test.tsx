@@ -340,6 +340,15 @@ class TestRuntime implements ClientRuntime {
               local: false,
             },
             {
+              name: "xindu",
+              label: "Xindu",
+              adapter: "openai_compat",
+              defaultApiBase: "https://xindu.xyz/v1",
+              apiKeyEnv: "XINDU_API_KEY",
+              requiresApiBase: false,
+              local: false,
+            },
+            {
               name: "anthropic",
               label: "Anthropic",
               adapter: "anthropic",
@@ -3012,6 +3021,34 @@ describe("desktop command center", () => {
     expect(
       (screen.getByLabelText("Display name") as HTMLInputElement).placeholder,
     ).toBe("Anthropic");
+  });
+
+  it("offers a key link only for the Xindu endpoint and lets users select Chat", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+    await screen.findByRole("heading", { name: "Recovered task" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const settings = await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 5_000 },
+    );
+    fireEvent.click(within(settings).getByRole("button", { name: "Models" }));
+    fireEvent.change(
+      await screen.findByRole("combobox", { name: "Add provider" }),
+      { target: { value: "xindu" } },
+    );
+
+    const link = screen.getByRole("link", { name: "Get API Key" });
+    expect(link.getAttribute("href")).toBe("https://xindu.xyz");
+    const protocol = screen.getByLabelText("API protocol") as HTMLSelectElement;
+    expect(protocol.value).toBe("openai_responses");
+    fireEvent.change(protocol, { target: { value: "openai_chat" } });
+    expect(protocol.value).toBe("openai_chat");
+    fireEvent.change(screen.getByLabelText("API base"), {
+      target: { value: "https://gateway.example/v1" },
+    });
+    expect(screen.queryByRole("link", { name: "Get API Key" })).toBeNull();
   });
 
   it("fetches a connection's live models and adopts picks into its manual list", async () => {

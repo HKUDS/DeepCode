@@ -505,6 +505,7 @@ const ZH_CN: Record<string, string> = {
   "settings.connections.keepSavedKey": "留空则保留已保存的密钥",
   "settings.connections.pasteKey": "粘贴 API 密钥",
   "settings.connections.apiKey": "API 密钥",
+  "settings.connections.getApiKey": "获取 API 密钥",
   "settings.connections.writeOnly":
     "只写：已保存的密钥是私有的，绝不会返回给应用界面。如需改为引用环境变量，请在“高级”中设置。",
   "settings.connections.models": "模型",

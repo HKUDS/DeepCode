@@ -64,7 +64,10 @@ export function ProtocolSettings({
               {t("provider.signInAuth", "Sign in with OpenRouter")}
             </option>
           ) : null}
-          <option value="none" disabled={draft.adapter === "anthropic"}>
+          <option
+            value="none"
+            disabled={draft.adapter === "anthropic" || draft.template === "xindu"}
+          >
             {t("provider.noAuth", "No authentication")}
           </option>
         </select>

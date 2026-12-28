@@ -1,4 +1,5 @@
 import {
+  ExternalLink,
   KeyRound,
   Plus,
   Save,
@@ -88,6 +89,10 @@ export function ConnectionSettings({
     ),
   );
   const endpointRequired = Boolean(selectedTemplate?.requiresApiBase);
+  const showXinduKeyLink =
+    editing?.template === "xindu" &&
+    (!editing.apiBase.trim() ||
+      editing.apiBase.trim() === selectedTemplate?.defaultApiBase);
 
   const beginEdit = (connection: ConnectionInfo) => {
     setEditing({
@@ -127,7 +132,7 @@ export function ConnectionSettings({
       template: template.name,
       adapter: template.adapter === "anthropic" ? "anthropic" : "openai_compat",
       apiBase: template.defaultApiBase ?? "",
-      protocol: "auto",
+      protocol: template.name === "xindu" ? "openai_responses" : "auto",
       auth: template.local ? "none" : "api_key",
       compat: {},
       apiKey: "",
@@ -510,6 +515,12 @@ export function ConnectionSettings({
                       : t("settings.connections.apiProvider", "API provider")}
                   </small>
                 </span>
+                {showXinduKeyLink ? (
+                  <a href="https://xindu.xyz" target="_blank" rel="noreferrer">
+                    {t("settings.connections.getApiKey", "Get API Key")}
+                    <ExternalLink size={13} aria-hidden="true" />
+                  </a>
+                ) : null}
               </div>
               <label className={styles.wide}>
                 {t("settings.connections.displayName", "Display name")}

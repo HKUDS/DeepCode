@@ -799,3 +799,44 @@ def test_role_alternation_merges_block_content_instead_of_dropping(first, second
     content = merged[1]["content"]
     assert isinstance(content, list) and len(content) == 2
     assert content[0] == {"type": "text", "text": "look at this"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("protocol", "path", "reply"),
+    [
+        ("openai_responses", "/v1/responses", RESPONSE),
+        ("openai_chat", "/v1/chat/completions", CHAT),
+    ],
+)
+async def test_xindu_uses_selected_protocol_and_its_own_key(
+    tmp_path, monkeypatch, protocol, path, reply
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "unrelated-key")
+    monkeypatch.setenv("XINDU_API_KEY", "gateway-key")
+    config = DeepCodeConfig()
+    config.providers.profiles["xindu"] = ConnectionProfileConfig(
+        template="xindu", protocol=protocol
+    )
+    resolver = ConnectionResolver(
+        config, CredentialStore(tmp_path / "credentials.json")
+    )
+    profile = resolver.execution_profile(
+        ExecutionSelection(connection_id="xindu", model_id="gpt-6.3-astra")
+    )
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json=reply)
+
+    mock_sdk(monkeypatch, handler)
+    provider = resolver.build_provider(profile)
+    try:
+        result = await provider.chat([{"role": "user", "content": "hello"}])
+        assert result.content == "OK"
+        assert [str(request.url) for request in seen] == [f"https://xindu.xyz{path}"]
+        assert seen[0].headers["authorization"] == "Bearer gateway-key"
+        assert json.loads(seen[0].content)["model"] == "gpt-6.3-astra"
+    finally:
+        await provider.aclose()

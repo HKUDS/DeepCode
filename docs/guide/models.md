@@ -6,7 +6,7 @@ and switch between them in the same conversation.
 
 ## Supported providers
 
-DeepCode includes templates for OpenRouter, Requesty, Opper, Forge, Amazon
+DeepCode includes templates for OpenRouter, Requesty, Opper, [Xindu](../PROVIDER_CONNECTIONS.md#xindu), Forge, Amazon
 Bedrock, Anthropic, OpenAI, DeepSeek, Gemini, Zhipu AI, DashScope, MiniMax,
 Ollama and vLLM. Run `deepcode provider list` to see which are ready.
 
