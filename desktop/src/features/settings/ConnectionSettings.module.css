@@ -561,6 +561,10 @@
     grid-template-columns: 1fr;
   }
 
+  .modelFetchRow {
+    flex-wrap: wrap;
+  }
+
   .advanced > div {
     grid-template-columns: 1fr;
   }
