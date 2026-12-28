@@ -226,6 +226,43 @@ def test_loop_cli_returns_failure_for_a_model_reported_blocker(
     assert "Goal blocked" in capsys.readouterr().out
 
 
+class _ApprovalProvider(_Provider):
+    async def chat_with_retry(self, **kwargs: Any):
+        if not self.requests:
+            self.requests.append(kwargs)
+            return LLMResponse(
+                content="",
+                tool_calls=[
+                    ToolCallRequest(
+                        id="needs-approval",
+                        name="bash",
+                        arguments={"command": "rm -rf result"},
+                    )
+                ],
+                finish_reason="tool_calls",
+            )
+        return await super().chat_with_retry(**kwargs)
+
+
+def test_loop_cli_denies_an_approval_nobody_can_answer(monkeypatch, tmp_path, capsys):
+    ws = tmp_path / "proj"
+    ws.mkdir()
+    (ws / "result").mkdir()
+    provider = _ApprovalProvider("complete")
+    _configure(monkeypatch, tmp_path, provider)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+
+    rc = loop_cli.main(
+        ["replace the result", "-w", str(ws), "--trust", "--access", "ask"]
+    )
+
+    assert "denied approval for bash" in capsys.readouterr().err
+    assert (ws / "result").exists()
+    # The Goal goes on after the denial instead of waiting for an answer.
+    assert rc == 0
+    assert len(provider.requests) > 1
+
+
 def test_loop_cli_refuses_untrusted_workspace_without_creating_a_session(
     monkeypatch,
     tmp_path,
