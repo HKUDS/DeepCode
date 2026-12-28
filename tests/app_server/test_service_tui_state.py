@@ -141,3 +141,49 @@ def test_state_commands_report_an_unreadable_service(handler):
 
     assert calls == ["refresh"]
     assert result == "Could not read the current settings: service down"
+
+
+def test_new_conversation_keeps_cli_access_preset_and_drops_session_escalation(
+    tmp_path,
+):
+    from core.domain.execution_security import ExecutionAccessPreset
+
+    async def scenario():
+        async with control_server(tmp_path, session_factory=PausedFactory()) as (
+            control,
+            _,
+        ):
+            files, lease = publish(control)
+            workspace = tmp_path / "workspace"
+            workspace.mkdir()
+            client = None
+            app = None
+            try:
+                client = await asyncio.to_thread(_client, files, workspace)
+                app = await asyncio.to_thread(_app, client, workspace)
+                app._requested_access_preset = ExecutionAccessPreset.READ_ONLY
+                app.goal_controller = SimpleNamespace(close=lambda: None)
+                app.selected_skill_ids = []
+                await asyncio.to_thread(
+                    client.set_access_preset, ExecutionAccessPreset.READ_ONLY
+                )
+                # Escalating the current session via /permissions must not carry
+                # past /new; /new restores the CLI --access preset instead.
+                await asyncio.to_thread(
+                    client.set_access_preset, ExecutionAccessPreset.FULL_ACCESS
+                )
+                await asyncio.to_thread(app.new_conversation)
+                assert (
+                    app.thread_client.access_preset_override
+                    is ExecutionAccessPreset.READ_ONLY
+                )
+                assert app.thread_client.access_summary() == "read only"
+            finally:
+                if app is not None and app._session_activity is not None:
+                    app._session_activity.close()
+                if client is not None:
+                    await client.close()
+                files.clear()
+                lease.close()
+
+    asyncio.run(scenario())

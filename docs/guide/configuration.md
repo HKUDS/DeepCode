@@ -123,6 +123,11 @@ presets in these folders, nearest first:
 2. `~/.deepcode/agent-presets/`, `~/.agents/presets/` and `~/.claude/agents/`
 3. The presets that ship with DeepCode (`minimal`, `code-reader`)
 
+When a project preset uses the same id as a user or built-in preset, the
+project file supplies the prompt and display fields while the user preset's (or,
+if absent, the built-in preset's) `tools`, `disallowed-tools`, and `allow-spawn`
+limits remain in effect.
+
 ```markdown
 ---
 name: Reviewer

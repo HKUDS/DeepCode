@@ -569,6 +569,89 @@ def _pipeline_stages(simple_command: str) -> list[list[str]]:
     return stages
 
 
+def _strip_subshell_parens(
+    tokens: list[str], *, subshell_depth: int
+) -> tuple[list[str], int]:
+    """Drop outer ``(`` / ``)`` grouping around a stage without mangling args."""
+
+    cleaned = list(tokens)
+    while cleaned and cleaned[0].startswith("("):
+        subshell_depth += 1
+        rest = cleaned[0][1:]
+        if rest:
+            cleaned[0] = rest
+        else:
+            cleaned.pop(0)
+    while (
+        subshell_depth > 0
+        and cleaned
+        and cleaned[-1].endswith(")")
+        and "(" not in cleaned[-1]
+    ):
+        subshell_depth -= 1
+        rest = cleaned[-1][:-1]
+        if rest:
+            cleaned[-1] = rest
+        else:
+            cleaned.pop()
+    return cleaned, subshell_depth
+
+
+def _pipelines(command: str) -> list[list[list[str]]]:
+    """Split ``command`` into pipelines of ``|``-separated stages."""
+
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=_CONTROL_CHARS)
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        pipelines: list[list[list[str]]] = []
+        for simple in _simple_commands(command):
+            subshell_depth = 0
+            stages: list[list[str]] = []
+            for stage in _pipeline_stages(simple):
+                cleaned, subshell_depth = _strip_subshell_parens(
+                    stage, subshell_depth=subshell_depth
+                )
+                if cleaned:
+                    stages.append(cleaned)
+            if stages:
+                pipelines.append(stages)
+        return pipelines
+
+    pipelines = []
+    current_pipeline: list[list[str]] = []
+    current_stage: list[str] = []
+    subshell_depth = 0
+    for token in tokens:
+        if token and all(char in _CONTROL_CHARS for char in token):
+            if current_stage:
+                cleaned, subshell_depth = _strip_subshell_parens(
+                    current_stage, subshell_depth=subshell_depth
+                )
+                if cleaned:
+                    current_pipeline.append(cleaned)
+                current_stage = []
+            if token not in {"|", "|&"}:
+                if current_pipeline:
+                    pipelines.append(current_pipeline)
+                current_pipeline = []
+                subshell_depth = 0
+        else:
+            current_stage.append(token)
+    if current_stage:
+        cleaned, subshell_depth = _strip_subshell_parens(
+            current_stage, subshell_depth=subshell_depth
+        )
+        if cleaned:
+            current_pipeline.append(cleaned)
+    if current_pipeline:
+        pipelines.append(current_pipeline)
+    return pipelines
+
+
 def _program(token: str) -> str:
     """The bare program name, without directory or Windows extension."""
 
@@ -595,6 +678,90 @@ def _url_host(url: str) -> str | None:
     return parsed.hostname or None
 
 
+def _stage_fetcher_and_urls(
+    tokens: list[str], *, depth: int
+) -> tuple[str, list[str]] | None:
+    """Return ``(fetcher_program, urls)`` if ``tokens`` runs a fetcher, directly
+    or behind wrappers / ``sh -c``."""
+
+    unwrapped = _unwrap(tokens)
+    if not unwrapped:
+        return None
+    program = _program(unwrapped[0])
+    if program in _FETCHERS:
+        urls = _urls(unwrapped)
+        return (program, urls) if urls else None
+    script = _shell_script(unwrapped)
+    if script is not None and depth < _MAX_SHELL_NESTING:
+        for inner_pipeline in _pipelines(script):
+            for inner_stage in inner_pipeline:
+                hit = _stage_fetcher_and_urls(inner_stage, depth=depth + 1)
+                if hit is not None:
+                    return hit
+    return None
+
+
+def _screen_egress(
+    command: str,
+    *,
+    allowed_domains: tuple[str, ...],
+    blocked_domains: tuple[str, ...],
+    depth: int,
+) -> str | None:
+    if depth > _MAX_SHELL_NESTING:
+        return None
+
+    for stages in _pipelines(command):
+        for index, raw_tokens in enumerate(stages):
+            if not raw_tokens:
+                continue
+            unwrapped = _unwrap(raw_tokens)
+            if not unwrapped:
+                continue
+            script = _shell_script(unwrapped)
+            if script is not None and depth < _MAX_SHELL_NESTING:
+                reason = _screen_egress(
+                    script,
+                    allowed_domains=allowed_domains,
+                    blocked_domains=blocked_domains,
+                    depth=depth + 1,
+                )
+                if reason is not None:
+                    return reason
+
+            fetched = _stage_fetcher_and_urls(raw_tokens, depth=depth)
+            if fetched is None:
+                continue
+            fetcher, urls = fetched
+
+            downstream = stages[index + 1 :]
+            interpreter = None
+            for stage in downstream:
+                down_tokens = _unwrap(stage)
+                if down_tokens and _program(down_tokens[0]) in _INTERPRETERS:
+                    interpreter = _program(down_tokens[0])
+                    break
+            if interpreter is not None and not _remote_script_allowed():
+                return (
+                    f"remote script piped into an interpreter "
+                    f"({fetcher} ... | {interpreter}); "
+                    f"set {_ALLOW_REMOTE_SCRIPT_ENV}=1 to permit this deliberately"
+                )
+
+            for url in urls:
+                host = _url_host(url)
+                if host is None:
+                    continue
+                if not is_domain_allowed(
+                    host,
+                    allowed_domains=allowed_domains,
+                    blocked_domains=blocked_domains,
+                ):
+                    return f"fetch from a host outside the allow-list ({host})"
+
+    return None
+
+
 def screen_egress(
     command: str,
     *,
@@ -611,46 +778,12 @@ def screen_egress(
 
     if not command or not command.strip() or _screens_disabled():
         return None
-
-    for simple in _simple_commands(command):
-        stages = _pipeline_stages(simple)
-        for index, tokens in enumerate(stages):
-            if not tokens:
-                continue
-            if _program(tokens[0]) not in _FETCHERS:
-                continue
-            urls = _urls(tokens)
-            if not urls:
-                continue
-
-            downstream = stages[index + 1 :]
-            interpreter = next(
-                (
-                    _program(stage[0])
-                    for stage in downstream
-                    if stage and _program(stage[0]) in _INTERPRETERS
-                ),
-                None,
-            )
-            if interpreter is not None and not _remote_script_allowed():
-                return (
-                    f"remote script piped into an interpreter "
-                    f"({_program(tokens[0])} ... | {interpreter}); "
-                    f"set {_ALLOW_REMOTE_SCRIPT_ENV}=1 to permit this deliberately"
-                )
-
-            for url in urls:
-                host = _url_host(url)
-                if host is None:
-                    continue
-                if not is_domain_allowed(
-                    host,
-                    allowed_domains=allowed_domains,
-                    blocked_domains=blocked_domains,
-                ):
-                    return f"fetch from a host outside the allow-list ({host})"
-
-    return None
+    return _screen_egress(
+        command,
+        allowed_domains=allowed_domains,
+        blocked_domains=blocked_domains,
+        depth=0,
+    )
 
 
 def _is_index_host(host: str, allowed_indexes: frozenset[str]) -> bool:
@@ -728,28 +861,34 @@ def find_confusables(
     return sorted(hits)
 
 
-def screen_install(
+def _screen_install(
     command: str,
     *,
-    known_packages: frozenset[str] | tuple[str, ...] | set[str] = (),
-    allowed_indexes: frozenset[str] = _DEFAULT_TRUSTED_INDEXES,
+    universe: frozenset[str],
+    allowed_indexes: frozenset[str],
+    depth: int,
 ) -> str | None:
-    """Flag installs from a non-canonical index or a confusable package name.
-
-    ``known_packages`` should be the project's declared dependencies; the
-    module's short built-in list is unioned in so a fresh checkout still gets
-    the obvious cases.
-    """
-
-    if not command or not command.strip() or _screens_disabled():
+    if depth > _MAX_SHELL_NESTING:
         return None
 
-    universe = frozenset(known_packages) | _POPULAR_PACKAGES
-
-    for simple in _simple_commands(command):
-        for tokens in _pipeline_stages(simple):
+    for stages in _pipelines(command):
+        for raw_tokens in stages:
+            tokens = _unwrap(raw_tokens)
             if not tokens:
                 continue
+            script = _shell_script(tokens)
+            if script is not None:
+                if depth < _MAX_SHELL_NESTING:
+                    reason = _screen_install(
+                        script,
+                        universe=universe,
+                        allowed_indexes=allowed_indexes,
+                        depth=depth + 1,
+                    )
+                    if reason is not None:
+                        return reason
+                continue
+
             program = _program(tokens[0])
             args = tokens[1:]
 
@@ -805,6 +944,31 @@ def screen_install(
                     )
 
     return None
+
+
+def screen_install(
+    command: str,
+    *,
+    known_packages: frozenset[str] | tuple[str, ...] | set[str] = (),
+    allowed_indexes: frozenset[str] = _DEFAULT_TRUSTED_INDEXES,
+) -> str | None:
+    """Flag installs from a non-canonical index or a confusable package name.
+
+    ``known_packages`` should be the project's declared dependencies; the
+    module's short built-in list is unioned in so a fresh checkout still gets
+    the obvious cases.
+    """
+
+    if not command or not command.strip() or _screens_disabled():
+        return None
+
+    universe = frozenset(known_packages) | _POPULAR_PACKAGES
+    return _screen_install(
+        command,
+        universe=universe,
+        allowed_indexes=allowed_indexes,
+        depth=0,
+    )
 
 
 # --------------------------------------------------------------------------

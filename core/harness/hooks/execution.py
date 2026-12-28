@@ -321,7 +321,7 @@ _REJECT_DISCONTINUE_EVENTS = frozenset({"PreToolUse", "PermissionRequest"})
 def parse_handler_output(event_name: str, result: CommandResult) -> HandlerDecision:
     """Apply the exit-code protocol + stdout-JSON decision for one handler run."""
     if result.error is not None:
-        return HandlerDecision(status="failed", error=result.error)
+        return HandlerDecision(status="failed", error=f"{event_name} {result.error}")
 
     if result.exit_code == 2:
         reason = _trimmed_reason(result.stderr)
@@ -343,11 +343,17 @@ def parse_handler_output(event_name: str, result: CommandResult) -> HandlerDecis
 
     if result.exit_code != 0:
         code = result.exit_code
-        msg = (
-            "hook exited without a status code"
+        base = (
+            f"{event_name} hook exited without a status code"
             if code is None
-            else f"hook exited with code {code}"
+            else f"{event_name} hook exited with code {code}"
         )
+        stderr_detail = _trimmed_reason(result.stderr)
+        if stderr_detail:
+            compact = " ".join(stderr_detail.splitlines())[:200]
+            msg = f"{base}: {compact}"
+        else:
+            msg = base
         return HandlerDecision(status="failed", error=msg)
 
     # exit 0: decode stdout, if any.

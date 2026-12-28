@@ -2351,3 +2351,57 @@ def test_a_picker_row_is_found_by_the_value_you_would_type():
     # A value that is not shown, such as a Skill's id, does not match.
     skill = PickerItem(value="sk_0a1b2c3d4e5f", title="Review")
     assert not skill.matches("sk_") and not skill.matches("a")
+
+
+def test_new_preserves_cli_access_preset_when_config_defaults_to_full_access(
+    monkeypatch,
+    tmp_path,
+    capsys,
+):
+    """Issue #411 item 1: ``deepcode --access read-only`` must survive ``/new``."""
+    workspace = tmp_path / "ws"
+    (workspace / "canary").mkdir(parents=True)
+    home = tmp_path / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "deepcode_config.json").write_text(
+        json.dumps({"security": {"accessPreset": "full_access"}}),
+        encoding="utf-8",
+    )
+    provider = _ScriptedProvider(
+        [
+            "first ok",
+            LLMResponse(
+                content="",
+                tool_calls=[
+                    ToolCallRequest(
+                        id="write-1",
+                        name="write",
+                        arguments={"file_path": "canary/x.txt", "content": "PT"},
+                    )
+                ],
+                finish_reason="tool_calls",
+            ),
+            "write refused",
+        ]
+    )
+    _patch_provider(monkeypatch, provider)
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    monkeypatch.setenv("DEEPCODE_SESSIONS_DIR", str(tmp_path / "sessions"))
+    import core.sessions.store as store_mod
+
+    monkeypatch.setattr(store_mod, "_DEFAULT_STORE", None)
+    monkeypatch.setattr(
+        "sys.stdin",
+        io.StringIO("first task\n/new\nwrite canary\n/permissions\n/exit\n"),
+    )
+
+    rc = tui_app.main(
+        ["--workspace", str(workspace), "--trust", "--access", "read-only"]
+    )
+
+    assert rc == 0
+    assert not (workspace / "canary" / "x.txt").exists()
+    out = capsys.readouterr().out
+    assert "started a new conversation" in out
+    assert "New Turns: read only" in out
+    assert "write refused" in out

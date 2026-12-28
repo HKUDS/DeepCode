@@ -818,6 +818,17 @@ class AgentSession:
             logger.exception("start hook failed")
             return None
 
+    def _emit_hook_warnings(self, outcome: Any) -> Any:
+        for warning in getattr(outcome, "warnings", ()) or ():
+            self._emit(ErrorEvent(message=warning, warning=True))
+        return outcome
+
+    def _wrap_hook_warnings(self, fn: Callable[..., Awaitable[Any]]):
+        async def wrapped(*args: Any, **kwargs: Any) -> Any:
+            return self._emit_hook_warnings(await fn(*args, **kwargs))
+
+        return wrapped
+
     async def _run_end_hook(self, reason: str = "other") -> None:
         """Run SessionEnd hooks when the session itself terminates.
 
@@ -836,7 +847,9 @@ class AgentSession:
                 return
             try:
                 if self._agent_context is None and engine.has_event("SessionEnd"):
-                    await engine.run_session_end(reason=reason)
+                    self._emit_hook_warnings(
+                        await engine.run_session_end(reason=reason)
+                    )
             except Exception:  # noqa: BLE001 - hooks never crash a shutdown
                 logger.exception("session end hook failed")
             finally:
@@ -861,12 +874,15 @@ class AgentSession:
             self._session_started = True
             out = await self._run_start_hook()
             if out is not None:
+                self._emit_hook_warnings(out)
                 hook_contexts.extend(out.additional_contexts)
                 if out.block:
                     return out.block_reason or "Session blocked by a start hook."
         if engine.has_event("UserPromptSubmit"):
             try:
-                out = await engine.run_user_prompt_submit(text)
+                out = self._emit_hook_warnings(
+                    await engine.run_user_prompt_submit(text)
+                )
             except Exception:
                 logger.exception("UserPromptSubmit hook failed")
                 return None
@@ -1034,23 +1050,35 @@ class AgentSession:
         pre_compact_hook = post_compact_hook = None
         if self._hooks_engine is not None:
             if self._hooks_engine.has_event("PreToolUse"):
-                pre_tool_hook = self._hooks_engine.run_pre_tool_use
+                pre_tool_hook = self._wrap_hook_warnings(
+                    self._hooks_engine.run_pre_tool_use
+                )
             if self._hooks_engine.has_event("PostToolUse"):
-                post_tool_hook = self._hooks_engine.run_post_tool_use
+                post_tool_hook = self._wrap_hook_warnings(
+                    self._hooks_engine.run_post_tool_use
+                )
             if self._hooks_engine.has_event("PermissionRequest"):
-                permission_request_hook = self._hooks_engine.run_permission_request
+                permission_request_hook = self._wrap_hook_warnings(
+                    self._hooks_engine.run_permission_request
+                )
             if self._hooks_engine.has_event("PreCompact"):
-                pre_compact_hook = self._hooks_engine.run_pre_compact
+                pre_compact_hook = self._wrap_hook_warnings(
+                    self._hooks_engine.run_pre_compact
+                )
             if self._hooks_engine.has_event("PostCompact"):
-                post_compact_hook = self._hooks_engine.run_post_compact
+                post_compact_hook = self._wrap_hook_warnings(
+                    self._hooks_engine.run_post_compact
+                )
             if self._agent_context is not None:
                 if self._hooks_engine.has_event("SubagentStop"):
                     agent_id, agent_type = self._agent_context
-                    stop_hook = partial(
-                        self._hooks_engine.run_subagent_stop, agent_id, agent_type
+                    stop_hook = self._wrap_hook_warnings(
+                        partial(
+                            self._hooks_engine.run_subagent_stop, agent_id, agent_type
+                        )
                     )
             elif self._hooks_engine.has_event("Stop"):
-                stop_hook = self._hooks_engine.run_stop
+                stop_hook = self._wrap_hook_warnings(self._hooks_engine.run_stop)
 
         if stop_hook is not None or self._closure_callback is not None:
             external_stop_hook = stop_hook

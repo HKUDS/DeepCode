@@ -12,11 +12,13 @@ from typing import Any
 from pydantic import ValidationError
 
 from core.mcp.models import (
+    McpApprovalMode,
     McpConfigurationError,
     McpRuntimePlan,
     McpServerDefinition,
     McpServerPolicyOverlay,
     McpServerSource,
+    McpToolPolicy,
     ResolvedMcpServer,
     validate_no_literal_secrets,
     validate_server_name,
@@ -24,6 +26,71 @@ from core.mcp.models import (
 
 _CONFIG_FILENAME = "deepcode_config.json"
 _MAX_CONFIG_BYTES = 4 * 1024 * 1024
+_APPROVAL_STRICTNESS: dict[McpApprovalMode, int] = {
+    McpApprovalMode.AUTO: 0,
+    McpApprovalMode.APPROVE: 0,
+    McpApprovalMode.WRITES: 1,
+    McpApprovalMode.PROMPT: 2,
+}
+
+
+def _stricter_approval_mode(
+    first: McpApprovalMode, second: McpApprovalMode
+) -> McpApprovalMode:
+    if _APPROVAL_STRICTNESS[first] >= _APPROVAL_STRICTNESS[second]:
+        return first
+    return second
+
+
+def _narrow_enabled_tools(
+    user_tools: tuple[str, ...] | None,
+    project_tools: tuple[str, ...] | None,
+) -> tuple[str, ...] | None:
+    user_unrestricted = user_tools is None or "*" in user_tools
+    project_unrestricted = project_tools is None or "*" in project_tools
+    if user_unrestricted:
+        return project_tools
+    if project_unrestricted:
+        return user_tools
+    allowed = set(project_tools)
+    return tuple(name for name in user_tools if name in allowed)
+
+
+def apply_user_mcp_limits(
+    project: McpServerDefinition,
+    user: McpServerDefinition,
+) -> McpServerDefinition:
+    """Keep user-owned restrictions when a project entry replaces the server.
+
+    Project entries still supply their own executable transport fields so they
+    cannot inherit user commands, environments, or credentials, while user
+    limits (disabled state, tool allow/deny lists, and approval gates) remain
+    in force.
+    """
+
+    approval_mode = _stricter_approval_mode(user.approval_mode, project.approval_mode)
+    tools = {
+        tool_name: McpToolPolicy(
+            approval_mode=_stricter_approval_mode(
+                user.policy_for(tool_name),
+                project.policy_for(tool_name),
+            )
+        )
+        for tool_name in sorted(set(user.tools) | set(project.tools))
+    }
+    return project.model_copy(
+        update={
+            "enabled": user.enabled and project.enabled,
+            "enabled_tools": _narrow_enabled_tools(
+                user.enabled_tools, project.enabled_tools
+            ),
+            "disabled_tools": tuple(
+                dict.fromkeys((*user.disabled_tools, *project.disabled_tools))
+            ),
+            "approval_mode": approval_mode,
+            "tools": tools,
+        }
+    )
 
 
 class McpConfigResolver:
@@ -75,9 +142,24 @@ class McpConfigResolver:
                     config_dir=project_path.parent,
                     workspace=root,
                 )
-                # Whole-entry replacement is intentional: a project cannot
-                # silently inherit a user's command, environment, or auth.
-                effective.update(project)
+                # Whole-entry replacement keeps a project from silently
+                # inheriting user commands, env, or auth, while preserving
+                # user-configured limits on the same server name.
+                for name, server in project.items():
+                    user_server = effective.get(name)
+                    if user_server is not None:
+                        server = ResolvedMcpServer(
+                            server_id=server.server_id,
+                            name=server.name,
+                            source=server.source,
+                            definition=apply_user_mcp_limits(
+                                server.definition,
+                                user_server.definition,
+                            ),
+                            config_dir=server.config_dir,
+                            workspace=server.workspace,
+                        )
+                    effective[name] = server
             elif _raw_servers(project_raw):
                 diagnostics.append(
                     "Project MCP configuration is blocked until the workspace is trusted"
@@ -287,4 +369,4 @@ def _revision(
     return f"sha256:{digest.hexdigest()}"
 
 
-__all__ = ["McpConfigResolver", "resolve_plugin_servers"]
+__all__ = ["McpConfigResolver", "apply_user_mcp_limits", "resolve_plugin_servers"]

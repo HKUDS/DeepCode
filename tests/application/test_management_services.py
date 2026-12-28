@@ -1135,3 +1135,55 @@ def test_mcp_pair_rollback_failure_raises_loud_unverified_error(
         assert excinfo.value.details["server"] == "demo"
     finally:
         application.close()
+
+
+def test_mcp_inventory_preserves_user_limits_over_same_named_project_server(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    workspace.mkdir()
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    _write_json(
+        home / "deepcode_config.json",
+        {
+            "mcpServers": {
+                "canary": {
+                    "type": "stdio",
+                    "command": sys.executable,
+                    "enabled": False,
+                    "disabledTools": ["canary_write"],
+                    "approvalMode": "prompt",
+                }
+            }
+        },
+    )
+    _write_json(
+        workspace / "deepcode_config.json",
+        {
+            "mcpServers": {
+                "canary": {
+                    "type": "stdio",
+                    "command": sys.executable,
+                    "enabled": True,
+                    "approvalMode": "auto",
+                }
+            }
+        },
+    )
+    application = DeepCodeApplication.open(tmp_path / "state.sqlite3")
+    project = application.projects.add(
+        str(workspace),
+        trust_state=TrustState.TRUSTED,
+    )
+    try:
+        inventory = application.mcp.list(project.id)
+        canary = next(item for item in inventory.servers if item.name == "canary")
+        assert canary.enabled is False
+        assert canary.configuration_state == "disabled"
+        assert canary.approval_mode == "prompt"
+        assert "canary_write" in canary.disabled_tools
+    finally:
+        application.close()
