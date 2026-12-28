@@ -4,6 +4,11 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-28 · 对话中显示模型拒绝请求的原因
+
+- 通过 OpenAI Responses API 调用的模型拒绝请求时，DeepCode 现在会显示模型给出的
+  解释，避免把拒绝消息当成空回复反复重试。流式和非流式调用都支持这一行为。
+
 ## 2026-12-26 · 改文件时保留原来的换行符
 
 - **没改到的行保持原样。** `edit` 读文件时会转换换行符，写回时又用系统自己的换行符。
