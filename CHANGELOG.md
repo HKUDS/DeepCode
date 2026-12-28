@@ -5,13 +5,28 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
-## 2026-12-28 · Model lists follow the active API key
+## 2026-12-29 · Model lists follow the active API key
 
 - **Switching keys refreshes the model list.** DeepCode no longer reuses the
   previous key's catalog. A provider error returned with HTTP 200 no longer
   replaces the last good list with partial results.
 - **Xindu** is available under **Settings → Models → Add provider** and as
   a [CLI connection template](docs/PROVIDER_CONNECTIONS.md#xindu).
+
+## 2026-12-28 · Scripted Goals no longer wait forever
+
+- **Without a terminal, `loop` denies the approval and goes on.** In Ask mode a
+  scripted `deepcode loop` stopped at the first tool call that needed approval
+  and waited forever. It now denies the call and says so on stderr, like
+  `deepcode exec`. In a terminal nothing changes. (#445)
+
+## 2026-12-27 · The context window your vLLM server really has
+
+- **The size a vLLM server reports is used.** vLLM's model list gives the
+  context window only as `max_model_len`, which DeepCode did not read. It
+  guessed 128,000 tokens or more instead, so a long Session could outgrow a
+  server started with 16,384 before DeepCode compacted it. This applies when
+  DeepCode reads the model list from the server. (#446)
 
 ## 2026-12-26 · Edits keep a file's line endings
 

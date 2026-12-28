@@ -25,6 +25,7 @@ from rich.console import Console
 
 from cli.tui import theme
 
+from cli.exec_cli import deny_unanswerable_approval
 from cli.execution_options import (
     add_access_preset_argument,
     add_reasoning_effort_argument,
@@ -88,6 +89,9 @@ def _run(args: argparse.Namespace) -> int:
             highlight=False,
         )
 
+    # With a terminal the approval can still be answered from another client.
+    decide_approval = None if sys.stdin.isatty() else deny_unanswerable_approval
+
     try:
         if resuming:
             result = asyncio.run(
@@ -105,6 +109,7 @@ def _run(args: argparse.Namespace) -> int:
                     ),
                     on_progress=on_progress,
                     on_event=renderer.on_event,
+                    decide_approval=decide_approval,
                 )
             )
         else:
@@ -127,6 +132,7 @@ def _run(args: argparse.Namespace) -> int:
                     ),
                     on_progress=on_progress,
                     on_event=renderer.on_event,
+                    decide_approval=decide_approval,
                 )
             )
     except ApplicationError as exc:

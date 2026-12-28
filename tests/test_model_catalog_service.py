@@ -188,13 +188,64 @@ def test_catalog_fetch_follows_redirects_only_on_the_same_origin(
     ]
 
 
+def test_catalog_reads_the_served_window_from_vllm_max_model_len(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # vLLM's /v1/models reports the window it was started with only as
+    # max_model_len; ignoring it falls back to a generic 128k+ guess.
+    config = DeepCodeConfig.model_validate(
+        {
+            "providers": {
+                "profiles": {
+                    "local-vllm": {
+                        "template": "vllm",
+                        "apiBase": "http://127.0.0.1:8000/v1",
+                        "auth": "none",
+                    }
+                }
+            }
+        }
+    )
+    connection = ConnectionResolver(
+        config, CredentialStore(tmp_path / "credentials.json")
+    ).resolve_connection("local-vllm")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "object": "list",
+                "data": [
+                    {
+                        "id": "Qwen/Qwen2.5-7B-Instruct",
+                        "object": "model",
+                        "owned_by": "vllm",
+                        "max_model_len": 16384,
+                    }
+                ],
+            },
+        )
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        "core.providers.catalog_service.httpx.Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+
+    (model,) = ModelCatalogService(tmp_path / "cache.json").probe(connection)
+
+    assert model.id == "Qwen/Qwen2.5-7B-Instruct"
+    assert model.context_window == 16384
+
+
 def test_catalog_error_envelope_does_not_replace_last_good_models(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection = _connection(tmp_path)
     service = ModelCatalogService(tmp_path / "cache.json")
-    payload = {"data": [{"id": "working"}], "error": None}
+    payload = {"data": [{"id": "working", "max_model_len": 16384}], "error": None}
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=payload)
@@ -212,7 +263,13 @@ def test_catalog_error_envelope_does_not_replace_last_good_models(
     result = service.test_connection(connection)
     assert not result["ok"]
     assert "catalog-test-secret" not in result["error"]
-    assert [model.id for model in service.list_models(connection).models] == ["working"]
+    (cached,) = service.list_models(connection).models
+    assert cached.id == "working"
+    assert cached.context_window == 16384
+
+    rotated = replace(connection, api_key="new-key")
+    assert service.list_models(rotated).source == "fallback"
+    assert service.cached_model(rotated, "working") is None
 
     payload["data"] = []
     with pytest.raises(ValueError, match="model catalog"):

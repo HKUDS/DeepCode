@@ -42,14 +42,18 @@ An open-source coding agent that edits code, runs tests and resumes interrupted 
 
 ## 📰 News
 
+- **2026-12-28** ⏳ **Scripts that no longer hang** — In Ask mode, `deepcode loop` run from a script stopped at the first step that needed your approval and waited forever. It now denies that step, tells you so and carries on with the Goal. ([#445](https://github.com/HKUDS/DeepCode/pull/445))
+
+- **2026-12-27** 📏 **The real context size of your vLLM server** — DeepCode did not read the size vLLM reports and assumed a much larger one, so a long Session could run past the limit. When it gets the model list from your server, it now uses the size given there. ([#446](https://github.com/HKUDS/DeepCode/pull/446))
+
 - **2026-12-26** 📄 **Edits that leave line endings alone** — On macOS and Linux, changing one line of a file with Windows line endings rewrote every other line too, so the whole file showed up in the diff. Now only the lines you asked to change are different. ([#442](https://github.com/HKUDS/DeepCode/pull/442))
+
+<details>
+<summary>Earlier news</summary>
 
 - **2026-12-25** 🎯 **No guessing which line to edit** — When the text to replace was in a file twice, DeepCode could pick one of them on its own and lose its indentation. It now asks the model for more surrounding text, so the edit lands in the right place. ([#441](https://github.com/HKUDS/DeepCode/pull/441))
 
 - **2026-12-24** 🔑 **Claude works on a fresh install again** — A new install gets version 2 of the `anthropic` package, which rejected the way DeepCode passed your API key, so every request to Claude failed before it was sent. DeepCode now passes only the key, and requests go out as before. ([#443](https://github.com/HKUDS/DeepCode/pull/443))
-
-<details>
-<summary>Earlier news</summary>
 
 - **2026-12-23** 🧩 **Skills reach Claude on OpenRouter** — With a Claude model on OpenRouter, Requesty or Opper, the Skill you picked could be left out of the request. DeepCode now sends it along with your message. ([#415](https://github.com/HKUDS/DeepCode/pull/415))
 
