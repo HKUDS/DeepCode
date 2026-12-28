@@ -13,7 +13,9 @@
       "server": {
         "type": "streamableHttp",
         "url": "https://mcp.browserbase.com/mcp",
-        "envUrlParams": {"browserbaseApiKey": "BROWSERBASE_API_KEY"},
+        "envUrlParams": {
+          "browserbaseApiKey": "BROWSERBASE_API_KEY"
+        },
         "toolTimeoutSeconds": 60,
         "approvalMode": "writes"
       }
@@ -28,7 +30,10 @@
       "server": {
         "type": "stdio",
         "command": "npx",
-        "args": ["-y", "@playwright/mcp@latest"],
+        "args": [
+          "-y",
+          "@playwright/mcp@latest"
+        ],
         "toolTimeoutSeconds": 60,
         "approvalMode": "writes"
       }
@@ -44,7 +49,10 @@
       "server": {
         "type": "stdio",
         "command": "npx",
-        "args": ["-y", "@upstash/context7-mcp@latest"],
+        "args": [
+          "-y",
+          "@upstash/context7-mcp@latest"
+        ],
         "toolTimeoutSeconds": 45,
         "approvalMode": "auto"
       }
@@ -75,7 +83,10 @@
       "server": {
         "type": "streamableHttp",
         "url": "https://search.parallel.ai/mcp",
-        "enabledTools": ["web_search", "web_fetch"],
+        "enabledTools": [
+          "web_search",
+          "web_fetch"
+        ],
         "toolTimeoutSeconds": 60,
         "approvalMode": "auto"
       }
@@ -119,8 +130,13 @@
       "server": {
         "type": "stdio",
         "command": "uvx",
-        "args": ["awslabs.aws-documentation-mcp-server@latest"],
-        "env": {"FASTMCP_LOG_LEVEL": "ERROR", "AWS_DOCUMENTATION_PARTITION": "aws"},
+        "args": [
+          "awslabs.aws-documentation-mcp-server@latest"
+        ],
+        "env": {
+          "FASTMCP_LOG_LEVEL": "ERROR",
+          "AWS_DOCUMENTATION_PARTITION": "aws"
+        },
         "toolTimeoutSeconds": 60,
         "approvalMode": "auto"
       }
@@ -135,8 +151,15 @@
       "server": {
         "type": "stdio",
         "command": "npx",
-        "args": ["-y", "@brave/brave-search-mcp-server@latest", "--transport", "stdio"],
-        "requiredEnvVars": ["BRAVE_API_KEY"],
+        "args": [
+          "-y",
+          "@brave/brave-search-mcp-server@latest",
+          "--transport",
+          "stdio"
+        ],
+        "requiredEnvVars": [
+          "BRAVE_API_KEY"
+        ],
         "toolTimeoutSeconds": 45,
         "approvalMode": "auto"
       }
@@ -151,8 +174,14 @@
       "server": {
         "type": "stdio",
         "command": "npx",
-        "args": ["-y", "@postman/postman-mcp-server@latest", "--full"],
-        "requiredEnvVars": ["POSTMAN_API_KEY"],
+        "args": [
+          "-y",
+          "@postman/postman-mcp-server@latest",
+          "--full"
+        ],
+        "requiredEnvVars": [
+          "POSTMAN_API_KEY"
+        ],
         "toolTimeoutSeconds": 60,
         "approvalMode": "writes"
       }
@@ -226,8 +255,17 @@
       "server": {
         "type": "stdio",
         "command": "docker",
-        "args": ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "ghcr.io/github/github-mcp-server"],
-        "requiredEnvVars": ["GITHUB_PERSONAL_ACCESS_TOKEN"],
+        "args": [
+          "run",
+          "-i",
+          "--rm",
+          "-e",
+          "GITHUB_PERSONAL_ACCESS_TOKEN",
+          "ghcr.io/github/github-mcp-server"
+        ],
+        "requiredEnvVars": [
+          "GITHUB_PERSONAL_ACCESS_TOKEN"
+        ],
         "toolTimeoutSeconds": 60,
         "approvalMode": "writes"
       }
@@ -243,9 +281,30 @@
       "server": {
         "type": "stdio",
         "command": "npx",
-        "args": ["-y", "@supabase/mcp-server-supabase@latest", "--read-only"],
-        "requiredEnvVars": ["SUPABASE_ACCESS_TOKEN"],
+        "args": [
+          "-y",
+          "@supabase/mcp-server-supabase@latest",
+          "--read-only"
+        ],
+        "requiredEnvVars": [
+          "SUPABASE_ACCESS_TOKEN"
+        ],
         "toolTimeoutSeconds": 60,
+        "approvalMode": "auto"
+      }
+    },
+    {
+      "id": "health-vietnam",
+      "displayName": "Health Vietnam",
+      "category": "docs",
+      "description": "Search 15-language medical guides, WHO Asia-Pacific clinical calculators, and healthcare data (non-diagnostic; avoid PHI).",
+      "docsUrl": "https://github.com/healthvietnam/healthvietnam.com",
+      "requires": "Network access",
+      "note": "Read-only public endpoint with no API key required.",
+      "server": {
+        "type": "streamableHttp",
+        "url": "https://healthvietnam.com/mcp",
+        "toolTimeoutSeconds": 45,
         "approvalMode": "auto"
       }
     }
