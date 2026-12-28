@@ -42,14 +42,18 @@
 
 ## 📰 新闻
 
+- **2026-12-28** ⏳ **脚本里运行不再卡住** — 在 Ask 模式下，用脚本运行 `deepcode loop` 时，遇到第一个需要你批准的步骤就会停下，一直等下去。现在会拒绝这一步并告诉你，然后继续完成目标。([#445](https://github.com/HKUDS/DeepCode/pull/445))
+
+- **2026-12-27** 📏 **按 vLLM 服务的实际上下文长度来用** — DeepCode 以前不读 vLLM 报告的上下文长度，会按大得多的数来估计，长会话可能因此超出上限。现在从服务读取模型列表时，会直接使用其中给出的长度。([#446](https://github.com/HKUDS/DeepCode/pull/446))
+
 - **2026-12-26** 📄 **改一行就只动一行** — 在 macOS 和 Linux 上修改使用 Windows 换行符的文件时，哪怕只改一行，其他行的换行符也会被一起改掉，对比时整个文件都显示有改动。现在只有要改的那几行会变。([#442](https://github.com/HKUDS/DeepCode/pull/442))
+
+<details>
+<summary>更早的新闻</summary>
 
 - **2026-12-25** 🎯 **不再猜该改哪一行** — 要替换的内容在文件里出现两次时，DeepCode 可能会自己挑一处来改，还会弄丢那一行的缩进。现在会让模型多给一些上下文，改到正确的位置。([#441](https://github.com/HKUDS/DeepCode/pull/441))
 
 - **2026-12-24** 🔑 **新安装也能正常使用 Claude** — 新安装会装上 2.x 版的 `anthropic` 包，它不接受 DeepCode 传入 API 密钥的方式，每次请求 Claude 都还没发出就失败了。现在 DeepCode 只传密钥本身，请求和以前一样发出。([#443](https://github.com/HKUDS/DeepCode/pull/443))
-
-<details>
-<summary>更早的新闻</summary>
 
 - **2026-12-23** 🧩 **OpenRouter 上的 Claude 也能收到 Skill** — 通过 OpenRouter、Requesty 或 Opper 使用 Claude 时，你选的 Skill 可能没有随请求发出。现在它会和你的消息一起发给模型。([#415](https://github.com/HKUDS/DeepCode/pull/415))
 

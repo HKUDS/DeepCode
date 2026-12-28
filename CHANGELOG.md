@@ -5,6 +5,21 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-28 · Scripted Goals no longer wait forever
+
+- **Without a terminal, `loop` denies the approval and goes on.** In Ask mode a
+  scripted `deepcode loop` stopped at the first tool call that needed approval
+  and waited forever. It now denies the call and says so on stderr, like
+  `deepcode exec`. In a terminal nothing changes. (#445)
+
+## 2026-12-27 · The context window your vLLM server really has
+
+- **The size a vLLM server reports is used.** vLLM's model list gives the
+  context window only as `max_model_len`, which DeepCode did not read. It
+  guessed 128,000 tokens or more instead, so a long Session could outgrow a
+  server started with 16,384 before DeepCode compacted it. This applies when
+  DeepCode reads the model list from the server. (#446)
+
 ## 2026-12-26 · Edits keep a file's line endings
 
 - **Lines outside the edit stay as they are.** `edit` read a file with its line
@@ -32,10 +47,6 @@ Released versions are named in the entry title; the version on PyPI is
   every request with an Anthropic API key failed before it was sent. DeepCode
   now passes only the key. It still sends it as `x-api-key`, which gateways may
   read, and keeps the API version that accepts a `temperature`. (#443)
-- **Without a terminal, `loop` denies the approval and goes on.** In Ask mode a
-  scripted `deepcode loop` stopped at the first tool call that needed approval
-  and waited forever. It now denies the call and says so on stderr, like
-  `deepcode exec`. In a terminal nothing changes. (#444)
 
 ## 2026-12-23 · Skills and context reach Claude through gateways
 
