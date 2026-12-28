@@ -457,6 +457,8 @@ def _parse_model(value: dict[str, Any]) -> CatalogModel | None:
     context = (
         value.get("context_length")
         or value.get("context_window")
+        # vLLM's /v1/models publishes the served window only as max_model_len.
+        or value.get("max_model_len")
         or value.get("max_input_tokens")
         or fallback.context_window
     )

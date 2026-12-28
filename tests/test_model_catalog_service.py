@@ -186,3 +186,54 @@ def test_catalog_fetch_follows_redirects_only_on_the_same_origin(
         "https://api.example.com/v1/models",
         "https://api.example.com/v1/models/",
     ]
+
+
+def test_catalog_reads_the_served_window_from_vllm_max_model_len(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # vLLM's /v1/models reports the window it was started with only as
+    # max_model_len; ignoring it falls back to a generic 128k+ guess.
+    config = DeepCodeConfig.model_validate(
+        {
+            "providers": {
+                "profiles": {
+                    "local-vllm": {
+                        "template": "vllm",
+                        "apiBase": "http://127.0.0.1:8000/v1",
+                        "auth": "none",
+                    }
+                }
+            }
+        }
+    )
+    connection = ConnectionResolver(
+        config, CredentialStore(tmp_path / "credentials.json")
+    ).resolve_connection("local-vllm")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "object": "list",
+                "data": [
+                    {
+                        "id": "Qwen/Qwen2.5-7B-Instruct",
+                        "object": "model",
+                        "owned_by": "vllm",
+                        "max_model_len": 16384,
+                    }
+                ],
+            },
+        )
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        "core.providers.catalog_service.httpx.Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+
+    (model,) = ModelCatalogService(tmp_path / "cache.json").probe(connection)
+
+    assert model.id == "Qwen/Qwen2.5-7B-Instruct"
+    assert model.context_window == 16384
