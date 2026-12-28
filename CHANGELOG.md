@@ -5,6 +5,12 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-28 · Model refusals appear in the conversation
+
+- When a model declines a request through the OpenAI Responses API, DeepCode
+  now shows the explanation instead of retrying an apparently empty reply.
+  This works with streaming on or off.
+
 ## 2026-12-26 · Edits keep a file's line endings
 
 - **Lines outside the edit stay as they are.** `edit` read a file with its line
