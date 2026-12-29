@@ -26,6 +26,10 @@ Use `/goal show` to see progress. If you need a break, enter `/goal pause`;
 use `/goal resume` when you want to continue. To change the objective, enter
 `/goal edit` followed by the updated instructions.
 
+In Desktop and Web, `/goal` with your objective opens the Goal form with it filled
+in, and `/goal pause` and `/goal resume` work as well. The other actions are
+buttons on the Goal card above the message box.
+
 If your objective starts with the name of a Goal command, write `/goal set`
 before it, for example `/goal set clear out the unused feature flags`. Text
 after a command that takes no argument, such as `clear`, is also treated as a
@@ -119,7 +123,7 @@ use one. Checks run whatever `goal.completionVerifier` is set to.
 ### A verifier
 
 Set `goal.completionVerifier` in your [configuration](configuration.md), or
-in Desktop under **Settings → General → Goal completion checks**:
+in Desktop under **Settings → General → Before a Goal is recorded complete**:
 
 - `"rule"` turns the claim back while the latest check failed or nothing was
   done in that Turn. It reads a command's exit code, which for a pipeline is

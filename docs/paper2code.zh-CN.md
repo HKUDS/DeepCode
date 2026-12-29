@@ -12,10 +12,9 @@ English: [paper2code.md](paper2code.md).
 Paper2Code 在 Desktop 和 Web 客户端中运行：
 
 1. 启动 `deepcode desktop` 或 `deepcode web`，打开一个已信任的项目。
-2. 点击会话标题栏的 **Paper**（中文界面为"论文"），或在输入框输入 `/paper`，新建一个 Paper2Code 会话。
-3. 添加来源：文档、URL、代码仓库或文字需求。
-4. 工作流请你审阅计划时进行确认，然后查看各阶段进度。生成的文件和产物显示在
-   右侧检查器里。
+2. 打开会话标题旁的菜单，选**新建论文转代码会话**，或在输入框输入 `/paper`。
+3. 给它一个文件、网址、代码仓库或一段文字描述，点**开始**。
+4. 它请你看计划时确认一下，然后就能看到做到了哪一步。生成的文件显示在右侧面板里。
 
 原来运行旧 Paper2Code 脚本的 `deepcode test` 命令已经移除。工作流的运行时设计见
 [P5 Paper2Code architecture](P5_PAPER2CODE_ARCHITECTURE.md)。

@@ -86,7 +86,8 @@ stopped before sending it again. See [Troubleshooting](troubleshooting.md).
 | Change transcript detail | Transcript detail menu | `/transcript` or `Ctrl+O` |
 | Rename or delete a Session | Session menu | `/rename <title>` · `/delete <id>` |
 
-Archiving hides a Session without deleting its history. Permanent deletion
+Archiving hides a Session without deleting its history; bring it back in
+**Settings → Archived**. Permanent deletion
 removes the Session records but never your repository files.
 
 ## Long conversations: `/compact`
