@@ -4,6 +4,11 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-29 · 监控较长的脚本输出
+
+- **监控能识别快照范围以外的变化。** 定时任务监控大日志时，即使前 512 KiB
+  没有变化，也能发现末尾新增的内容。
+
 ## 2026-12-28 · 脚本里运行的目标不再一直等下去
 
 - **没有终端时，`loop` 会拒绝审批并继续执行。** 在 Ask 模式下，脚本里的

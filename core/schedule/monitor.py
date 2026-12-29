@@ -107,7 +107,18 @@ class MonitorOutcome:
 
 def hash_monitor_output(output: str) -> str:
     """SHA-256 of the exact UTF-8 bytes (no normalisation)."""
-    return hashlib.sha256(output.encode("utf-8")).hexdigest()
+    # Avoid allocating a second full copy of a large script's stdout.
+    digest = hashlib.sha256()
+    chunk_chars = 64 * 1024
+    for start in range(0, len(output), chunk_chars):
+        digest.update(output[start : start + chunk_chars].encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _snapshot(output: str) -> str:
+    """Keep a UTF-8 prefix without splitting the final character."""
+    prefix = output[:SNAPSHOT_MAX_BYTES].encode("utf-8")
+    return prefix[:SNAPSHOT_MAX_BYTES].decode("utf-8", errors="ignore")
 
 
 def build_monitor_diff(old: str, new: str) -> str:
@@ -162,8 +173,8 @@ def _run_monitor_script(script: str) -> tuple[str, str]:
     """Execute a shell script; returns ``(stdout, '')`` on success.
 
     Non-zero exit and timeouts are reported as errors (not changes).
-    stdout is capped at ``SNAPSHOT_MAX_BYTES``. The script is operator
-    configuration, but it still passes the destructive-command screen.
+    Keep all stdout for change detection. Only the saved snapshot is capped.
+    The script still passes the destructive-command screen.
     """
     blocked = screen_command(script)
     if blocked:
@@ -182,8 +193,7 @@ def _run_monitor_script(script: str) -> tuple[str, str]:
         if proc.returncode != 0:
             tail = (proc.stderr or "")[:500]
             return "", f"Script exit code {proc.returncode}: {tail}"
-        stdout = (proc.stdout or "")[:SNAPSHOT_MAX_BYTES]
-        return stdout, ""
+        return proc.stdout or "", ""
     except subprocess.TimeoutExpired:
         return "", f"Script timeout ({SCRIPT_TIMEOUT_SECONDS}s)"
     except Exception as exc:  # noqa: BLE001 — subprocess/OS errors are expected here
@@ -240,34 +250,41 @@ def _evaluate(
     monitor_url: str = "",
     stored_hash: str = "",
     stored_snapshot: str = "",
-) -> tuple[MonitorOutcome, str]:
+) -> tuple[MonitorOutcome, str, str]:
     """Compare the monitored source against the stored state.
 
-    Returns ``(outcome, current_output)``. This single-fetch design lets
-    ``monitor_gate`` persist without calling ``_read_source`` a second time.
+    Returns ``(outcome, full_output_hash, snapshot)`` from a single read.
     """
     output, error = _read_source(monitor_script=monitor_script, monitor_url=monitor_url)
     if error:
-        return MonitorOutcome(changed=False, error=error), ""
+        return MonitorOutcome(changed=False, error=error), "", ""
 
     current_hash = hash_monitor_output(output)
+    snapshot = _snapshot(output)
     first_run = not stored_hash
     changed = first_run or current_hash != stored_hash
 
     if changed:
-        diff = "" if first_run else build_monitor_diff(stored_snapshot, output)
+        diff = ""
+        if not first_run:
+            previous = _snapshot(stored_snapshot)
+            diff = (
+                "Output changed outside the saved snapshot."
+                if previous == snapshot
+                else build_monitor_diff(previous, snapshot)
+            )
         block = _check_block(
             changed=changed,
             first_run=first_run,
             monitor_url=monitor_url,
             monitor_script=monitor_script,
-            output=output,
+            output=snapshot,
             diff=diff,
         )
     else:
         block = ""
 
-    return MonitorOutcome(changed=changed, context_block=block, error=""), output
+    return MonitorOutcome(changed=changed, context_block=block), current_hash, snapshot
 
 
 def check_monitor(
@@ -388,7 +405,7 @@ class MonitorStore:
                        monitor_hash=excluded.monitor_hash,
                        snapshot=excluded.snapshot,
                        updated_at=excluded.updated_at""",
-                (job_id, monitor_hash, snapshot[:SNAPSHOT_MAX_BYTES], updated_at),
+                (job_id, monitor_hash, _snapshot(snapshot), updated_at),
             )
             conn.commit()
         finally:
@@ -428,7 +445,7 @@ def monitor_gate(
         Persistence backend (required, no default).
     """
     prev = store.get_job(job_id) or {}
-    outcome, output = _evaluate(
+    outcome, current_hash, snapshot = _evaluate(
         monitor_script=monitor_script,
         monitor_url=monitor_url,
         stored_hash=prev.get("monitor_hash", ""),
@@ -438,7 +455,7 @@ def monitor_gate(
     if outcome.error:
         return outcome  # source read failed — do not touch stored state
 
-    store.save_job(job_id, hash_monitor_output(output), output)
+    store.save_job(job_id, current_hash, snapshot)
     return outcome
 
 

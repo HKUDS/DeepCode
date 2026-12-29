@@ -5,6 +5,11 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-29 · Monitoring long script output
+
+- **Monitors detect changes past the saved snapshot.** A schedule watching a
+  large log now picks up new lines even when the first 512 KiB stay the same.
+
 ## 2026-12-28 · Scripted Goals no longer wait forever
 
 - **Without a terminal, `loop` denies the approval and goes on.** In Ask mode a

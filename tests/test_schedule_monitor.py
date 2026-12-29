@@ -14,7 +14,9 @@ Coverage:
 
 from __future__ import annotations
 
+import hashlib
 import socket
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,6 +26,7 @@ import pytest
 from core.network.safe_http import PublicResolver
 from core.schedule.monitor import (
     MAX_DIFF_CHARS,
+    SNAPSHOT_MAX_BYTES,
     MonitorStore,
     build_monitor_diff,
     check_monitor,
@@ -140,6 +143,37 @@ def test_monitor_gate_persists_hash(tmp_path: Path) -> None:
     out3 = monitor_gate("job-x", monitor_script="echo world", store=store)
     assert out3.changed is True
     assert store.get_job("job-x")["monitor_hash"] == hash_monitor_output("world\n")
+
+
+def test_monitor_detects_changes_past_the_snapshot(tmp_path: Path) -> None:
+    store = MonitorStore(tmp_path / "monitor.db")
+
+    def tick(tail: str):
+        script = f"print('x' * {SNAPSHOT_MAX_BYTES} + '{tail}', end='')"
+        return monitor_gate(
+            "log",
+            monitor_script=f'"{sys.executable}" -c "{script}"',
+            store=store,
+        )
+
+    assert tick("before").changed
+    outcome = tick("after")
+    assert outcome.changed and outcome.ok
+    assert "outside the saved snapshot" in outcome.context_block
+    repeat = tick("after")
+    assert repeat.ok and not repeat.changed
+    row = store.get_job("log")
+    assert row["snapshot"] == "x" * SNAPSHOT_MAX_BYTES
+    expected = hashlib.sha256(b"x" * SNAPSHOT_MAX_BYTES + b"after").hexdigest()
+    assert row["monitor_hash"] == expected
+
+
+def test_monitor_snapshot_stops_before_a_split_utf8_character(tmp_path: Path) -> None:
+    store = MonitorStore(tmp_path / "monitor.db")
+    prefix = "x" * (SNAPSHOT_MAX_BYTES - 3) + "é"
+    output = prefix + "新"
+    store.save_job("log", hash_monitor_output(output), output)
+    assert store.get_job("log")["snapshot"] == prefix
 
 
 def test_monitor_gate_keeps_hash_on_source_failure(tmp_path: Path) -> None:

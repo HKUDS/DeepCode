@@ -257,6 +257,13 @@ next Turn:
 python -m core.schedule.monitor --job-id releases --url https://example.com/releases.json --json
 ```
 
+For a script, the monitor checks the entire text output for changes. It
+keeps the first 512 KiB of UTF-8 text for the diff. If only the rest
+changed, the context block says so and `changed` is still `true`.
+If a previous version recorded only a prefix of a long script's output,
+the first check after upgrading can report a change once as it records
+the full hash.
+
 Exit code 0 with `"changed": true` means "act now"; feed `context_block` to
 `deepcode exec` in the same cron entry. URLs follow the same public-host policy
 as the web tools, scripts pass the destructive-command screen, and state lives
