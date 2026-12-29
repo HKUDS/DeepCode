@@ -1,4 +1,4 @@
-import type { TFunction } from "i18next";
+import i18n, { type TFunction } from "i18next";
 
 import type {
   Goal,
@@ -105,7 +105,7 @@ export function outcomeDecider(
 export function formatOutcomeTime(value: string): string {
   const timestamp = new Date(value);
   if (Number.isNaN(timestamp.getTime())) return value;
-  return timestamp.toLocaleString(undefined, {
+  return timestamp.toLocaleString(i18n.language, {
     dateStyle: "medium",
     timeStyle: "short",
   });

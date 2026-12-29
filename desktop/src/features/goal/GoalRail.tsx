@@ -18,6 +18,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import i18n from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { Dialog } from "../../components/Dialog";
@@ -514,7 +515,7 @@ export function GoalRail({
 }
 
 function compactNumber(value: number): string {
-  return new Intl.NumberFormat(undefined, {
+  return new Intl.NumberFormat(i18n.language, {
     notation: "compact",
     maximumFractionDigits: 1,
   }).format(value);

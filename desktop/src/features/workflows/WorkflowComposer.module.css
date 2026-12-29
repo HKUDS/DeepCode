@@ -1,7 +1,7 @@
 /* The Paper2Code box: stands where the message box stands, and looks like it. */
 
 .region {
-  padding: 6px clamp(18px, 4vw, 48px) 18px;
+  padding: 6px 24px 18px;
 }
 
 .composer,

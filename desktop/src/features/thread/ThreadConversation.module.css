@@ -8,6 +8,8 @@
 .conversationScroller {
   width: 100%;
   height: 100%;
+  /* The message box's own margin, so text and box stay aligned when narrow. */
+  padding-inline: 24px;
   overflow-y: auto;
   overscroll-behavior: contain;
   /* No smooth scroll-behavior: following the end must land there at once
@@ -665,6 +667,10 @@ div.runStep {
 }
 
 @media (max-width: 680px) {
+  .conversationScroller {
+    padding-inline: 10px;
+  }
+
   .userBubble {
     max-width: 94%;
   }

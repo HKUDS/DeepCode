@@ -1,4 +1,4 @@
-import type { TFunction } from "i18next";
+import i18n, { type TFunction } from "i18next";
 
 import type { Approval, Item } from "../../generated/app-server";
 
@@ -290,7 +290,7 @@ export function approvalCategoryLabel(
 export function formatTimestamp(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.valueOf())) return value;
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(i18n.language, {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",

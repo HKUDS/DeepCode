@@ -1013,7 +1013,7 @@ const ZH_CN: Record<string, string> = {
   // Session row
   "session.rename": "重命名会话",
   "session.untitled": "新会话",
-  "session.fork": "{{title}}（分叉）",
+  "session.fork": "分叉：{{title}}",
   "session.untitledPaper": "论文转代码",
   "session.saveName": "保存会话名称",
   "session.cancelRename": "取消重命名会话",
