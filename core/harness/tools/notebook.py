@@ -59,6 +59,7 @@ def _coerce_cell_type(cell: dict[str, Any], cell_type: str) -> None:
         cell.pop("outputs", None)
         cell.pop("execution_count", None)
     else:
+        cell.pop("attachments", None)
         cell.setdefault("outputs", [])
         cell.setdefault("execution_count", None)
 
@@ -96,6 +97,7 @@ def _coerce_cell_type(cell: dict[str, Any], cell_type: str) -> None:
                 "enum": list(_CELL_TYPES),
                 "description": (
                     "code or markdown. On replace, also converts the cell type. "
+                    "Remove attachments before converting to code. "
                     "Defaults to code for a new cell."
                 ),
             },
@@ -214,6 +216,11 @@ class NotebookEditTool(Tool):
             cell = cells[index]
             if not isinstance(cell, dict):
                 return f"Error: cell {index} in {notebook_path} is not an object."
+            if cell_type == "code" and cell.get("attachments"):
+                return (
+                    f"Error: cell {index} has attachments that code cells cannot store. "
+                    "Save or remove them before converting the cell to code."
+                )
             cell["source"] = _source_lines(str(new_source))
             if cell_type is not None:
                 _coerce_cell_type(cell, cell_type)
