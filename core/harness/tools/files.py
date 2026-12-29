@@ -64,9 +64,10 @@ def _read_window(
     size = 0
     lineno = 0
     at_line_start = True
-    with target.open("rb") as f:
-        for chunk in iter(lambda: f.readline(_MAX_READ_BYTES), b""):
-            starts_line, at_line_start = at_line_start, chunk.endswith(b"\n")
+    # Match the universal newline handling used by the other text tools.
+    with target.open("r", encoding="utf-8", errors="replace", newline=None) as f:
+        for chunk in iter(lambda: f.readline(_MAX_READ_BYTES), ""):
+            starts_line, at_line_start = at_line_start, chunk.endswith("\n")
             if not starts_line:
                 continue  # the rest of an overlong line
             lineno += 1
@@ -74,7 +75,7 @@ def _read_window(
                 continue
             if len(out) >= limit:
                 return out, lineno, True, False
-            line = chunk.decode("utf-8", errors="replace").removesuffix("\n")
+            line = chunk.removesuffix("\n")
             if len(line) > _MAX_LINE_CHARS:
                 line = line[:_MAX_LINE_CHARS] + "… [truncated]"
             entry = f"{lineno}: {line}"

@@ -4,6 +4,10 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-30 · 读取混合换行符文件时正确分页
+
+读取工具现在会识别 CR、CRLF 和 LF 换行，正确计算行号和下一页的起始位置。
+
 ## 2026-12-28 · 脚本里运行的目标不再一直等下去
 
 - **没有终端时，`loop` 会拒绝审批并继续执行。** 在 Ask 模式下，脚本里的

@@ -396,3 +396,13 @@ def test_default_coding_tools_registry(tmp_path):
     defs = reg.get_definitions()
     names = {d["function"]["name"] for d in defs}
     assert names == expected
+
+
+@pytest.mark.asyncio
+async def test_read_pages_across_mixed_line_endings(tmp_path):
+    (tmp_path / "mixed.txt").write_bytes(b"one\rtwo\r\nthree\nfour")
+    reader = ReadTool(str(tmp_path))
+    page = await reader.execute(file_path="mixed.txt", offset=2, limit=2)
+    assert page.startswith("2: two\n3: three\n")
+    assert "offset=4" in page
+    assert await reader.execute(file_path="mixed.txt", offset=4) == "4: four"
