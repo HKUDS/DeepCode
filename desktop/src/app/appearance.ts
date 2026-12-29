@@ -24,9 +24,9 @@ const STORAGE_KEY = "deepcode.desktop.appearance.v1";
  * Follow the OS, or pin one palette regardless of it.
  *
  * Each name past "system" is also a `:root[data-theme="…"]` block in
- * tokens.css; adding one is those two edits and nothing else, because the
- * value only ever reaches CSS. Dropping one is safe too — `sanitize` returns
- * a stored name that is no longer listed to the default.
+ * tokens.css; adding one is those two edits, plus `DARK_THEMES` for a dark
+ * one. Dropping one is safe too — `sanitize` returns a stored name that is no
+ * longer listed to the default.
  */
 export type ThemePreference =
   | "system"
@@ -50,6 +50,13 @@ export const THEME_PREFERENCES: readonly ThemePreference[] = [
   "contrast",
   "imported",
 ];
+
+/** For the parts CSS cannot colour: code highlighting and the file editor. */
+export const DARK_THEMES: ReadonlySet<ThemePreference> = new Set([
+  "dark",
+  "midnight",
+  "claude-dark",
+] as const);
 
 export interface AppearanceState {
   /** Percentage of the available width the conversation column occupies. */

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useSystemDarkMode } from "../../app/useSystemDarkMode";
+import { useDarkMode } from "../../app/useDarkMode";
 import type { CodeWorkbenchController } from "../workbench/useCodeWorkbench";
 import { InspectorEmpty } from "./InspectorEmpty";
 import { languageFor } from "./inspectorFormat";
@@ -26,7 +26,7 @@ export function FilesPanel({
 }: FilesPanelProps) {
   const { t } = useTranslation();
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const darkMode = useSystemDarkMode();
+  const darkMode = useDarkMode();
   const dirty = Boolean(
     workbench.file && workbench.draft !== workbench.file.content,
   );

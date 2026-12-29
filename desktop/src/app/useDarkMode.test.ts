@@ -1,7 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useSystemDarkMode } from "./useSystemDarkMode";
+import { useAppearance } from "./useAppearance";
+import { useDarkMode } from "./useDarkMode";
 
 function installMatchMedia(initiallyDark: boolean) {
   let matches = initiallyDark;
@@ -44,10 +45,10 @@ afterEach(() => {
   Reflect.deleteProperty(window, "matchMedia");
 });
 
-describe("useSystemDarkMode", () => {
+describe("useDarkMode", () => {
   it("tracks the operating-system color scheme and unsubscribes on cleanup", () => {
     const media = installMatchMedia(false);
-    const { result, unmount } = renderHook(() => useSystemDarkMode());
+    const { result, unmount } = renderHook(() => useDarkMode());
 
     expect(result.current).toBe(false);
     expect(media.matchMedia).toHaveBeenCalledWith(
@@ -62,5 +63,20 @@ describe("useSystemDarkMode", () => {
       "change",
       expect.any(Function),
     );
+  });
+
+  it("follows a chosen theme over the operating system", () => {
+    installMatchMedia(true);
+    const { result } = renderHook(() => ({
+      dark: useDarkMode(),
+      set: useAppearance().set,
+    }));
+    expect(result.current.dark).toBe(true);
+
+    act(() => result.current.set("theme", "paper"));
+    expect(result.current.dark).toBe(false);
+    act(() => result.current.set("theme", "midnight"));
+    expect(result.current.dark).toBe(true);
+    act(() => result.current.set("theme", "system"));
   });
 });

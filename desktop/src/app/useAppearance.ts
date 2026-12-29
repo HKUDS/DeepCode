@@ -16,7 +16,7 @@ import {
  * page mounts it to edit them. Per-component `useState` would give those two
  * separate copies that silently disagree, and threading a controller down
  * through the workspace would be prop drilling for a value that is neither
- * server state nor scoped to a subtree. `useSystemDarkMode` uses the same
+ * server state nor scoped to a subtree. `useMediaQuery` uses the same
  * pattern for the same reason.
  */
 

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { THEME_PREFERENCES } from "../app/appearance";
+import { DARK_THEMES, THEME_PREFERENCES } from "../app/appearance";
 import {
   DARK_IMPORTED_THEME_BASE,
   IMPORTED_THEME_TOKEN_NAMES,
@@ -107,7 +107,7 @@ describe("optional palettes", () => {
     // Native controls follow this, not the custom properties.
     expect(
       declarationsAfter(`:root[data-theme="${theme}"]`).get("color-scheme"),
-    ).toMatch(/^(light|dark)$/);
+    ).toBe(DARK_THEMES.has(theme) ? "dark" : "light");
   });
 });
 
