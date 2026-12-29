@@ -110,6 +110,44 @@ def _checkpoint(summary: str, retain: int) -> SessionMessage:
     )
 
 
+@pytest.mark.parametrize("question", ["keep this question", "first summary"])
+def test_recompaction_keeps_messages_on_both_sides_of_the_old_checkpoint(
+    question: str,
+) -> None:
+    stored = [
+        SessionMessage(role="user", content=question),
+        SessionMessage(role="assistant", content="answer"),
+        _checkpoint("first summary", retain=2),
+        SessionMessage(role="user", content="follow-up"),
+    ]
+    # The new summary replaces the first one and keeps all three messages.
+    history = visible_kernel_history(stored)
+    history[0] = {
+        "role": "user",
+        "content": "new summary",
+        "compaction": {"reset": True, "retain": 3},
+    }
+    stored += new_records_from_history(history, stored)
+
+    resumed = visible_kernel_history(stored)
+    assert resumed[0]["content"] == "new summary"
+    assert resumed[1:] == history[1:]
+    assert new_records_from_history(resumed, stored) == []
+
+
+def test_a_superseded_checkpoint_cannot_hide_a_repeated_summary() -> None:
+    question = SessionMessage(role="user", content="question")
+    stored = [
+        question,
+        _checkpoint("first summary", retain=1),
+        _checkpoint("second summary", retain=2),
+    ]
+    # A third compaction produces the same text as the first.
+    history = visible_kernel_history([question, _checkpoint("first summary", retain=1)])
+    added = new_records_from_history(history, stored)
+    assert [item.content for item in added] == ["first summary"]
+
+
 def test_a_reply_repeated_after_a_compaction_is_saved() -> None:
     stored = [
         SessionMessage(role="user", content="q1"),

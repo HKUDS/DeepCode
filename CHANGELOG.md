@@ -5,6 +5,12 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-30 · Resuming a conversation after multiple compactions
+
+- **Only the latest summary goes back to the model.** When two summaries
+  kept some of the same messages, reopening the Session could put the older
+  summary after those messages as if you had just sent it.
+
 ## 2026-12-28 · Scripted Goals no longer wait forever
 
 - **Without a terminal, `loop` denies the approval and goes on.** In Ask mode a
