@@ -515,3 +515,21 @@ def test_catalog_rejects_colliding_skill_ids_across_authorities(tmp_path: Path) 
     assert catalog.get(record.id) is None
     with pytest.raises(SkillResolutionError, match="ambiguous across providers"):
         catalog.select_id(record.id)
+
+
+def test_local_resource_search_keeps_the_match_after_case_expansion(
+    tmp_path: Path,
+) -> None:
+    from core.skills.resources import search_local_resources
+
+    package = _write_skill(tmp_path / ".agents" / "skills", "review")
+    (package / "notes.txt").write_text(
+        "Straße " * 180 + "Prüfung " + "weiter " * 100, encoding="utf-8"
+    )
+    catalog = discover_skill_catalog(
+        tmp_path, home=tmp_path / "home", include_system=False
+    )
+    entry = catalog.get_active("review")
+    assert entry is not None
+    (match,) = search_local_resources(entry, "PRÜFUNG", workspace=tmp_path, limit=1)
+    assert "Prüfung" in match.snippet
