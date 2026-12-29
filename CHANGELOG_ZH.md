@@ -4,6 +4,11 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-29 · 用 Atomic Mail 测试注册邮件
+
+- 在 MCP 服务器列表中添加 Atomic Mail，用独立收件箱检查注册邮件是否送达。
+  在浏览器中登录，测试连接后再启用。
+
 ## 2026-12-28 · 脚本里运行的目标不再一直等下去
 
 - **没有终端时，`loop` 会拒绝审批并继续执行。** 在 Ask 模式下，脚本里的

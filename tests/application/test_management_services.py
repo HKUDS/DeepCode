@@ -425,10 +425,18 @@ def test_mcp_presets_add_disabled_and_real_probe_reports_capabilities(
     )
     try:
         presets = application.mcp.list_presets(project.id)
-        assert len(presets.presets) == 16
+        assert len(presets.presets) == 17
         notion = next(item for item in presets.presets if item.id == "notion")
         assert notion.auth == "oauth"
         assert notion.configured is False
+
+        application.mcp.add_preset("atomicmail", project_id=project.id)
+        config = json.loads((home / "deepcode_config.json").read_text())
+        mail = config["mcpServers"]["atomicmail"]
+        assert mail["url"] == "https://mcp.atomicmail.ai/mcp"
+        assert mail["auth"] == "oauth"
+        assert mail["enabled"] is False
+        assert mail["approvalMode"] == "writes"
 
         configured = application.mcp.add_preset("context7", project_id=project.id)
         context7 = next(item for item in configured.servers if item.name == "context7")

@@ -5,6 +5,11 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-29 · Test signup emails with Atomic Mail
+
+- Add Atomic Mail from MCP Servers to check email delivery in a dedicated
+  inbox. Sign in through your browser, test the connection, then enable it.
+
 ## 2026-12-28 · Scripted Goals no longer wait forever
 
 - **Without a terminal, `loop` denies the approval and goes on.** In Ask mode a
