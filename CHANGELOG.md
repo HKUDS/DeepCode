@@ -5,6 +5,10 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-30 · Notebook cell conversion preserves attached files
+
+The notebook editor refuses to convert a cell with embedded files to code. Empty attachment maps are removed so the resulting code cell is valid.
+
 ## 2026-12-28 · Scripted Goals no longer wait forever
 
 - **Without a terminal, `loop` denies the approval and goes on.** In Ask mode a

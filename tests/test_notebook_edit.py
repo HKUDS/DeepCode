@@ -168,3 +168,33 @@ async def test_edit_preserves_private_permissions_and_checks_insert_target(noteb
     assert "Replaced" in result
     if os.name == "posix":
         assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("attachments", [{}, {"plot.png": {"image/png": "YWJj"}}])
+async def test_convert_markdown_with_attachments_to_code(tmp_path, attachments):
+    cell = {
+        "cell_type": "markdown",
+        "id": "plot",
+        "metadata": {},
+        "attachments": attachments,
+        "source": ["![plot](attachment:plot.png)"],
+    }
+    path = tmp_path / "nb.ipynb"
+    original = json.dumps(_notebook([cell]))
+    path.write_text(original, encoding="utf-8")
+    result = await NotebookEditTool(str(tmp_path)).execute(
+        notebook_path="nb.ipynb",
+        edit_mode="replace",
+        cell_id="plot",
+        new_source="print(1)",
+        cell_type="code",
+    )
+    if attachments:
+        assert result.startswith("Error:") and "attachments" in result
+        assert path.read_text(encoding="utf-8") == original
+    else:
+        assert "Replaced cell" in result
+        assert json.loads(path.read_text(encoding="utf-8"))["cells"] == [
+            _code_cell("plot", "print(1)")
+        ]
