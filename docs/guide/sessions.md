@@ -93,7 +93,9 @@ removes the Session records but never your repository files.
 
 When a conversation becomes long, use `/compact` to summarize its older messages
 and make room for more work. DeepCode keeps the recent messages and tool results,
-and saves the summary for the next time you open the conversation.
+and saves the summary for the next time you open the conversation. After
+multiple compactions, the model sees only the latest summary, followed by
+the retained messages and any later turns.
 
 Summarizing is a model request and can take a while. A message sent to the
 conversation in the meantime, for example from another window, starts when the

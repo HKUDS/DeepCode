@@ -119,7 +119,9 @@ def record_fingerprint(message: SessionMessage) -> tuple[Any, ...]:
     metadata = message.metadata or {}
     call_id = str(metadata.get(TOOL_CALL_ID_META) or "")
     return (
-        message.role,
+        # An old checkpoint must not stand in for a retained user message
+        # with the same text when measuring the window backwards on disk.
+        "checkpoint" if is_compaction_checkpoint(message) else message.role,
         # A tool result is the result of its call. Under context pressure the
         # runner shortens old results in the history itself; the shorter
         # text is not a second result to save.
@@ -198,19 +200,27 @@ def _latest_reset(records: list[SessionMessage]) -> tuple[int, int] | None:
     return latest
 
 
+def _visible_records(records: list[SessionMessage]) -> list[SessionMessage]:
+    """The latest checkpoint, its retained messages, and everything since."""
+    latest = _latest_reset(records)
+    if latest is None:
+        return records
+    reset_at, tail_start = latest
+    # A checkpoint is appended *after* the messages it keeps. Retaining
+    # any of them again spans the old checkpoint on disk. Count it toward
+    # the window length, but never replay it as a user message.
+    tail = records[tail_start:reset_at]
+    return [
+        records[reset_at],
+        *(item for item in tail if not is_compaction_checkpoint(item)),
+        *records[reset_at + 1 :],
+    ]
+
+
 def visible_kernel_history(messages: Iterable[SessionMessage]) -> list[dict[str, Any]]:
     """Rebuild model history, honoring the latest compaction reset."""
-    records = list(messages)
-    latest = _latest_reset(records)
-    if latest is not None:
-        reset_at, tail_start = latest
-        records = [
-            records[reset_at],
-            *records[tail_start:reset_at],
-            *records[reset_at + 1 :],
-        ]
     history: list[dict[str, Any]] = []
-    for message in records:
+    for message in _visible_records(list(messages)):
         entry = session_message_to_kernel(message)
         if entry is not None:
             history.append(entry)
@@ -235,8 +245,7 @@ def new_records_from_history(
     """
     items = list(history)
     records = list(stored)
-    latest = _latest_reset(records)
-    window = records[latest[1] :] if latest is not None else records
+    window = _visible_records(records)
     unmatched = Counter(record_fingerprint(message) for message in window)
     added: list[SessionMessage] = []
     for index, item in enumerate(items):
