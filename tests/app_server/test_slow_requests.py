@@ -11,13 +11,25 @@ import asyncio
 import threading
 import time
 
+import pytest
+
 from app_server.native_client import NativeRpcClient
 from core.domain import TrustState
 from tests.app_server.support import control_server
 from tests.app_server.test_native_client import INITIALIZE, publish
 
 
-def test_a_slow_request_does_not_hold_up_its_connection(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("method", "service"),
+    [
+        ("provider/test", "test"),
+        ("model/list", "list_models"),
+        ("provider/discover", "discover_models"),
+    ],
+)
+def test_a_slow_request_does_not_hold_up_its_connection(
+    tmp_path, monkeypatch, method, service
+):
     async def scenario():
         async with control_server(tmp_path) as (control, _):
             files, lease = publish(control)
@@ -28,7 +40,7 @@ def test_a_slow_request_does_not_hold_up_its_connection(tmp_path, monkeypatch):
                 released.wait(10)
                 return {"ok": True}
 
-            monkeypatch.setattr(application.llm, "test", slow_test)
+            monkeypatch.setattr(application.llm, service, slow_test)
             notifications: list[dict] = []
             client = NativeRpcClient(files, notify=notifications.append)
             workspace = tmp_path / "workspace"
@@ -39,7 +51,7 @@ def test_a_slow_request_does_not_hold_up_its_connection(tmp_path, monkeypatch):
             try:
                 await client.connect(INITIALIZE)
                 slow = asyncio.create_task(
-                    client.request("provider/test", {"connectionId": "deepseek"})
+                    client.request(method, {"connectionId": "deepseek"})
                 )
                 await asyncio.sleep(0.3)
 

@@ -154,6 +154,15 @@ def test_file_tree_read_and_optimistic_edit_stay_inside_workspace(
             next(entry for entry in entries if entry.path == "escape").kind == "symlink"
         )
 
+        # By name: what tools install is left out, and links are not followed.
+        (workspace / "node_modules" / "pkg").mkdir(parents=True)
+        (workspace / "node_modules" / "pkg" / "main.js").write_text(
+            "", encoding="utf-8"
+        )
+        found, _ = application.files.list(thread_id, query="MAIN")
+        assert [entry.path for entry in found] == ["src/main.py"]
+        assert application.files.list(thread_id, query="secret") == ([], False)
+
         content = application.files.read(thread_id, "src/main.py")
         assert content.content == "answer = 41\n"
         updated = application.files.write(

@@ -4488,6 +4488,24 @@
         "threadId"
       ]
     },
+    "ThreadArchiveParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "archived": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "required": [
+        "threadId"
+      ]
+    },
     "ThreadRenameParams": {
       "type": "object",
       "additionalProperties": false,
@@ -5614,6 +5632,10 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 750
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 255
         }
       },
       "required": [
@@ -6720,7 +6742,7 @@
           "$ref": "#/$defs/ThreadPermissionUpdateParams"
         },
         "thread/archive": {
-          "$ref": "#/$defs/ThreadReadParams"
+          "$ref": "#/$defs/ThreadArchiveParams"
         },
         "thread/delete": {
           "$ref": "#/$defs/ThreadReadParams"

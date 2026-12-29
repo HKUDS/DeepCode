@@ -278,6 +278,9 @@ def test_completed_workflow_projects_progress_and_bounded_artifact(
         assert len(session.tasks) == 1
         assert session.tasks[0].status == "completed"
         assert session.tasks[0].metadata["workflowRunId"] == completed.run.id
+        # What it stored is this run's own; read back, it is not a new Turn.
+        application.threads.reconcile()
+        assert len(application.turns.list_for_thread(thread_id)) == 1
     finally:
         application.close()
 

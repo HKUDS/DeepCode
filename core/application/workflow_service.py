@@ -1482,6 +1482,10 @@ class WorkflowService:
                     status=ItemStatus.COMPLETED
                     if status is WorkflowStatus.COMPLETED
                     else ItemStatus.FAILED,
+                    payload={
+                        **active_item.payload,
+                        "interrupted": status is WorkflowStatus.CANCELLED,
+                    },
                     updated_at=now,
                 )
                 items.update(settled)
@@ -1664,6 +1668,7 @@ class WorkflowService:
                 task_id_ref=task_id,
                 metadata={
                     "client": "desktop",
+                    "turnId": run.turn_id,
                     "workflowRunId": run.id,
                     "workflowStart": True,
                 },
@@ -1718,6 +1723,7 @@ class WorkflowService:
             task_id_ref=task_id,
             metadata={
                 "client": "desktop",
+                "turnId": run.turn_id,
                 "workflowRunId": run.id,
                 "workflowTerminal": True,
                 "status": run.status.value,

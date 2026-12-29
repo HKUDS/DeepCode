@@ -71,16 +71,22 @@ def test_thread_mutation_and_replay_have_monotonic_sequences(tmp_path: Path) -> 
     thread = application.threads.start(project.id, title="Original")
     renamed = application.threads.rename(thread.id, "Renamed")
     archived = application.threads.archive(thread.id)
+    assert application.threads.list(project.id) == []
+    restored = application.threads.archive(thread.id, archived=False)
+    assert [listed.id for listed in application.threads.list(project.id)] == [thread.id]
 
     events = application.events.replay(thread.id)
-    assert [event.sequence for event in events] == [1, 2, 3]
+    assert [event.sequence for event in events] == [1, 2, 3, 4]
     assert [event.type for event in events] == [
         "thread.created",
         "thread.renamed",
         "thread.archived",
+        "thread.restored",
     ]
     assert renamed.title == "Renamed"
     assert archived.status is ThreadStatus.ARCHIVED
+    assert restored.status is ThreadStatus.IDLE
+    assert restored.archived_at is None
     assert application.events.replay(thread.id, after=1) == events[1:]
 
 

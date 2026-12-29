@@ -1233,8 +1233,11 @@ class Dispatcher:
         return {"thread": thread_view(thread)}
 
     def _thread_archive(self, params: Params) -> dict[str, Any]:
-        params.only("threadId")
-        thread = self.application.threads.archive(str(params.string("threadId")))
+        params.only("threadId", "archived")
+        thread = self.application.threads.archive(
+            str(params.string("threadId")),
+            archived=params.boolean("archived", default=True),
+        )
         return {"thread": thread_view(thread)}
 
     def _thread_delete(self, params: Params) -> dict[str, Any]:
@@ -1676,12 +1679,13 @@ class Dispatcher:
         }
 
     def _file_list(self, params: Params) -> dict[str, Any]:
-        params.only("threadId", "path", "depth", "limit")
+        params.only("threadId", "path", "depth", "limit", "query")
         entries, truncated = self.application.files.list(
             str(params.string("threadId")),
             path=str(params.string("path", required=False, allow_empty=True) or ""),
             depth=params.integer("depth", default=2, minimum=1, maximum=8),
             limit=params.integer("limit", default=750, minimum=1, maximum=750),
+            query=str(params.string("query", required=False, allow_empty=True) or ""),
         )
         return {
             "entries": [file_entry_view(entry) for entry in entries],

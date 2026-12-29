@@ -147,7 +147,7 @@ export interface MethodParams {
   "thread/model": ThreadModelParams;
   "thread/execution/update": ThreadExecutionParams;
   "thread/permission/update": ThreadPermissionUpdateParams;
-  "thread/archive": ThreadReadParams;
+  "thread/archive": ThreadArchiveParams;
   "thread/delete": ThreadReadParams;
   "thread/fork": ThreadForkParams;
   "thread/goal/get": ThreadReadParams;
@@ -488,6 +488,10 @@ export interface ThreadPermissionUpdateParams {
    */
   riskAcknowledged?: boolean;
 }
+export interface ThreadArchiveParams {
+  threadId: string;
+  archived?: boolean;
+}
 export interface ThreadForkParams {
   threadId: string;
   title?: string;
@@ -762,6 +766,7 @@ export interface FileListParams {
   path?: string;
   depth?: number;
   limit?: number;
+  query?: string;
 }
 export interface FileReadParams {
   threadId: string;

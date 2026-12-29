@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import sqlite3
 from dataclasses import replace
@@ -21,9 +22,11 @@ from core.application.errors import (
     WorkspaceOutOfScopeError,
 )
 from core.application.event_service import EventBroker
+from core.application.execution_security_policy import ExecutionSecurityPolicy
 from core.application.views import item_view, thread_view, turn_view, workflow_view
 from core.domain.common import new_id, utc_now
 from core.domain.event import DomainEvent
+from core.domain.execution_permission import ExecutionPermissionMode
 from core.domain.execution_profile import (
     MAX_CONTEXT_WINDOW_TOKENS,
     MIN_CONTEXT_WINDOW_TOKENS,
@@ -43,6 +46,7 @@ from core.domain.thread import Thread, ThreadMode, ThreadStatus
 from core.domain.turn import Turn, TurnExecutor, TurnStatus
 from core.domain.workflow import WorkflowRun, WorkflowStatus
 from core.agent_runtime.tools.model_notes import before_hook_context
+from core.events.protocol import describe_tool_activity
 from core.events.session import display_preview
 from core.persistence.automation_repository import AutomationRepository
 from core.persistence.database import Database
@@ -97,7 +101,23 @@ def _projected_item_kind(message: SessionMessage) -> ItemKind:
     return ItemKind.TOOL_CALL
 
 
-def _projected_item_payload(message: SessionMessage) -> dict[str, object]:
+def _tool_arguments(messages: list[SessionMessage]) -> dict[str, dict]:
+    """The arguments of each tool call the assistant's records asked for."""
+    found: dict[str, dict] = {}
+    for message in messages:
+        for call in (message.metadata or {}).get("toolCalls") or ():
+            try:
+                arguments = json.loads(call["function"]["arguments"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if isinstance(arguments, dict):
+                found[str(call.get("id"))] = arguments
+    return found
+
+
+def _projected_item_payload(
+    message: SessionMessage, arguments: dict[str, dict]
+) -> dict[str, object]:
     """Payload matching what the live projection stores for the same kind."""
     if message.role != "tool":
         payload = {"text": message.content, "projectedFromSession": True}
@@ -120,11 +140,17 @@ def _projected_item_payload(message: SessionMessage) -> dict[str, object]:
         return payload
     metadata = message.metadata or {}
     name = str(metadata.get("name") or "tool")
+    call_id = str(metadata.get("toolCallId") or "")
+    activity = describe_tool_activity(name, arguments.get(call_id))
     return {
-        "callId": str(metadata.get("toolCallId") or ""),
+        "callId": call_id,
         "name": name,
         "detail": message.content[:160],
-        "activity": None,
+        "activity": {
+            "kind": activity.kind.value,
+            "label": activity.label,
+            "subject": activity.subject,
+        },
         "isError": False,
         # The preview a live Turn stores, made from what the model read: for
         # an output too large to keep inline that is its saved-file notice.
@@ -613,17 +639,20 @@ class ThreadService:
             raise ThreadNotFoundError(f"thread not found: {thread_id}")
         return self._project_updated_session(thread_id, "thread.reconciled")
 
-    def archive(self, thread_id: str) -> Thread:
-        now = utc_now()
+    def archive(self, thread_id: str, *, archived: bool = True) -> Thread:
+        """Put a Session away, or bring it back with ``archived=False``."""
+
         if not self.session_store.update_metadata(
             thread_id,
             {
-                "archived": True,
-                "archived_at": now.isoformat(),
+                "archived": archived,
+                "archived_at": utc_now().isoformat() if archived else None,
             },
         ):
             raise ThreadNotFoundError(f"thread not found: {thread_id}")
-        return self._project_updated_session(thread_id, "thread.archived")
+        return self._project_updated_session(
+            thread_id, "thread.archived" if archived else "thread.restored"
+        )
 
     def forget(self, thread_id: str) -> None:
         """Drop process-local resume context after permanent deletion."""
@@ -652,9 +681,7 @@ class ThreadService:
             "branched_at_message": len(source.messages),
             "archived": False,
             "archived_at": None,
-            # A fork is a new Session. Never carry an access grant, especially
-            # Full Access, into it without a fresh explicit user selection.
-            "access_preset_override": None,
+            "access_preset_override": self._access_kept_by_fork(source),
         }
         self.session_store.update_metadata(forked.session_id, metadata)
         forked = self.session_store.get_session(forked.session_id)
@@ -664,6 +691,24 @@ class ThreadService:
             event_type="thread.created",
         )
         return thread
+
+    def _access_kept_by_fork(self, source: Session) -> str | None:
+        """The source's own access, where it only narrows what a fork may do.
+
+        A fork is a new Session: it never carries an access grant, especially
+        Full Access, without a fresh explicit user selection. A limit is not a
+        grant: dropping Ask where the default is Full Access would widen it.
+        """
+        chosen = self._access_preset_for(source.metadata or {})
+        if chosen is ExecutionAccessPreset.ASK:
+            default = ExecutionSecurityPolicy().resolve_default(
+                str(self._workspace_for(source))
+            )
+            if default.permission_mode is ExecutionPermissionMode.PLAN:
+                return None
+        elif chosen is not ExecutionAccessPreset.READ_ONLY:
+            return None
+        return chosen.value
 
     def _project_updated_session(self, session_id: str, event_type: str) -> Thread:
         session = self.session_store.get_session(session_id)
@@ -953,6 +998,7 @@ class ThreadService:
         turns = TurnRepository(connection)
         event_repo = EventRepository(connection)
         events: list[DomainEvent] = []
+        arguments = _tool_arguments(timeline)
         for messages in groups:
             timestamps = [self._parse_time(message.timestamp) for message in messages]
             execution_security_profile = self._execution_security_for(messages)
@@ -1038,14 +1084,21 @@ class ThreadService:
                             payload={"item": item_view(reasoning_item)},
                         )
                     )
+                payload = _projected_item_payload(message, arguments)
+                # A step is named by what it was asked to do, as a live one is.
+                summary = (
+                    str(payload["activity"]["subject"] or payload["name"])
+                    if message.role == "tool"
+                    else message.content
+                )
                 item = Item(
                     thread_id=thread.id,
                     turn_id=turn.id,
                     ordinal=items.next_ordinal(turn.id),
                     kind=_projected_item_kind(message),
                     status=ItemStatus.COMPLETED,
-                    summary=message.content[:160],
-                    payload=_projected_item_payload(message),
+                    summary=summary[:160],
+                    payload=payload,
                     created_at=created_at,
                     updated_at=created_at,
                 )
