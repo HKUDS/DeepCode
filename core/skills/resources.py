@@ -113,6 +113,15 @@ def search_local_resources(
             offset = folded.find(needle)
             if offset < 0:
                 continue
+            if len(folded) != len(text):
+                # Case folding can expand characters (ß -> ss). The snippet
+                # slices the original text, including for a hit inside an expansion.
+                folded_end = 0
+                for index, char in enumerate(text):
+                    folded_end += len(char.casefold())
+                    if folded_end > offset:
+                        offset = index
+                        break
             relative = resolved.relative_to(root).as_posix()
             snippet = _snippet(text, offset, len(query.strip()))
             matches.append(
