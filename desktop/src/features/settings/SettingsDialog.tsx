@@ -7,7 +7,7 @@
  */
 
 import { FileText, X } from "lucide-react";
-import { type RefObject, useEffect, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -22,41 +22,49 @@ import type { ClientRuntime } from "../../rpc/contracts";
 import {
   SETTINGS_SECTIONS,
   type SettingsSectionId,
+  type SettingsSectionProps,
 } from "./settingsSections";
 import styles from "./SettingsDialog.module.css";
 
 interface SettingsDialogProps {
+  initialSection: SettingsSectionId;
   runtime: ClientRuntime;
   project: Project | null;
   settings: SettingsSnapshot | null;
   busy: boolean;
+  /** The app's latest error: behind the dialog nobody would see it. */
+  error: string | null;
   onRefresh(): Promise<void>;
   onUpdate(
     patch: JsonObject,
     scope: ConfigScope,
     riskAcknowledged?: boolean,
   ): Promise<boolean>;
+  onRestoreThread: SettingsSectionProps["onRestoreThread"];
   onClose(): void;
   /** Where focus goes on close when the button that opened it is gone. */
   returnFocus?: RefObject<HTMLElement | null>;
 }
 
 export function SettingsDialog({
+  initialSection,
   runtime,
   project,
   settings,
   busy,
+  error,
   onRefresh,
   onUpdate,
+  onRestoreThread,
   onClose,
   returnFocus,
 }: SettingsDialogProps) {
   const { t } = useTranslation();
-  const [activeId, setActiveId] = useState<SettingsSectionId>(
-    SETTINGS_SECTIONS[0].id,
-  );
+  const [activeId, setActiveId] = useState(initialSection);
+  const openedRef = useRef<HTMLButtonElement | null>(null);
   const [scope, setScope] = useState<ConfigScope>("user");
   const [openError, setOpenError] = useState<string | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
   const canWriteProject = project?.trustState === "trusted";
   const effectiveScope: ConfigScope =
     scope === "project" && canWriteProject ? "project" : "user";
@@ -86,6 +94,13 @@ export function SettingsDialog({
     };
   }, [runtime, onRefresh]);
 
+  const update: typeof onUpdate = async (...change) => {
+    const saved = await onUpdate(...change);
+    setSaveFailed(!saved);
+    return saved;
+  };
+  const shownError = openError ?? (saveFailed ? error : null);
+
   const openConfigFile = async () => {
     if (!settings?.configPath) return;
     setOpenError(null);
@@ -96,44 +111,52 @@ export function SettingsDialog({
     }
   };
 
+  const configLabel =
+    runtime.host?.nativeOpen === false
+      ? t("settings.copyConfigPath", "Copy configuration path")
+      : t("settings.openConfig", "Open configuration file");
+
   return (
     // The dialog is the outermost Escape layer: a nested editor that opens
     // later takes the key first, so dismissing it never tears down the
-    // dialog around it. Cards hold unsaved drafts (agent models, the
-    // default preset), so a stray press on the backdrop does not close it.
+    // dialog around it. The agent model holds an unsaved draft, so a stray
+    // press on the backdrop does not close it.
     <Dialog
       className={styles.dialog}
       backdropClassName={styles.backdrop}
       labelledBy="settings-dialog-title"
       onClose={onClose}
       returnFocus={returnFocus}
+      initialFocus={openedRef}
     >
       <header className={styles.header}>
         <h1 id="settings-dialog-title">{t("settings.title", "Settings")}</h1>
         <div className={styles.headerActions}>
-          <label className={styles.scope}>
-            {t("settings.writeTo", "Write to")}
-            <select
-              value={effectiveScope}
-              onChange={(event) =>
-                setScope(event.target.value as ConfigScope)
-              }
-            >
-              <option value="user">{configScopeLabel("user", t)}</option>
-              <option value="project" disabled={!canWriteProject}>
-                {configScopeLabel("project", t)}
-              </option>
-            </select>
-          </label>
+          {active.scoped ? (
+            <label className={styles.scope}>
+              {t("settings.writeTo", "Save to")}
+              <select
+                value={effectiveScope}
+                onChange={(event) =>
+                  setScope(event.target.value as ConfigScope)
+                }
+              >
+                <option value="user">{configScopeLabel("user", t)}</option>
+                <option value="project" disabled={!canWriteProject}>
+                  {configScopeLabel("project", t)}
+                </option>
+              </select>
+            </label>
+          ) : null}
           <button
-            className={styles.documentAction}
+            className={styles.close}
             type="button"
             disabled={!settings?.configPath}
-            title={settings?.configPath ?? undefined}
+            aria-label={configLabel}
+            title={configLabel}
             onClick={() => void openConfigFile()}
           >
-            <FileText size={14} />
-            {runtime.host?.nativeOpen === false ? t("settings.copyConfigPath", "Copy configuration path") : t("settings.openConfig", "Open configuration file")}
+            <FileText size={16} />
           </button>
           <button
             className={styles.close}
@@ -145,7 +168,11 @@ export function SettingsDialog({
           </button>
         </div>
       </header>
-      {openError ? <p className={styles.openError}>{openError}</p> : null}
+      {shownError ? (
+        <p className={styles.openError} role="alert">
+          {shownError}
+        </p>
+      ) : null}
       <div className={styles.body}>
         <nav
           className={styles.rail}
@@ -157,6 +184,7 @@ export function SettingsDialog({
               <button
                 key={section.id}
                 type="button"
+                ref={section.id === active.id ? openedRef : undefined}
                 className={styles.railButton}
                 data-active={section.id === active.id}
                 onClick={() => setActiveId(section.id)}
@@ -167,7 +195,7 @@ export function SettingsDialog({
             );
           })}
         </nav>
-        <div className={styles.content}>
+        <div className={styles.content} key={active.id}>
           <ActiveSection
             runtime={runtime}
             project={project}
@@ -175,7 +203,8 @@ export function SettingsDialog({
             busy={busy}
             scope={effectiveScope}
             onRefresh={onRefresh}
-            onUpdate={onUpdate}
+            onUpdate={update}
+            onRestoreThread={onRestoreThread}
           />
         </div>
       </div>

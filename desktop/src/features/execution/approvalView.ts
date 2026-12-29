@@ -10,6 +10,7 @@ type Shown =
   | { kind: "edit"; path: string; lines: ChangeLine[]; everyMatch: boolean }
   | { kind: "write"; path: string; lines: ChangeLine[] }
   | { kind: "patch"; paths: string[]; lines: ChangeLine[] }
+  | { kind: "page"; url: string }
   | { kind: "other" };
 
 /** What a request would do, and the arguments that does not already show. */
@@ -78,6 +79,10 @@ export function approvalView(request: Approval["request"]): ApprovalView {
     );
   const named = (keys: string[]) =>
     keys.find((key) => typeof args[key] === "string" && args[key]);
+
+  if (request.toolName === "web_fetch" && typeof args.url === "string") {
+    return { kind: "page", url: args.url, rest: without("url") };
+  }
 
   const pathKey = named(PATH_KEYS);
   if (pathKey) {

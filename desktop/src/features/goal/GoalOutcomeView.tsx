@@ -26,6 +26,13 @@ export function GoalOutcomeView({
   const { t } = useTranslation();
   const folder = useSessionFolder();
   const complete = outcome.status === "complete";
+  // A file read, changed and read again is one line: its last step.
+  const activity = new Map(
+    outcome.evidenceRefs.map((evidence) => [
+      readableCommand(evidence.summary, folder),
+      evidence.itemId,
+    ]),
+  );
   return (
     <div className={styles.outcome} data-status={outcome.status}>
       <header>
@@ -44,23 +51,24 @@ export function GoalOutcomeView({
         </small>
       </header>
       {showReason ? <MarkdownContent compact>{outcome.reason}</MarkdownContent> : null}
-      {outcome.evidenceRefs.length ? (
-        <div className={styles.related}>
-          <span>{t("goal.relatedActivity", "Related activity")}</span>
+      {activity.size ? (
+        <details className={styles.related}>
+          <summary>
+            <ChevronRight size={13} aria-hidden="true" />
+            {t("goal.relatedActivity", "Related activity")}
+            <small>{activity.size}</small>
+          </summary>
           <ul>
-            {outcome.evidenceRefs.map((evidence) => (
-              <li key={evidence.itemId}>
-                <button
-                  type="button"
-                  onClick={() => onSelectEvidence(evidence.itemId)}
-                >
-                  <span>{readableCommand(evidence.summary, folder)}</span>
+            {[...activity].map(([label, itemId]) => (
+              <li key={itemId}>
+                <button type="button" onClick={() => onSelectEvidence(itemId)}>
+                  <span>{label}</span>
                   <ChevronRight size={13} aria-hidden="true" />
                 </button>
               </li>
             ))}
           </ul>
-        </div>
+        </details>
       ) : null}
     </div>
   );

@@ -57,10 +57,13 @@ function conversation(
       selectedItemId={null}
       transcriptMode="normal"
       busy={false}
+      heldBy={null}
+      onOpenThread={vi.fn()}
       onSelectItem={vi.fn()}
       onOpenInspector={vi.fn()}
       onRespondToApproval={vi.fn()}
       onRetryTurn={vi.fn()}
+      onOpenModelSettings={vi.fn()}
       onCancelQueuedTurn={vi.fn()}
     />
   );

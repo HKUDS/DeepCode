@@ -19,7 +19,10 @@ function errorMessage(error: unknown): string {
 }
 
 interface CodeWorkbenchState {
+  /** The top level of the workspace. */
   entries: FileEntry[];
+  /** What stands in each folder that is open. */
+  folders: Record<string, FileEntry[]>;
   entriesTruncated: boolean;
   git: GitStatus | null;
   diffs: FileDiff[];
@@ -35,17 +38,19 @@ interface CodeWorkbenchState {
 
 export interface CodeWorkbenchController extends CodeWorkbenchState {
   refresh(): Promise<void>;
+  toggleFolder(path: string): Promise<void>;
   openFile(path: string): Promise<void>;
   setDraft(value: string): void;
   saveFile(): Promise<void>;
   runTest(turnId: string, commandId: string): Promise<void>;
   discardChange(file: FileDiff): Promise<void>;
   createWorktree(): Promise<void>;
-  resolveWorktree(disposition: "keep" | "clean", force?: boolean): Promise<void>;
+  removeWorktree(force?: boolean): Promise<void>;
 }
 
 const initialState: CodeWorkbenchState = {
   entries: [],
+  folders: {},
   entriesTruncated: false,
   git: null,
   diffs: [],
@@ -70,6 +75,8 @@ export function useCodeWorkbench(
   const refreshGeneration = useRef(0);
   const fileGeneration = useRef(0);
   activeThreadId.current = threadId;
+  const openFolders = useRef<string[]>([]);
+  openFolders.current = Object.keys(state.folders);
 
   const refresh = useCallback(async () => {
     const generation = ++refreshGeneration.current;
@@ -84,8 +91,19 @@ export function useCodeWorkbench(
       gitError: null,
       testError: null,
     }));
-    const [files, git, diffs, tests] = await Promise.allSettled([
-      runtime.request("file/list", { threadId, depth: 4, limit: 750 }),
+    const list = (path: string) =>
+      runtime.request("file/list", { threadId, path, depth: 1 });
+    const [files, folders, git, diffs, tests] = await Promise.allSettled([
+      list(""),
+      Promise.all(
+        openFolders.current.map((path) =>
+          list(path).then(
+            (result): [string, FileEntry[]][] => [[path, result.entries]],
+            // It is gone.
+            () => [],
+          ),
+        ),
+      ),
       runtime.request("git/status", { threadId }),
       runtime.request("git/diff", { threadId, scope: "all" }),
       runtime.request("test/discover", { threadId }),
@@ -99,6 +117,10 @@ export function useCodeWorkbench(
     setState((current) => ({
       ...current,
       entries: files.status === "fulfilled" ? files.value.entries : [],
+      folders:
+        folders.status === "fulfilled"
+          ? Object.fromEntries(folders.value.flat())
+          : {},
       entriesTruncated:
         files.status === "fulfilled" ? files.value.truncated : false,
       git: git.status === "fulfilled" ? git.value.status : null,
@@ -122,6 +144,32 @@ export function useCodeWorkbench(
     fileGeneration.current += 1;
     void refresh();
   }, [refresh, workspacePath]);
+
+  const toggleFolder = useCallback(
+    async (path: string) => {
+      if (!threadId) return;
+      if (openFolders.current.includes(path)) {
+        setState((current) => {
+          const folders = { ...current.folders };
+          delete folders[path];
+          return { ...current, folders };
+        });
+        return;
+      }
+      try {
+        const result = await runtime.request("file/list", { threadId, path, depth: 1 });
+        if (activeThreadId.current !== threadId) return;
+        setState((current) => ({
+          ...current,
+          folders: { ...current.folders, [path]: result.entries },
+        }));
+      } catch (error) {
+        if (activeThreadId.current !== threadId) return;
+        setState((current) => ({ ...current, error: errorMessage(error) }));
+      }
+    },
+    [runtime, threadId],
+  );
 
   const openFile = useCallback(
     async (path: string) => {
@@ -279,14 +327,14 @@ export function useCodeWorkbench(
     }
   }, [refresh, runtime, threadId]);
 
-  const resolveWorktree = useCallback(
-    async (disposition: "keep" | "clean", force = false) => {
+  const removeWorktree = useCallback(
+    async (force = false) => {
       if (!threadId) return;
       setState((current) => ({ ...current, loading: true, error: null }));
       try {
         await runtime.request("git/worktree/remove", {
           threadId,
-          disposition,
+          disposition: "clean",
           force,
           deleteBranch: false,
         });
@@ -309,23 +357,25 @@ export function useCodeWorkbench(
     () => ({
       ...state,
       refresh,
+      toggleFolder,
       openFile,
       setDraft: (draft: string) => setState((current) => ({ ...current, draft })),
       saveFile,
       runTest,
       discardChange,
       createWorktree,
-      resolveWorktree,
+      removeWorktree,
     }),
     [
       createWorktree,
       discardChange,
       openFile,
       refresh,
-      resolveWorktree,
+      removeWorktree,
       runTest,
       saveFile,
       state,
+      toggleFolder,
     ],
   );
 }

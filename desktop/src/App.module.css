@@ -104,6 +104,8 @@
   color: var(--text-secondary);
   font-size: var(--text-sm);
   line-height: 1.65;
+  text-wrap: balance;
+  white-space: pre-line;
 }
 
 .startActions {
@@ -127,11 +129,6 @@
 
 .startActions button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--text-primary) 86%, var(--surface-canvas));
-}
-
-.startActions > span {
-  color: var(--text-tertiary);
-  font-size: var(--text-xs);
 }
 
 .reviewPane {

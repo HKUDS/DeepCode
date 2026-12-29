@@ -10,6 +10,37 @@
   display: grid;
 }
 
+/* Over the terminal's own black, which is laid out behind it all the same. */
+.start {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 14px;
+  background: var(--surface-canvas);
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+}
+
+.start p {
+  margin: 0;
+}
+
+.start button {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  background: var(--text-primary);
+  color: var(--text-inverse);
+  font-size: var(--text-sm);
+}
+
+.start button:disabled {
+  opacity: 0.45;
+}
+
 .toolbar {
   display: flex;
   align-items: center;
@@ -48,6 +79,7 @@
 }
 
 .host {
+  grid-row: 3;
   min-width: 0;
   min-height: 0;
   padding: 10px 5px 5px 10px;

@@ -39,7 +39,8 @@
   gap: 1px;
 }
 
-.destinations button,
+.destinations > button,
+.destinations nav > button,
 .search,
 .projectButton,
 .settings {
@@ -83,6 +84,15 @@
 
 .search {
   cursor: text;
+}
+
+.search button {
+  display: grid;
+  color: var(--text-tertiary);
+}
+
+.search button:hover {
+  color: var(--text-primary);
 }
 
 .search:focus-within {
@@ -259,6 +269,7 @@
 
 .settings {
   width: auto;
+  flex: 0 0 auto;
   margin-right: auto;
 }
 

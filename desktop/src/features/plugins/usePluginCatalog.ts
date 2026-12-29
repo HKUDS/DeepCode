@@ -33,7 +33,7 @@ export function usePluginCatalog(runtime: ClientRuntime) {
     setSelectedId((current) =>
       current && catalog.plugins.some((plugin) => plugin.id === current)
         ? current
-        : (catalog.plugins[0]?.id ?? null),
+        : null,
     );
   }, []);
 

@@ -5,7 +5,6 @@
  * and verifies through `provider/test`.
  */
 
-import { FlaskConical } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -162,18 +161,14 @@ export function AgentModelCard({
   };
 
   return (
-    <section className={`${styles.formCard} ${styles.fullWidthCard}`}>
-      <header>
-        <div>
-          <h2>{t("settings.agentModel.title", "Agent model")}</h2>
-          <p className={styles.cardDescription}>
-            {t(
-              "settings.agentModel.description",
-              "New Sessions inherit this model. A Session can switch models later without losing its conversation history.",
-            )}
-          </p>
-        </div>
-      </header>
+    <section className={styles.settingGroup}>
+      <h2>{t("settings.agentModel.title", "Agent model")}</h2>
+      <p className={styles.note}>
+        {t(
+          "settings.agentModel.description",
+          "New Sessions inherit this model. A Session can switch models later without losing its conversation history.",
+        )}
+      </p>
       {!selectableConnections.length ? (
         <p className={styles.warningBlock}>
           {t(
@@ -235,7 +230,7 @@ export function AgentModelCard({
       </div>
       <details className={styles.advancedSettings}>
         <summary>
-          {t("settings.agentModel.advanced", "Advanced phase routing")}
+          {t("settings.agentModel.advanced", "Different models for planning and coding")}
         </summary>
         <p>
           {t(
@@ -352,7 +347,6 @@ export function AgentModelCard({
           }
           onClick={() => void verifyDefaultModel()}
         >
-          <FlaskConical size={14} />
           {verifyingModel
             ? t("settings.agentModel.verifying", "Verifying…")
             : t("settings.agentModel.saveVerify", "Save and verify model")}

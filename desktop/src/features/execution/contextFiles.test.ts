@@ -1,0 +1,14 @@
+import { expect, it } from "vitest";
+
+import { fileName, splitContextFiles, withContextFiles } from "./contextFiles";
+
+it("takes the attached files back out of the prompt that carries them", () => {
+  const upload = "deepcode-upload-58de398276c05e1f58de3982-月报.png";
+  const text = withContextFiles("看看这两个", [`/work/${upload}`, "/work/src/a.py"], "/work");
+  expect(splitContextFiles(text)).toEqual({
+    prompt: "看看这两个",
+    paths: [upload, "src/a.py"],
+  });
+  expect(fileName(upload)).toBe("月报.png");
+  expect(splitContextFiles("no files here")).toEqual({ prompt: "no files here", paths: [] });
+});

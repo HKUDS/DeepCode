@@ -86,6 +86,11 @@ export function useSkillManagement(
     [projectId, runtime],
   );
 
+  const closeSkill = useCallback(() => {
+    generation.current += 1;
+    setState({ ...emptyState, projectId });
+  }, [projectId]);
+
   const mutate = useCallback(
     async (operation: (requestGeneration: number) => Promise<void>) => {
       const requestGeneration = ++generation.current;
@@ -143,11 +148,14 @@ export function useSkillManagement(
         });
         if (generation.current !== requestGeneration) return;
         replaceCatalog(result);
+        const changed = result.skills.find((skill) => skill.id === skillId);
         setState((current) => ({
           ...current,
           selectedSkill:
             current.selectedSkill?.id === skillId
-              ? null
+              ? changed
+                ? { ...current.selectedSkill, ...changed }
+                : null
               : current.selectedSkill,
         }));
       }),
@@ -186,6 +194,7 @@ export function useSkillManagement(
     error: catalog.error ?? visible.error,
     refresh,
     selectSkill,
+    closeSkill,
     importSkill,
     setEnabled,
     deleteSkill,

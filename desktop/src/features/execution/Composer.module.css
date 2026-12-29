@@ -195,13 +195,18 @@
 }
 
 .skillMenu {
+  position: absolute;
+  z-index: 42;
+  bottom: 46px;
+  left: 8px;
   display: grid;
+  width: min(460px, calc(100% - 16px));
   gap: 8px;
-  margin: 0 11px 9px;
   padding: 10px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--surface-code);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-menu);
 }
 
 .skillMenu > header {
@@ -253,7 +258,7 @@
 
 .skillOptions {
   display: grid;
-  max-height: 210px;
+  max-height: min(300px, 36dvh);
   gap: 3px;
   overflow-y: auto;
 }
@@ -272,7 +277,7 @@
 
 .skillOptions > button:hover,
 .skillOptions > button[aria-selected="true"] {
-  background: var(--surface-raised);
+  background: var(--surface-hover);
 }
 
 .skillOptions > button > span:nth-child(2) {
@@ -326,42 +331,53 @@
   background: var(--signal-soft);
 }
 
-.commandMenu {
+/* What the draft's `/`, `@` or `$` could become, above the box. */
+.suggestions {
+  position: absolute;
+  z-index: 42;
+  right: 0;
+  bottom: calc(100% + 8px);
+  left: 0;
   display: grid;
-  max-height: 190px;
-  margin: 0 11px 9px;
+  max-height: min(312px, 40dvh);
   padding: 6px;
   overflow-y: auto;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-code);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-menu);
 }
 
-.commandMenu button {
-  display: grid;
-  min-height: 42px;
-  grid-template-columns: 100px minmax(0, 1fr);
+.suggestions button {
+  display: flex;
+  min-width: 0;
+  min-height: 34px;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   padding: 0 10px;
   border-radius: var(--radius-sm);
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
   text-align: left;
 }
 
-.commandMenu button:hover {
-  background: var(--surface-raised);
-  color: var(--text-primary);
+.suggestions button[aria-selected="true"] {
+  background: var(--surface-hover);
 }
 
-.commandMenu code {
-  color: var(--signal);
-  font: var(--text-2xs) var(--font-mono);
-}
-
-.commandMenu span {
+.suggestions strong {
+  flex: 0 0 auto;
+  max-width: 60%;
   overflow: hidden;
-  font-size: var(--text-xs);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggestions span {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -377,8 +393,16 @@
   border-radius: var(--radius-sm);
   background: var(--surface-code);
   color: var(--text-secondary);
-  font: var(--text-2xs) var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.attachments > span > svg {
+  flex: 0 0 auto;
+}
+
+.attachments b {
   overflow: hidden;
+  font-weight: var(--weight-regular);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -548,7 +572,7 @@
   /* Shrinks on a phone, but never so far that the choice disappears. As wide
      as the chosen option where the browser can size a select to it. */
   field-sizing: content;
-  min-width: 3em;
+  min-width: 2em;
   max-width: 180px;
   /* The arrow is the icon after the select, not the stylesheet's
      background image, so the padding kept for that image goes too. */

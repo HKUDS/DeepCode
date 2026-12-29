@@ -98,10 +98,10 @@ export function ServerFolderPicker({
   let contents;
   if (status === "error") {
     contents = (
-      <p className={styles.browserNote}>
+      <p className={styles.browserNote} role="alert">
         {t(
           "browser.picker.unreadable",
-          "This folder can't be listed. You can still type its path.",
+          "DeepCode can't open this folder. Check that it exists and that you may read it.",
         )}
       </p>
     );
@@ -160,16 +160,19 @@ export function ServerFolderPicker({
       onClose={() => onClose(null)}
       onSubmit={(event) => {
         event.preventDefault();
-        if (path.trim()) onClose(path.trim());
+        window.clearTimeout(typingTimer.current);
+        const target = path.trim();
+        // Only a folder the service can read; otherwise the list says why not.
+        if (target) void load(target).then((found) => found && onClose(target));
       }}
     >
       <h2 id="directory-title">
-        {t("browser.picker.title", "Open a project on the service machine")}
+        {t("browser.picker.title", "Open a project")}
       </h2>
       <p>
         {t(
           "browser.picker.body",
-          "Choose a folder on the machine running DeepCode, or type its path. It opens as untrusted until you choose to trust it.",
+          "Choose a folder on the computer running DeepCode, or type its path.",
         )}
       </p>
       <label htmlFor="server-folder">
@@ -194,7 +197,7 @@ export function ServerFolderPicker({
         <button type="button" onClick={() => onClose(null)}>
           {t("browser.picker.cancel", "Cancel")}
         </button>
-        <button disabled={!path.trim()} type="submit">
+        <button className={styles.primary} disabled={!path.trim()} type="submit">
           {t("browser.picker.open", "Open project")}
         </button>
       </footer>

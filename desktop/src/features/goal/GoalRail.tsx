@@ -36,6 +36,7 @@ import {
   goalStatusLabel,
   reviewResultLabel,
 } from "./goalPresentation";
+import { skillOriginLabel } from "../extensions/skillPresentation";
 import { GoalOutcomeView } from "./GoalOutcomeView";
 import {
   GoalCheckProposal,
@@ -46,7 +47,8 @@ import styles from "./GoalRail.module.css";
 
 /** Lets the message box's menu open the editor for a new Goal. */
 export interface GoalRailHandle {
-  openEditor(): void;
+  /** Open the form, with `objective` written in it if there is one. */
+  openEditor(objective?: string): void;
 }
 
 interface GoalRailProps {
@@ -122,9 +124,9 @@ export function GoalRail({
   const proposedChecks = goal?.proposedChecks ?? [];
   const confirmedChecks = goal?.checks ?? [];
 
-  const openEditor = (resume = false) => {
+  const openEditor = (resume = false, written = "") => {
     setResumeAfterSave(resume);
-    setObjective(goal?.objective ?? "");
+    setObjective(written || (goal?.objective ?? ""));
     setTokenBudget(goal?.tokenBudget ? String(goal.tokenBudget) : "");
     setTimeLimitMinutes(
       goal?.timeBudgetSeconds ? String(Math.ceil(goal.timeBudgetSeconds / 60)) : "",
@@ -132,7 +134,9 @@ export function GoalRail({
     setSkillIds(goal ? [...goal.skillIds] : []);
     setEditorOpen(true);
   };
-  useImperativeHandle(ref, () => ({ openEditor: () => openEditor() }));
+  useImperativeHandle(ref, () => ({
+    openEditor: (objective) => openEditor(false, objective),
+  }));
 
   const submit = async () => {
     const cleanObjective = objective.trim();
@@ -296,25 +300,23 @@ export function GoalRail({
           {expanded ? (
             <div className={styles.details}>
               <p>
-                {t("goal.attachedNote", "This Goal stays attached to the Session. Normal follow-ups steer the work without rewriting the objective.")}
-              </p>
-              <p>
                 {goal.timeUsedSeconds > 0
                   ? t("goal.activeTime", "{{duration}} active time", { duration: formatDuration(goal.timeUsedSeconds) })
                   : t("goal.noUsage", "No completed Goal Turn usage yet")}
                 {goal.tokenBudget
                   ? ` · ${t("goal.tokenBudgetLabel", "{{budget}} token budget", { budget: compactNumber(goal.tokenBudget) })}`
-                  : ` · ${t("goal.noTokenBudget", "no token budget")}`}
+                  : ""}
                 {goal.timeBudgetSeconds
                   ? ` · ${t("goal.timeLimitLabel", "{{duration}} time limit", { duration: formatDuration(goal.timeBudgetSeconds) })}`
                   : ""}
               </p>
+              {/* First what the check found: the outcome's own Turn says it too. */}
+              <GoalReviewView reviews={reviews} />
               {outcome ? (
                 <section className={styles.outcome} aria-label={t("goal.outcome", "Goal outcome")}>
                   <GoalOutcomeView outcome={outcome} onSelectEvidence={onSelectEvidence} />
                 </section>
               ) : null}
-              <GoalReviewView reviews={reviews} />
               {confirmedChecks.length && onConfirmChecks ? (
                 <GoalConfirmedChecks
                   checks={confirmedChecks}
@@ -351,9 +353,7 @@ export function GoalRail({
                     );
                   })}
                 </ul>
-              ) : (
-                <p>{t("goal.noSkills", "No Goal-specific Skills selected.")}</p>
-              )}
+              ) : null}
               <button
                 className={styles.clearButton}
                 type="button"
@@ -402,7 +402,9 @@ export function GoalRail({
             <div>
               <strong id={editorTitleId}>{goal ? t("goal.editGoal", "Edit Goal") : t("goal.newGoal", "New Goal")}</strong>
               <span>
-                {t("goal.objectiveHint", "Objective edits keep the same Goal identity and reach the active Turn.")}
+                {goal
+                  ? t("goal.objectiveHint", "The Turn under way hears of the change too.")
+                  : t("goal.newHint", "DeepCode keeps working, Turn after Turn, until this is done.")}
               </span>
             </div>
             <button
@@ -423,31 +425,33 @@ export function GoalRail({
               autoFocus
             />
           </label>
-          <label>
-            <span>{t("goal.tokenBudget", "Token budget")} <small>{t("goal.tokenBudgetOptional", "optional")}</small></span>
-            <input
-              type="number"
-              min={1}
-              step={1}
-              value={tokenBudget}
-              onChange={(event) => setTokenBudget(event.target.value)}
-              placeholder={t("goal.noLimit", "No limit")}
-            />
-          </label>
-          <label>
-            <span>
-              {t("goal.timeLimit", "Time limit, minutes")}{" "}
-              <small>{t("goal.tokenBudgetOptional", "optional")}</small>
-            </span>
-            <input
-              type="number"
-              min={1}
-              step={1}
-              value={timeLimitMinutes}
-              onChange={(event) => setTimeLimitMinutes(event.target.value)}
-              placeholder={t("goal.noLimit", "No limit")}
-            />
-          </label>
+          <div className={styles.limits}>
+            <label>
+              <span>{t("goal.tokenBudget", "Token budget")} <small>{t("goal.tokenBudgetOptional", "optional")}</small></span>
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={tokenBudget}
+                onChange={(event) => setTokenBudget(event.target.value)}
+                placeholder={t("goal.noLimit", "No limit")}
+              />
+            </label>
+            <label>
+              <span>
+                {t("goal.timeLimit", "Time limit, minutes")}{" "}
+                <small>{t("goal.tokenBudgetOptional", "optional")}</small>
+              </span>
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={timeLimitMinutes}
+                onChange={(event) => setTimeLimitMinutes(event.target.value)}
+                placeholder={t("goal.noLimit", "No limit")}
+              />
+            </label>
+          </div>
           {selectableSkills.length ? (
             <fieldset>
               <legend>
@@ -478,6 +482,11 @@ export function GoalRail({
                     >
                       {selected ? <Check size={12} /> : null}
                       {skill.name}
+                      {selectableSkills.some(
+                        (other) => other !== skill && other.name === skill.name,
+                      ) ? (
+                        <small>{skillOriginLabel(skill, t)}</small>
+                      ) : null}
                     </button>
                   );
                 })}

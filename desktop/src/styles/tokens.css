@@ -1,4 +1,7 @@
-:root {
+/* `data-theme-sample` gives a preview in Settings the colours of a theme that
+   is not the one in use. */
+:root,
+[data-theme-sample="light"] {
   color: #17191c;
   background: #f6f7f8;
   color-scheme: light dark;
@@ -61,8 +64,6 @@
   --text-base: 1rem; /* 14px — body and conversation */
   --text-lg: 1.143rem; /* 16px — section titles */
   --text-xl: 1.429rem; /* 20px — page titles */
-  --text-2xl: 2rem; /* 28px */
-  --text-3xl: 2.286rem; /* 32px — hero */
 
   /* Weight scale. The stack is variable on macOS and Windows, so the steps sit
      off the usual 100s where that reads better optically. */
@@ -74,7 +75,6 @@
 
   --tracking-display: -0.03em;
   --tracking-tight: -0.015em;
-  --tracking-normal: 0;
   --tracking-wide: 0.04em;
   --tracking-caps: 0.08em;
 
@@ -85,7 +85,6 @@
   --surface-shell: #f6f7f8;
   --surface-canvas: #ffffff;
   --surface-sidebar: #f6f7f8;
-  --surface-sidebar-strong: #eef0f1;
   --surface-raised: #ffffff;
   --surface-overlay: rgb(255 255 255 / 94%);
   --surface-hover: #eff1f2;
@@ -161,7 +160,6 @@
     --surface-shell: #1c1f21;
     --surface-canvas: #17191b;
     --surface-sidebar: #1c1f21;
-    --surface-sidebar-strong: #24282a;
     --surface-raised: #212427;
     --surface-overlay: rgb(33 36 39 / 94%);
     --surface-hover: #292d30;
@@ -210,7 +208,8 @@
 /* Explicit dark, whatever the OS says. CSS cannot share one declaration
    block across a media query and a selector, so this palette is stated
    twice — tokens.test.ts fails if the two ever disagree. */
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+[data-theme-sample="dark"] {
     color-scheme: dark;
     color: #e9ebec;
     background: #1c1f21;
@@ -218,7 +217,6 @@
     --surface-shell: #1c1f21;
     --surface-canvas: #17191b;
     --surface-sidebar: #1c1f21;
-    --surface-sidebar-strong: #24282a;
     --surface-raised: #212427;
     --surface-overlay: rgb(33 36 39 / 94%);
     --surface-hover: #292d30;
@@ -266,7 +264,8 @@
    dimmest surface it can sit on. */
 
 /* Paper — warm, low-blue, for long reading sessions. */
-:root[data-theme="paper"] {
+:root[data-theme="paper"],
+[data-theme-sample="paper"] {
   color-scheme: light;
   color: #2a2620;
   background: #e8e2d6;
@@ -274,7 +273,6 @@
   --surface-shell: #e8e2d6;
   --surface-canvas: #f5f1e8;
   --surface-sidebar: #efe9dd;
-  --surface-sidebar-strong: #e6e0d2;
   --surface-raised: #fdfbf6;
   --surface-overlay: rgb(253 251 246 / 88%);
   --surface-hover: #e6e0d3;
@@ -312,7 +310,8 @@
 }
 
 /* Midnight — cooler and deeper than the default dark. */
-:root[data-theme="midnight"] {
+:root[data-theme="midnight"],
+[data-theme-sample="midnight"] {
   color-scheme: dark;
   color: #e8edf5;
   background: #0a0d12;
@@ -320,7 +319,6 @@
   --surface-shell: #0a0d12;
   --surface-canvas: #101520;
   --surface-sidebar: #0d1119;
-  --surface-sidebar-strong: #131926;
   --surface-raised: #161c28;
   --surface-overlay: rgb(16 21 32 / 90%);
   --surface-hover: #1c2432;
@@ -365,7 +363,8 @@
    4.5:1 — 14.9° against the original 14.8°, so it still reads as the same
    colour — while `--signal-soft` and `--signal-faint`, which only ever tint a
    background, keep the bright coral. */
-:root[data-theme="claude"] {
+:root[data-theme="claude"],
+[data-theme-sample="claude"] {
   color-scheme: light;
   color: #141413;
   background: #ebe8dd;
@@ -373,7 +372,6 @@
   --surface-shell: #ebe8dd;
   --surface-canvas: #f5f4ef;
   --surface-sidebar: #f0eee6;
-  --surface-sidebar-strong: #e7e4d8;
   --surface-raised: #ffffff;
   --surface-overlay: rgb(255 255 255 / 90%);
   --surface-hover: #e9e6da;
@@ -411,7 +409,8 @@
 }
 
 /* Claude Dark — slate ground, the same terracotta lifted for a dark field. */
-:root[data-theme="claude-dark"] {
+:root[data-theme="claude-dark"],
+[data-theme-sample="claude-dark"] {
   color-scheme: dark;
   color: #f5f4ef;
   background: #1f1e1d;
@@ -419,7 +418,6 @@
   --surface-shell: #1f1e1d;
   --surface-canvas: #262624;
   --surface-sidebar: #232221;
-  --surface-sidebar-strong: #2b2a28;
   --surface-raised: #30302e;
   --surface-overlay: rgb(38 38 36 / 90%);
   --surface-hover: #3a3937;
@@ -462,7 +460,8 @@
    Borders carry the structure the other themes get from tinted fills, so they
    are deliberately dark rather than subtle, and the soft shadows are dropped:
    at this contrast a blur reads as a smudge, not as depth. */
-:root[data-theme="contrast"] {
+:root[data-theme="contrast"],
+[data-theme-sample="contrast"] {
   color-scheme: light;
   color: #000000;
   background: #ffffff;
@@ -470,7 +469,6 @@
   --surface-shell: #ffffff;
   --surface-canvas: #ffffff;
   --surface-sidebar: #ffffff;
-  --surface-sidebar-strong: #f2f2f2;
   --surface-raised: #ffffff;
   --surface-overlay: rgb(255 255 255 / 96%);
   --surface-hover: #ebebeb;

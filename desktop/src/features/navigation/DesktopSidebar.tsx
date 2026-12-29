@@ -25,15 +25,18 @@ import {
   projectCanExecute,
 } from "../../app/projectPresentation";
 import type { Project, Thread } from "../../generated/app-server";
+import { folderHolder, type WorkingTurns } from "../../app/folderQueue";
 import type { DesktopDestination } from "../../app/useDesktopUi";
 import { BrandMark } from "../../components/BrandMark";
 import type { SidecarStatus } from "../../rpc/contracts";
 import { runtimePhaseLabel } from "./runtimePhaseLabel";
+import { COMMAND_KEY } from "../../platform/commandKey";
 import { SessionRow } from "./SessionRow";
 import { useProjectDisclosure } from "./useProjectDisclosure";
 import { useTranslation } from "react-i18next";
 
 import styles from "./DesktopSidebar.module.css";
+
 
 interface DesktopSidebarProps {
   /** The element id the narrow layout's menu button controls. */
@@ -46,6 +49,9 @@ interface DesktopSidebarProps {
   onCloseDrawer?(): void;
   projects: Project[];
   threads: Thread[];
+  workingTurns: WorkingTurns;
+  loaded: boolean;
+  browserHost?: boolean;
   selectedProjectId: string | null;
   selectedThreadId: string | null;
   query: string;
@@ -97,6 +103,9 @@ function projectDescription(project: Project): string {
 export function DesktopSidebar({
   projects,
   threads,
+  workingTurns,
+  loaded,
+  browserHost = false,
   selectedProjectId,
   selectedThreadId,
   query,
@@ -275,7 +284,8 @@ export function DesktopSidebar({
         >
           <SquarePen size={16} />
           {t("sidebar.newThread", "New Session")}
-          <kbd>⌘N</kbd>
+          {/* A browser keeps this one for its own new window. */}
+          {browserHost ? null : <kbd>{COMMAND_KEY}N</kbd>}
         </button>
         <label className={styles.search}>
           <Search size={16} aria-hidden="true" />
@@ -289,11 +299,35 @@ export function DesktopSidebar({
                 onQueryChange("");
                 event.currentTarget.blur();
               }
+              const found =
+                waitingThreads[0]?.thread ?? projectGroups[0]?.threads[0];
+              // An Enter that ends an input method's composition is not one.
+              if (
+                event.key === "Enter" &&
+                !event.nativeEvent.isComposing &&
+                normalizedQuery &&
+                found
+              ) {
+                onSelectThread(found.id);
+              }
             }}
             placeholder={t("sidebar.searchSessions", "Search Sessions")}
             spellCheck={false}
           />
-          <kbd>⌘K</kbd>
+          {query ? (
+            <button
+              type="button"
+              onClick={() => {
+                onQueryChange("");
+                searchRef.current?.focus();
+              }}
+              aria-label={t("sidebar.clearSearch", "Clear search")}
+            >
+              <X size={14} />
+            </button>
+          ) : (
+            <kbd>{COMMAND_KEY}K</kbd>
+          )}
         </label>
         <nav aria-label={t("sidebar.destinations", "DeepCode destinations")}>
           <button
@@ -329,7 +363,7 @@ export function DesktopSidebar({
               <SessionRow
                 key={thread.id}
                 thread={thread}
-                note={project.displayName}
+                note={projects.length > 1 ? project.displayName : undefined}
                 active={thread.id === activeThreadId}
                 busy={busy}
                 onSelect={onSelectThread}
@@ -352,7 +386,7 @@ export function DesktopSidebar({
             <Plus size={16} />
           </button>
         </div>
-        {projects.length === 0 ? (
+        {projects.length === 0 && !loaded ? null : projects.length === 0 ? (
           <button className={styles.emptyProject} type="button" onClick={onOpenProject}>
             <FolderOpen size={18} />
             <span>
@@ -416,6 +450,9 @@ export function DesktopSidebar({
 
                 <ProjectSessions
                   id={`project-sessions-${group.key}`}
+                  isQueued={(thread) =>
+                    folderHolder(thread, threads, workingTurns) !== null
+                  }
                   expanded={
                     expanded &&
                     // Its only Sessions stand under "Waiting for you".
@@ -472,6 +509,7 @@ const SESSION_PREVIEW_LIMIT = 6;
 
 interface ProjectSessionsProps {
   id: string;
+  isQueued(thread: Thread): boolean;
   expanded: boolean;
   threads: Thread[];
   selectedThreadId: string | null;
@@ -485,6 +523,7 @@ interface ProjectSessionsProps {
 
 function ProjectSessions({
   id,
+  isQueued,
   expanded,
   threads,
   selectedThreadId,
@@ -503,18 +542,13 @@ function ProjectSessions({
   const visibleThreads =
     searching || showAll
       ? threads
-      : threads.slice(0, SESSION_PREVIEW_LIMIT);
-  if (
-    !searching &&
-    !showAll &&
-    selectedThreadId &&
-    !visibleThreads.some((thread) => thread.id === selectedThreadId)
-  ) {
-    const selected = threads.find((thread) => thread.id === selectedThreadId);
-    if (selected) {
-      visibleThreads.splice(Math.max(0, SESSION_PREVIEW_LIMIT - 1), 1, selected);
-    }
-  }
+      : // The latest few, and always the open one and those at work.
+        threads.filter(
+          (thread, index) =>
+            index < SESSION_PREVIEW_LIMIT ||
+            thread.id === selectedThreadId ||
+            thread.status === "running",
+        );
   const hiddenCount = threads.length - visibleThreads.length;
 
   return (
@@ -527,6 +561,7 @@ function ProjectSessions({
             key={thread.id}
             thread={thread}
             active={thread.id === selectedThreadId}
+            queued={isQueued(thread)}
             busy={busy}
             onSelect={onSelectThread}
             onRename={onRenameThread}
@@ -535,7 +570,7 @@ function ProjectSessions({
           />
         ))
       )}
-      {!searching && threads.length > SESSION_PREVIEW_LIMIT ? (
+      {!searching && (hiddenCount > 0 || (showAll && threads.length > SESSION_PREVIEW_LIMIT)) ? (
         <button
           type="button"
           className={styles.showMore}

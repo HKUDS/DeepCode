@@ -11,6 +11,11 @@ export type ComposerCommand =
   | { type: "model"; model: string | null }
   | { type: "permission"; accessPreset: ExecutionAccessPreset | null };
 
+/** What `/goal` does to the Goal card above the message box. */
+export type GoalCommand =
+  | { type: "goal"; action: "write"; objective: string }
+  | { type: "goal"; action: "pause" | "resume" };
+
 export interface CommandDefinition {
   name: string;
   usage: string;
@@ -20,6 +25,7 @@ export interface CommandDefinition {
 export const commandDefinitions: CommandDefinition[] = [
   { name: "new", usage: "/new", description: "Create a code Session" },
   { name: "paper", usage: "/paper", description: "Create a Paper2Code Session" },
+  { name: "goal", usage: "/goal ", description: "Set a Goal to work until it is met" },
   { name: "review", usage: "/review", description: "Open the Review workbench" },
   { name: "fork", usage: "/fork", description: "Fork into an isolated worktree" },
   { name: "rename", usage: "/rename ", description: "Rename this Session" },
@@ -32,7 +38,7 @@ export const commandDefinitions: CommandDefinition[] = [
 ];
 
 export type CommandParseResult =
-  | { ok: true; command: ComposerCommand }
+  | { ok: true; command: ComposerCommand | GoalCommand }
   | { ok: false; message: string };
 
 function requireNoArgument(
@@ -72,6 +78,14 @@ export function parseComposerCommand(
       const error = requireNoArgument(name, argument, t);
       return error ?? { ok: true, command: { type: name } };
     }
+    case "goal":
+      return {
+        ok: true,
+        command:
+          argument === "pause" || argument === "resume"
+            ? { type: "goal", action: argument }
+            : { type: "goal", action: "write", objective: argument },
+      };
     case "rename":
       return argument
         ? { ok: true, command: { type: "rename", title: argument } }

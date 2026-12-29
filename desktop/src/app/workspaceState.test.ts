@@ -471,6 +471,17 @@ describe("workspace event projection", () => {
     expect(changed.selectedThreadId).toBeNull();
   });
 
+  it("takes a Session out of the list when news of its archiving arrives", () => {
+    const listed = { ...initialWorkspaceState, threads: [thread] };
+    const archived: Thread = { ...thread, status: "archived" };
+    expect(
+      workspaceReducer(listed, { type: "thread-upsert", thread: archived }).threads,
+    ).toEqual([]);
+    expect(
+      workspaceReducer(initialWorkspaceState, { type: "thread-upsert", thread: archived }).threads,
+    ).toEqual([]);
+  });
+
   it("clears only the selected Session trace when a Session is removed", () => {
     const removed = workspaceReducer(
       {

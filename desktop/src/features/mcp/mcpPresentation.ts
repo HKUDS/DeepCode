@@ -25,25 +25,6 @@ export function mcpTransportLabel(transport: string, t: TFunction): string {
   }
 }
 
-/** A server's configuration state, in words. */
-export function mcpConfigurationLabel(
-  state: McpServerInfo["configurationState"],
-  t: TFunction,
-): string {
-  switch (state) {
-    case "configured":
-      return t("mcp.configuration.configured", "Ready");
-    case "invalid":
-      return t("mcp.configuration.invalid", "Invalid");
-    case "disabled":
-      return t("mcp.configuration.disabled", "Disabled");
-    case "blocked":
-      return t("mcp.configuration.blocked", "Waiting for project trust");
-    case "missing_credentials":
-      return t("mcp.configuration.missingCredentials", "Missing credentials");
-  }
-}
-
 /**
  * What a server's configuration means for the user. The states with a fixed
  * meaning are said here; an invalid one keeps the service's explanation,
@@ -180,28 +161,4 @@ export function mcpToolChangeLabel(
   return t("mcp.toolChanges.changed", "{{parts}} changed", {
     parts: parts.join(t("mcp.toolChanges.and", " and ")),
   });
-}
-
-/** A template's category, in words; a category DeepCode does not know keeps its name. */
-export function mcpCategoryLabel(category: string, t: TFunction): string {
-  switch (category) {
-    case "browser":
-      return t("mcp.category.browser", "Browser");
-    case "docs":
-      return t("mcp.category.docs", "Documentation");
-    case "web":
-      return t("mcp.category.web", "Web");
-    case "api":
-      return t("mcp.category.api", "API");
-    case "design":
-      return t("mcp.category.design", "Design");
-    case "productivity":
-      return t("mcp.category.productivity", "Productivity");
-    case "code":
-      return t("mcp.category.code", "Code");
-    case "database":
-      return t("mcp.category.database", "Database");
-    default:
-      return category;
-  }
 }

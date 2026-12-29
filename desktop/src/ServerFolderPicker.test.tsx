@@ -63,10 +63,10 @@ describe("ServerFolderPicker", () => {
     expect(list).toHaveBeenLastCalledWith("/home/me");
 
     fireEvent.click(screen.getByRole("button", { name: "Open project" }));
-    expect(onClose).toHaveBeenCalledWith("/home/me");
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith("/home/me"));
   });
 
-  it("lists a typed path once typing pauses and keeps an unknown one", async () => {
+  it("lists a typed path once typing pauses and stays open on an unknown one", async () => {
     const list = fakeService();
     const onClose = vi.fn();
     render(<ServerFolderPicker listDirectories={list} onClose={onClose} />);
@@ -83,12 +83,14 @@ describe("ServerFolderPicker", () => {
     await waitFor(() => expect(list).toHaveBeenLastCalledWith("/nowhere"));
     expect(
       await screen.findByText(
-        "This folder can't be listed. You can still type its path.",
+        "DeepCode can't open this folder. Check that it exists and that you may read it.",
       ),
     ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Open project" }));
-    expect(onClose).toHaveBeenCalledWith("/nowhere");
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    expect(onClose).not.toHaveBeenCalled();
+    expect((input as HTMLInputElement).value).toBe("/nowhere");
   });
 
   it("cancels without a path", async () => {

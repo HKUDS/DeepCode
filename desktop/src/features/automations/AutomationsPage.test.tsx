@@ -421,8 +421,8 @@ describe("AutomationsPage", () => {
 
     await screen.findByRole("heading", { name: "Repository caretaker" });
     expect(screen.getByText("Every 90 seconds")).toBeTruthy();
-    expect(screen.getByText("Status: paused")).toBeTruthy();
-    expect(screen.getByText("Latest run: completed")).toBeTruthy();
+    expect(screen.getByText("Paused")).toBeTruthy();
+    expect(screen.getByText(/^Last run completed/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByLabelText("Repeat every")).toHaveProperty("value", "90");

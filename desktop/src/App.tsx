@@ -1,7 +1,14 @@
-import { FolderOpen, Menu, MessageSquarePlus, RotateCw } from "lucide-react";
+import {
+  FolderOpen,
+  Menu,
+  RotateCw,
+  ShieldCheck,
+  SquarePen,
+} from "lucide-react";
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { folderHolder } from "./app/folderQueue";
 import { projectCanExecute } from "./app/projectPresentation";
 import { latestExecutingTurn } from "./app/interactiveTurnRouter";
 import { useAppearance } from "./app/useAppearance";
@@ -15,6 +22,7 @@ import { useComposerCommands } from "./app/useComposerCommands";
 import { useWorkspaceController } from "./app/useWorkspaceController";
 import { BrandMark } from "./components/BrandMark";
 import { RuntimeNotice } from "./components/RuntimeNotice";
+import { needsAccess } from "./components/runtimeNoticeText";
 import {
   Composer,
   type ComposerLaunchIntent,
@@ -115,6 +123,10 @@ export function App({
         turn.threadId === selectedThread?.id && turn.status === "queued",
     )
     .sort((left, right) => left.ordinal - right.ordinal);
+  const heldBy =
+    queuedTurns.length > 0 && !activeTurn && selectedThread
+      ? folderHolder(selectedThread, state.threads, state.workingTurns)
+      : null;
   const hasPendingTurn = state.turns.some(
     (turn) =>
       turn.threadId === selectedThread?.id &&
@@ -157,6 +169,8 @@ export function App({
                   "This Session's file can't be read right now.",
                 )
               : null;
+  const needsTrust =
+    workspaceAvailable && selectedProject?.trustState === "untrusted";
   const showingThreads = ui.destination === "threads";
   const inspectorVisible = Boolean(
     showingThreads && selectedThread && ui.inspectorOpen,
@@ -166,7 +180,6 @@ export function App({
   const freshSession = Boolean(
     showingThreads &&
       selectedThread &&
-      selectedThread.mode !== "paper" &&
       !threadUnreadable &&
       state.historyLoaded &&
       !state.turns.some((turn) => turn.threadId === selectedThread.id),
@@ -184,6 +197,20 @@ export function App({
     inspectorVisible ? null : document.getElementById(REVIEW_TOGGLE_ID),
   );
 
+  const notice = (
+    <RuntimeNotice
+      browserHost={runtime.host?.kind === "browser"}
+      runtime={state.runtime}
+      error={state.error}
+      busy={state.busy}
+      onRestart={() => void controller.restartRuntime()}
+      onDismissError={controller.dismissError}
+    />
+  );
+  if (needsAccess(state.runtime, state.error, runtime.host?.kind === "browser")) {
+    return <main>{notice}</main>;
+  }
+
   return (
     <main
       className={styles.shell}
@@ -199,6 +226,9 @@ export function App({
         onCloseDrawer={closeNavigation}
         projects={state.projects}
         threads={state.threads}
+        workingTurns={state.workingTurns}
+        loaded={state.loaded}
+        browserHost={runtime.host?.kind === "browser"}
         selectedProjectId={state.selectedProjectId}
         selectedThreadId={state.selectedThreadId}
         query={ui.sessionQuery}
@@ -293,14 +323,7 @@ export function App({
         >
           <Menu size={18} />
         </button>
-        <RuntimeNotice
-          browserHost={runtime.host?.kind === "browser"}
-          runtime={state.runtime}
-          error={state.error}
-          busy={state.busy}
-          onRestart={() => void controller.restartRuntime()}
-          onDismissError={controller.dismissError}
-        />
+        {notice}
         {showingThreads ? (
           <>
             <ThreadHeader
@@ -331,14 +354,14 @@ export function App({
             />
 
             <section className={styles.threadViewport}>
-              {!selectedProject ? (
+              {!state.loaded && !selectedThread && !state.error ? null : !selectedProject ? (
                 <div className={styles.startState}>
                   <BrandMark size={46} />
-                  <h2>{t("app.start.title", "Open a folder to begin.")}</h2>
+                  <h2>{t("app.start.title", "Open a project folder")}</h2>
                   <p>
                     {t(
                       "app.start.body",
-                      "Continue the same Sessions from DeepCode CLI, with tools, approvals, changes, and tests kept in one local workspace.",
+                      "DeepCode reads, edits and tests the code in it. Sessions you started in the CLI appear here too.",
                     )}
                   </p>
                   <div className={styles.startActions}>
@@ -355,41 +378,53 @@ export function App({
                       <FolderOpen size={16} />
                       {t("app.start.openFolder", "Open project folder")}
                     </button>
-                    <span>
-                      {t(
-                        "app.start.note",
-                        "Local runtime · shared Session history",
-                      )}
-                    </span>
                   </div>
                 </div>
               ) : !selectedThread ? (
                 <div className={styles.startState}>
                   <BrandMark size={46} />
-                  <h2>{t("app.noSessions.title", "No Sessions here yet.")}</h2>
+                  <h2>
+                    {needsTrust
+                      ? t("app.trust.title", "Trust this folder first")
+                      : t("app.noSessions.title", "No Sessions here yet")}
+                  </h2>
                   <p>
-                    {t(
-                      "app.noSessions.body",
-                      "Start with a clear outcome and a way to verify it. DeepCode will keep the conversation and execution trail together.",
-                    )}
+                    {needsTrust
+                      ? t(
+                          "app.trust.body",
+                          "DeepCode reads code, edits files and runs commands in {{name}} only after you say you trust it.",
+                          { name: selectedProject.displayName },
+                        )
+                      : t(
+                          "app.noSessions.body",
+                          "Say what you want done, and DeepCode works on it in {{name}}.",
+                          { name: selectedProject.displayName },
+                        )}
                   </p>
                   <div className={styles.startActions}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void (async () => {
-                          if (await ui.confirmDiscardInspectorDraft()) {
-                            await controller.createThread();
-                          }
-                        })();
-                      }}
-                    >
-                      <MessageSquarePlus size={16} />
-                      {t("app.noSessions.newThread", "New Session")}
-                    </button>
-                    <span>
-                      {t("app.noSessions.shortcut", "⌘N from anywhere")}
-                    </span>
+                    {needsTrust ? (
+                      <button
+                        type="button"
+                        onClick={() => setTrustPromptFor(selectedProject.id)}
+                      >
+                        <ShieldCheck size={16} />
+                        {t("thread.trustFolder", "Trust folder")}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void (async () => {
+                            if (await ui.confirmDiscardInspectorDraft()) {
+                              await controller.createThread();
+                            }
+                          })();
+                        }}
+                      >
+                        <SquarePen size={16} />
+                        {t("app.noSessions.newThread", "New Session")}
+                      </button>
+                    )}
                   </div>
                 </div>
               ) : threadUnreadable ? (
@@ -428,6 +463,7 @@ export function App({
                   <SessionFolderContext.Provider value={selectedThread.workspacePath}>
                     <ThreadConversation
                       key={selectedThread.id}
+                      paper={selectedThread.mode === "paper"}
                       turns={state.turns}
                       items={state.items}
                       approvals={state.approvals}
@@ -437,12 +473,15 @@ export function App({
                       selectedItemId={state.selectedItemId}
                       transcriptMode={transcript.mode}
                       busy={state.busy}
+                      heldBy={heldBy}
+                      onOpenThread={(threadId) => void controller.selectThread(threadId)}
                       onSelectItem={controller.selectItem}
                       onOpenInspector={ui.openInspector}
                       onRespondToApproval={(approvalId, decision) =>
                         void controller.respondToApproval(approvalId, decision)
                       }
                       onRetryTurn={(turnId) => void controller.retryTurn(turnId)}
+                      onOpenModelSettings={() => ui.openSettings("models")}
                       onCancelQueuedTurn={(turnId) =>
                         void controller.interruptTurn(turnId)
                       }
@@ -499,6 +538,7 @@ export function App({
                       : []
                   }
                   disabledReason={disabledReason}
+                  onOpenModelSettings={() => ui.openSettings("models")}
                   onModelChange={(
                     connectionId,
                     model,
@@ -620,12 +660,15 @@ export function App({
       {ui.settingsOpen ? (
         <Suspense fallback={null}>
           <SettingsDialog
+            initialSection={ui.settingsSection}
             runtime={runtime}
             project={selectedProject}
             settings={state.settings}
             busy={state.busy}
+            error={state.error?.message ?? null}
             onRefresh={controller.refreshSettings}
             onUpdate={controller.updateSettings}
+            onRestoreThread={controller.restoreThread}
             onClose={ui.closeSettings}
             // Opened from the drawer, its button is hidden once it closes.
             returnFocus={narrow ? navigationButtonRef : undefined}
@@ -645,7 +688,10 @@ export function App({
           onCancel={() => setTrustPromptFor(null)}
           onConfirm={() => {
             setTrustPromptFor(null);
-            void controller.trustProject();
+            void (async () => {
+              await controller.trustProject();
+              if (!selectedThread) await controller.createThread();
+            })();
           }}
         />
       ) : null}

@@ -8,7 +8,7 @@ import {
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { FileDiff, Thread } from "../../generated/app-server";
+import type { FileDiff, FileEntry, Item, Thread } from "../../generated/app-server";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
 import type { ClientRuntime } from "../../rpc/contracts";
 import { Inspector } from "./Inspector";
@@ -61,21 +61,33 @@ function diff(path: string): FileDiff {
   };
 }
 
+function entry(path: string, kind: FileEntry["kind"] = "file"): FileEntry {
+  const name = path.split("/").at(-1) ?? path;
+  return { path, name, kind, size: 1, modifiedAt: null, hidden: false };
+}
+
+const fileChange: Item = {
+  id: "item-1",
+  threadId: "thread-1",
+  turnId: "turn-1",
+  ordinal: 1,
+  kind: "file_change",
+  status: "completed",
+  summary: "main.ts",
+  payload: {},
+  createdAt: "2026-07-16T00:00:00Z",
+  updatedAt: "2026-07-16T00:00:00Z",
+};
+
 function workbenchRuntime() {
-  const request = vi.fn(async (method: string, params: { path?: string }) => {
+  const request = vi.fn(async (method: string, params: { path?: string; query?: string }) => {
     switch (method) {
       case "file/list":
         return {
-          entries: [
-            {
-              path: "main.ts",
-              name: "main.ts",
-              kind: "file",
-              size: 1,
-              modifiedAt: null,
-              hidden: false,
-            },
-          ],
+          entries:
+            params.path === "src" || params.query
+              ? [entry("src/inner.ts")]
+              : [entry("src", "directory"), entry("main.ts")],
           truncated: false,
         };
       case "git/status":
@@ -105,8 +117,10 @@ function workbenchRuntime() {
 function TestInspector({
   runtime,
   initialTab = "files",
+  items = [],
 }: {
   runtime: ClientRuntime;
+  items?: Item[];
   initialTab?: DesktopInspectorTab;
 }) {
   const [tab, setTab] = useState<DesktopInspectorTab>(initialTab);
@@ -116,7 +130,7 @@ function TestInspector({
       thread={thread}
       trusted
       turns={[]}
-      items={[]}
+      items={items}
       workflows={[]}
       artifacts={[]}
       selectedItemId={null}
@@ -179,7 +193,7 @@ describe("Inspector", () => {
     const artifactsEmpty = "Verified workflow outputs will appear here.";
     expect(screen.getByText(artifactsEmpty)).toBeTruthy();
 
-    for (const name of [/^files/, /^tests/, /^terminal/, /^details/, /^changes/]) {
+    for (const name of [/^files/, /^tests/, /^terminal/, /^changes/]) {
       fireEvent.click(screen.getByRole("tab", { name }));
       await waitFor(() =>
         expect(screen.getByRole("tab", { name }).getAttribute("aria-selected")).toBe("true"),
@@ -187,7 +201,34 @@ describe("Inspector", () => {
       expect(screen.queryByText(artifactsEmpty)).toBeNull();
     }
 
-    fireEvent.click(screen.getByRole("tab", { name: /^artifacts/ }));
-    expect(screen.getAllByText(artifactsEmpty)).toHaveLength(1);
+    // With no workflow there is nothing to go back to.
+    expect(screen.queryByRole("tab", { name: /^artifacts/ })).toBeNull();
+  });
+
+  it("reads the folder again when a Turn has changed a file", async () => {
+    const { request, runtime } = workbenchRuntime();
+    const { rerender } = render(<TestInspector runtime={runtime} initialTab="changes" />);
+    await screen.findByText("other.ts");
+    const reads = () => request.mock.calls.filter(([method]) => method === "git/diff").length;
+    expect(reads()).toBe(1);
+    rerender(<TestInspector runtime={runtime} initialTab="changes" items={[fileChange]} />);
+    await waitFor(() => expect(reads()).toBe(2));
+  });
+
+  it("opens folders one at a time and finds files by name", async () => {
+    const { request, runtime } = workbenchRuntime();
+    render(<TestInspector runtime={runtime} />);
+    fireEvent.click(await screen.findByRole("button", { name: "src" }));
+    expect(await screen.findByRole("button", { name: "inner.ts" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "src" }));
+    expect(screen.queryByRole("button", { name: "inner.ts" })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Find a file"), { target: { value: "inner" } });
+    expect(await screen.findByRole("button", { name: /inner\.ts/ })).toBeTruthy();
+    expect(request).toHaveBeenLastCalledWith("file/list", {
+      threadId: "thread-1",
+      query: "inner",
+      limit: 100,
+    });
   });
 });

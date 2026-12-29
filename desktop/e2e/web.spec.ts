@@ -209,7 +209,7 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
     .getByRole("button", { name: "Add files, Skills or a Goal" })
     .click();
   const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Attach workspace files" }).click();
+  await page.getByRole("button", { name: "Add files", exact: true }).click();
   await (await chooser).setFiles(attachment);
   await expect(page.getByLabel("Attached context files")).toContainText(
     "context.txt",
@@ -310,9 +310,11 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
   await page.reload();
   await expect(composer).toBeEnabled();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "About", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Service updates" }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "General", exact: true }).click();
   await checkStyles();
   await expect(
     page.getByRole("button", { name: "Copy configuration path" }),
@@ -320,16 +322,10 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
   await page
     .getByRole("combobox", { name: "Default Session access", exact: true })
     .selectOption("read_only");
-  await page
-    .getByRole("button", { name: "Save safety settings", exact: true })
-    .click();
   await expect(page.getByText(/Effective default: Read only/)).toBeVisible();
   await page
     .getByRole("combobox", { name: "Default Session access", exact: true })
     .selectOption("ask");
-  await page
-    .getByRole("button", { name: "Save safety settings", exact: true })
-    .click();
   await expect(page.getByText(/Effective default: Ask/)).toBeVisible();
   await page
     .getByRole("button", { name: "Close settings", exact: true })
@@ -387,7 +383,7 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
     .getByRole("button", { name: "Projects and Sessions", exact: true })
     .click();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(page.getByText(/Signed out/).first()).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("Browser access required");
 });
 
 
@@ -400,7 +396,7 @@ test("browser access: missing and used links, sign-out, and fresh-link recovery"
   await expect(notice).toContainText("deepcode web");
   await expect(notice).not.toContainText("APP_SERVER_OFFLINE");
   await expect(notice.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
-  await expect(notice.locator("span")).toHaveCSS("white-space", "normal");
+  await expect(page.getByRole("button")).toHaveCount(0);
 
   await page.goto(accessLink);
   await expect(page.getByRole("button", { name: "Open project folder", exact: true }).first()).toBeEnabled();

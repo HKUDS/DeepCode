@@ -7,7 +7,7 @@
 
 import type { ComponentType } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Bot, Database, Settings as SettingsIcon, SlidersHorizontal } from "lucide-react";
+import { Archive, Bot, Database, Info, Palette, Settings as SettingsIcon } from "lucide-react";
 
 import type {
   ConfigScope,
@@ -16,12 +16,14 @@ import type {
   SettingsSnapshot,
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { AppearanceSettings } from "./AppearanceSettings";
+import { AboutSection } from "./sections/AboutSection";
+import { ArchivedSection } from "./sections/ArchivedSection";
 import { GeneralSection } from "./sections/GeneralSection";
 import { ModelsSection } from "./sections/ModelsSection";
-import { PluginsSection } from "./sections/PluginsSection";
 import { PresetsSection } from "./sections/PresetsSection";
 
-export type SettingsSectionId = "general" | "models" | "plugins" | "agent-presets";
+export type SettingsSectionId = "general" | "appearance" | "models" | "agent-presets" | "archived" | "about";
 
 /** Everything a section may need; each uses the subset it cares about. */
 export interface SettingsSectionProps {
@@ -37,6 +39,7 @@ export interface SettingsSectionProps {
     scope: ConfigScope,
     riskAcknowledged?: boolean,
   ): Promise<boolean>;
+  onRestoreThread(threadId: string): Promise<void>;
 }
 
 export interface SettingsSection {
@@ -47,6 +50,8 @@ export interface SettingsSection {
   label: string;
   icon: LucideIcon;
   component: ComponentType<SettingsSectionProps>;
+  /** Its settings can be kept for one project instead of for all. */
+  scoped?: boolean;
 }
 
 const SECTIONS: readonly SettingsSection[] = [
@@ -57,6 +62,7 @@ const SECTIONS: readonly SettingsSection[] = [
     label: "General",
     icon: SettingsIcon,
     component: GeneralSection,
+    scoped: true,
   },
   {
     id: "models",
@@ -65,14 +71,15 @@ const SECTIONS: readonly SettingsSection[] = [
     label: "Models",
     icon: Database,
     component: ModelsSection,
+    scoped: true,
   },
   {
-    id: "plugins",
-    order: 15,
-    labelKey: "settings.section.plugins",
-    label: "Plugins",
-    icon: SlidersHorizontal,
-    component: PluginsSection,
+    id: "appearance",
+    order: 5,
+    labelKey: "settings.appearance.title",
+    label: "Appearance",
+    icon: Palette,
+    component: AppearanceSettings,
   },
   {
     id: "agent-presets",
@@ -81,6 +88,22 @@ const SECTIONS: readonly SettingsSection[] = [
     label: "Agent presets",
     icon: Bot,
     component: PresetsSection,
+  },
+  {
+    id: "archived",
+    order: 30,
+    labelKey: "settings.section.archived",
+    label: "Archived",
+    icon: Archive,
+    component: ArchivedSection,
+  },
+  {
+    id: "about",
+    order: 40,
+    labelKey: "settings.section.about",
+    label: "About",
+    icon: Info,
+    component: AboutSection,
   },
 ];
 

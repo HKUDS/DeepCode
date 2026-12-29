@@ -34,7 +34,8 @@ import {
   workspaceReducer,
   type WorkspaceState,
 } from "./workspaceState";
-import { UNTITLED_SESSION } from "./sessionTitle";
+import { fileName } from "../features/execution/contextFiles";
+import { isBlankSession, UNTITLED_PAPER, UNTITLED_SESSION } from "./sessionTitle";
 
 const PROJECT_KEY = "deepcode.desktop.selectedProject";
 const THREAD_KEY = "deepcode.desktop.selectedThread";
@@ -67,7 +68,8 @@ function isEvent(value: unknown): value is Event {
 }
 
 function titleFromPrompt(prompt: string): string {
-  return (prompt.trim().split(/\r?\n/, 1)[0] ?? "").trim().slice(0, 60);
+  const line = (prompt.trim().split(/\r?\n/, 1)[0] ?? "").trim();
+  return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
 }
 
 export interface GoalDefinitionInput {
@@ -91,6 +93,8 @@ export interface WorkspaceController {
   selectThread(threadId: string): Promise<void>;
   renameThread(threadId: string, title: string): Promise<void>;
   archiveThread(threadId: string): Promise<void>;
+  /** Bring an archived Session back into the list. */
+  restoreThread(threadId: string): Promise<void>;
   deleteThread(threadId: string): Promise<void>;
   registerThread(thread: Thread): void;
   setThreadModel(model: string | null): Promise<void>;
@@ -458,13 +462,52 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
     [runtime, selectedProject, withBusy],
   );
 
+  const activateThread = useCallback(
+    async (target: Thread) => {
+      if (target.projectId !== state.selectedProjectId) {
+        dispatch({ type: "select-project", projectId: target.projectId });
+        localStorage.setItem(PROJECT_KEY, target.projectId);
+      }
+      const resumed = await resumeThread(target.id);
+      if (resumed) dispatch({ type: "thread-upsert", thread: resumed });
+      dispatch({ type: "select-thread", threadId: target.id });
+      selectedThreadRef.current = target.id;
+      localStorage.setItem(THREAD_KEY, target.id);
+      if (resumed) {
+        await replayThread(target.id);
+        await loadGoal(target.id);
+      }
+      await loadSettings(target.projectId);
+    },
+    [loadGoal, loadSettings, replayThread, resumeThread, state.selectedProjectId],
+  );
+
   const createThread = useCallback(
     (mode: ThreadMode = "code", title?: string) =>
       withBusy(async () => {
         if (!selectedProject) return;
+        // A plain new Session is the one still waiting for its first message.
+        const blank =
+          !title
+            ? state.threads.find(
+                (thread) =>
+                  thread.projectId === selectedProject.id &&
+                  thread.mode === mode &&
+                  (isBlankSession(thread) ||
+                    // Its model or access may have been chosen already.
+                    (thread.id === selectedThread?.id &&
+                      thread.title === UNTITLED_SESSION &&
+                      state.historyLoaded &&
+                      state.turns.length === 0)),
+              )
+            : undefined;
+        if (blank) {
+          if (blank.id !== selectedThreadRef.current) await activateThread(blank);
+          return blank;
+        }
         const result = await runtime.request("thread/start", {
           projectId: selectedProject.id,
-          title: title ?? (mode === "paper" ? "New Paper2Code run" : UNTITLED_SESSION),
+          title: title ?? (mode === "paper" ? UNTITLED_PAPER : UNTITLED_SESSION),
           mode,
         });
         dispatch({ type: "thread-upsert", thread: result.thread });
@@ -474,7 +517,17 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         await replayThread(result.thread.id);
         return result.thread;
       }),
-    [replayThread, runtime, selectedProject, withBusy],
+    [
+      activateThread,
+      replayThread,
+      runtime,
+      selectedProject,
+      selectedThread,
+      state.historyLoaded,
+      state.threads,
+      state.turns.length,
+      withBusy,
+    ],
   );
 
   const forkThread = useCallback(
@@ -495,26 +548,6 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         await replayThread(isolated.thread.id);
       }),
     [replayThread, runtime, selectedThread, withBusy],
-  );
-
-  const activateThread = useCallback(
-    async (target: Thread) => {
-      if (target.projectId !== state.selectedProjectId) {
-        dispatch({ type: "select-project", projectId: target.projectId });
-        localStorage.setItem(PROJECT_KEY, target.projectId);
-      }
-      const resumed = await resumeThread(target.id);
-      if (resumed) dispatch({ type: "thread-upsert", thread: resumed });
-      dispatch({ type: "select-thread", threadId: target.id });
-      selectedThreadRef.current = target.id;
-      localStorage.setItem(THREAD_KEY, target.id);
-      if (resumed) {
-        await replayThread(target.id);
-        await loadGoal(target.id);
-      }
-      await loadSettings(target.projectId);
-    },
-    [loadGoal, loadSettings, replayThread, resumeThread, state.selectedProjectId],
   );
 
   const selectThread = useCallback(
@@ -570,6 +603,17 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         await removeThreadLocally(target);
       }),
     [removeThreadLocally, runtime, state.threads, withBusy],
+  );
+
+  const restoreThread = useCallback(
+    async (threadId: string) => {
+      const result = await runtime.request("thread/archive", {
+        threadId,
+        archived: false,
+      });
+      dispatch({ type: "thread-upsert", thread: result.thread });
+    },
+    [runtime],
   );
 
   const deleteThread = useCallback(
@@ -701,6 +745,25 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
     [applySettings, withBusy],
   );
 
+  /** What a new Session is first asked to do becomes its name. */
+  const nameSession = useCallback(
+    async (thread: Thread, text: string) => {
+      const title = titleFromPrompt(text);
+      const unnamed = [UNTITLED_SESSION, UNTITLED_PAPER].includes(thread.title);
+      if (!unnamed || !title) return;
+      try {
+        const renamed = await runtime.request("thread/rename", {
+          threadId: thread.id,
+          title,
+        });
+        dispatch({ type: "thread-upsert", thread: renamed.thread });
+      } catch (error) {
+        reportError(error);
+      }
+    },
+    [reportError, runtime],
+  );
+
   const setGoal = useCallback(
     async (input: GoalDefinitionInput) => {
       const applied = await withBusy(async () => {
@@ -729,11 +792,12 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
           outcome: result.outcome,
           reviews: result.reviews,
         });
+        await nameSession(selectedThread, input.objective);
         return true;
       });
       return applied === true;
     },
-    [runtime, selectedThread, state.goal, withBusy],
+    [nameSession, runtime, selectedThread, state.goal, withBusy],
   );
 
   const pauseGoal = useCallback(
@@ -854,8 +918,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       skillIds: string[] = [],
     ): Promise<InteractiveDelivery | null> => {
       if (!selectedThread) return null;
-      const shouldTitleSession =
-        selectedThread.title === UNTITLED_SESSION && state.turns.length === 0;
+      const firstMessage = state.turns.length === 0;
       const active = latestExecutingTurn(state.turns, selectedThread.id);
       const result = await withBusy(() =>
         sendInteractiveTurn(runtime, {
@@ -876,25 +939,14 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       }
       if (
         (result.delivery === "started" || result.delivery === "queued") &&
-        shouldTitleSession
+        firstMessage
       ) {
-        const title = titleFromPrompt(prompt);
-        if (title) {
-          try {
-            const renamed = await runtime.request("thread/rename", {
-              threadId: selectedThread.id,
-              title,
-            });
-            dispatch({ type: "thread-upsert", thread: renamed.thread });
-          } catch (error) {
-            reportError(error);
-          }
-        }
+        await nameSession(selectedThread, prompt);
       }
       return result.delivery;
     },
     [
-      reportError,
+      nameSession,
       runtime,
       selectedThread,
       state.turns,
@@ -958,8 +1010,14 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
           options,
         });
         dispatch({ type: "workflow-snapshot", snapshot });
+        await nameSession(
+          selectedThread,
+          sourceType === "local"
+            ? fileName(source)
+            : source.replace(/^https?:\/\//, ""),
+        );
       }),
-    [runtime, selectedThread, withBusy],
+    [nameSession, runtime, selectedThread, withBusy],
   );
 
   const retryWorkflow = useCallback(
@@ -1081,6 +1139,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       selectThread,
       renameThread,
       archiveThread,
+      restoreThread,
       deleteThread,
       registerThread,
       setThreadModel,
@@ -1113,6 +1172,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
     [
       createThread,
       archiveThread,
+      restoreThread,
       deleteThread,
       forkThread,
       interrupt,

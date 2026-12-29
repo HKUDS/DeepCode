@@ -55,7 +55,8 @@ header + .note {
 }
 
 .code,
-.change {
+.change,
+.values {
   max-height: min(44vh, 380px);
   margin: 0;
   overflow: auto;
@@ -73,6 +74,28 @@ header + .note {
 
 .change {
   padding: 5px 0;
+}
+
+.values {
+  display: grid;
+  gap: 6px;
+  padding: 10px 14px;
+}
+
+.values > div {
+  display: grid;
+  grid-template-columns: minmax(64px, max-content) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.values dt {
+  color: var(--text-tertiary);
+}
+
+.values dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .change code {
@@ -117,6 +140,12 @@ header + .note {
   color: var(--text-tertiary);
 }
 
+.change [data-file] {
+  padding-block: 4px;
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
 .change > p {
   margin: 0;
   padding: 4px 14px 2px 30px;
@@ -145,6 +174,12 @@ header + .note {
   flex-wrap: wrap;
   gap: 7px;
   padding: 10px 12px 12px;
+}
+
+.actions code {
+  margin-inline: 4px;
+  font: inherit;
+  font-family: var(--font-mono);
 }
 
 .actions button {

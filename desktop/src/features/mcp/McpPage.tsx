@@ -1,13 +1,10 @@
 import {
-  Cable,
   Check,
-  CirclePower,
+  ChevronLeft,
   ExternalLink,
-  LogIn,
   LogOut,
   Pencil,
   Play,
-  Plus,
   RefreshCw,
   Trash2,
 } from "lucide-react";
@@ -27,14 +24,13 @@ import type {
   Project,
 } from "../../generated/app-server";
 import { configScopeLabel } from "../../app/configScope";
+import { Switch } from "../../components/Switch";
 import { confirmAction } from "../../platform/confirmAction";
 import type { ClientRuntime } from "../../rpc/contracts";
 import styles from "../management/ManagementWorkspace.module.css";
 import {
   mcpApprovalLabel,
   mcpAuthLabel,
-  mcpCategoryLabel,
-  mcpConfigurationLabel,
   mcpConfigurationText,
   mcpRuntimeText,
   mcpSourceLabel,
@@ -106,16 +102,18 @@ export function McpPage({
 }) {
   const { t } = useTranslation();
   const catalog = useMcpCatalog(runtime, project);
-  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [authorizationUrl, setAuthorizationUrl] = useState<string | null>(null);
   const servers = catalog.inventory?.servers ?? [];
   const presets = catalog.presets?.presets ?? [];
   const canUseProjectScope = project?.trustState === "trusted";
-  const editing = servers.find(
-    (server) => server.name === draft.name && server.source === draft.scope,
-  );
+  const editing =
+    draft &&
+    servers.find(
+      (server) => server.name === draft.name && server.source === draft.scope,
+    );
 
   const perform = async (key: string, operation: () => Promise<void>) => {
     setBusy(key);
@@ -134,8 +132,8 @@ export function McpPage({
   };
 
   const save = async () => {
-    const name = draft.name.trim();
-    if (!name) return;
+    const name = draft?.name.trim();
+    if (!draft || !name) return;
     // Maps are sent whole, and the service replaces them: a line removed
     // here is removed from the saved server.
     const server: JsonObject = {
@@ -167,7 +165,7 @@ export function McpPage({
     };
     await perform(`save:${name}`, async () => {
       await catalog.upsert(name, draft.scope, server);
-      setDraft(EMPTY_DRAFT);
+      setDraft(null);
       setFeedback({
         tone: "success",
         message: t(
@@ -208,6 +206,93 @@ export function McpPage({
     });
   };
 
+  const notices = (
+    <>
+      {catalog.error ? <p className={styles.errorBanner}>{catalog.error}</p> : null}
+      {feedback ? (
+        <p
+          aria-live="polite"
+          className={feedback.tone === "error" ? styles.errorBanner : styles.successBanner}
+        >
+          {feedback.message}
+        </p>
+      ) : null}
+    </>
+  );
+
+  if (draft) {
+    const close = () => {
+      setDraft(null);
+      setFeedback(null);
+    };
+    return (
+      <section className={styles.page} aria-labelledby="mcp-title">
+        <button type="button" className={styles.back} onClick={close}>
+          <ChevronLeft size={15} aria-hidden="true" />
+          {t("mcp.title", "MCP Servers")}
+        </button>
+        <header className={styles.pageHeader}>
+          <div>
+            <h1 id="mcp-title">
+              {editing?.name ?? t("mcp.form.title", "Connect an MCP server")}
+            </h1>
+            <p>
+              {t(
+                "mcp.form.note",
+                "New servers stay disabled. Saving never starts a process.",
+              )}
+            </p>
+          </div>
+        </header>
+        {notices}
+        <div className={styles.formGrid}>
+          <Field label={t("mcp.form.name", "Name")}><input autoFocus={!editing} value={draft.name} onChange={(event) => update(setDraft, "name", event.target.value)} /></Field>
+          <Field label={t("mcp.form.transport", "Transport")}><select value={draft.transport} onChange={(event) => update(setDraft, "transport", event.target.value as Transport)}><option value="stdio">{mcpTransportLabel("stdio", t)}</option><option value="streamableHttp">{mcpTransportLabel("streamableHttp", t)}</option><option value="sse">{mcpTransportLabel("sse", t)}</option></select></Field>
+          {draft.transport === "stdio" ? (
+            <>
+              <Field label={t("mcp.form.command", "Command")} wide><input value={draft.command} onChange={(event) => update(setDraft, "command", event.target.value)} placeholder={t("mcp.form.commandPlaceholder", "Executable or absolute path")} /></Field>
+              <Field label={t("mcp.form.arguments", "Arguments")} wide><textarea rows={3} value={draft.args} onChange={(event) => update(setDraft, "args", event.target.value)} placeholder={t("mcp.form.argumentsPlaceholder", "One argument per line")} /></Field>
+            </>
+          ) : (
+            <>
+              <Field label="URL" wide><input value={draft.url} onChange={(event) => update(setDraft, "url", event.target.value)} placeholder="https://example.com/mcp" /></Field>
+              <Field label={t("mcp.form.authentication", "Authentication")}><select value={draft.auth} onChange={(event) => update(setDraft, "auth", event.target.value as Draft["auth"])}><option value="none">{t("mcp.form.authNone", "None / configured headers")}</option><option value="oauth">OAuth</option></select></Field>
+            </>
+          )}
+          <Field label={t("mcp.form.scope", "Scope")}><select value={draft.scope} onChange={(event) => update(setDraft, "scope", event.target.value as ConfigScope)}><option value="user">{configScopeLabel("user", t)}</option><option value="project" disabled={!canUseProjectScope}>{configScopeLabel("project", t)}</option></select></Field>
+        </div>
+        <details className={styles.advancedSettings} open={Boolean(editing)}>
+          <summary>{t("mcp.form.more", "More options")}</summary>
+          <div className={styles.formGrid}>
+            {draft.transport === "stdio" ? (
+              <>
+                <Field label={t("mcp.form.cwd", "Working directory")}><input value={draft.cwd} onChange={(event) => update(setDraft, "cwd", event.target.value)} /></Field>
+                <Field label={t("mcp.form.forwardEnvironment", "Forward environment")}><input value={draft.envVars} onChange={(event) => update(setDraft, "envVars", event.target.value)} placeholder="OPTIONAL_NAME" /></Field>
+                <Field label={t("mcp.form.requiredEnvironment", "Required environment")}><input value={draft.requiredEnvVars} onChange={(event) => update(setDraft, "requiredEnvVars", event.target.value)} placeholder="REQUIRED_API_KEY" /></Field>
+                <Field label={t("mcp.form.credentialBindings", "Credential bindings")} wide><textarea rows={2} value={draft.credentialEnv} onChange={(event) => update(setDraft, "credentialEnv", event.target.value)} placeholder="API_KEY=openrouter" /></Field>
+              </>
+            ) : (
+              <>
+                <Field label={t("mcp.form.headerEnv", "Headers from environment")} wide><textarea rows={2} value={draft.headerEnv} onChange={(event) => update(setDraft, "headerEnv", event.target.value)} placeholder="Authorization=MY_HEADER_ENV" /></Field>
+                <Field label={t("mcp.form.urlParamEnv", "URL parameters from environment")} wide><textarea rows={2} value={draft.urlParamEnv} onChange={(event) => update(setDraft, "urlParamEnv", event.target.value)} placeholder="apiKey=MY_API_KEY" /></Field>
+              </>
+            )}
+            <Field label={t("mcp.form.approval", "Approval")}><select value={draft.approvalMode} onChange={(event) => update(setDraft, "approvalMode", event.target.value as Draft["approvalMode"])}><option value="writes">{mcpApprovalLabel("writes", t)}</option><option value="prompt">{mcpApprovalLabel("prompt", t)}</option><option value="auto">{mcpApprovalLabel("auto", t)}</option></select></Field>
+            <Field label={t("mcp.form.enabledTools", "Enabled tools")}><input value={draft.enabledTools} onChange={(event) => update(setDraft, "enabledTools", event.target.value)} placeholder={t("mcp.form.enabledToolsPlaceholder", "Blank means all")} /></Field>
+            <Field label={t("mcp.form.disabledTools", "Disabled tools")}><input value={draft.disabledTools} onChange={(event) => update(setDraft, "disabledTools", event.target.value)} /></Field>
+            <Field label={t("mcp.form.startupTimeout", "Startup timeout (seconds)")}><input type="number" min="1" value={draft.startupTimeout} onChange={(event) => update(setDraft, "startupTimeout", event.target.value)} /></Field>
+            <Field label={t("mcp.form.toolTimeout", "Tool timeout (seconds)")}><input type="number" min="1" value={draft.toolTimeout} onChange={(event) => update(setDraft, "toolTimeout", event.target.value)} /></Field>
+            <label className={styles.checkboxField}><input type="checkbox" checked={draft.required} onChange={(event) => update(setDraft, "required", event.target.checked)} /> {t("mcp.form.required", "Required for agent startup")}</label>
+          </div>
+        </details>
+        <div className={styles.formActions}>
+          <button type="button" onClick={close}>{t("mcp.form.cancel", "Cancel")}</button>
+          <button className={styles.primaryButton} type="button" disabled={busy !== null || !draft.name.trim()} onClick={() => void save()}>{editing ? t("mcp.form.saveChanges", "Save changes") : t("mcp.form.add", "Add custom server")}</button>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className={styles.page} aria-labelledby="mcp-title">
       <header className={styles.pageHeader}>
@@ -220,31 +305,31 @@ export function McpPage({
             )}
           </p>
         </div>
-        <button
-          className={styles.secondaryButton}
-          type="button"
-          disabled={catalog.loading}
-          onClick={() => void catalog.refresh()}
-        >
-          <RefreshCw size={14} /> {t("mcp.refresh", "Refresh")}
-        </button>
+        <div className={styles.headerActions}>
+          <button
+            className={styles.iconButton}
+            type="button"
+            disabled={catalog.loading}
+            onClick={() => void catalog.refresh()}
+            aria-label={t("mcp.refresh", "Refresh")}
+            title={t("mcp.refresh", "Refresh")}
+          >
+            <RefreshCw size={15} />
+          </button>
+          <button
+            className={styles.primaryButton}
+            type="button"
+            onClick={() => {
+              setFeedback(null);
+              setDraft(EMPTY_DRAFT);
+            }}
+          >
+            {t("mcp.form.new", "New server")}
+          </button>
+        </div>
       </header>
 
-      {project ? (
-        <div className={styles.contextBar}>
-          <strong>{project.displayName}</strong>
-          <span>{project.canonicalPath}</span>
-        </div>
-      ) : null}
-      {catalog.error ? <p className={styles.errorBanner}>{catalog.error}</p> : null}
-      {feedback ? (
-        <p
-          aria-live="polite"
-          className={feedback.tone === "error" ? styles.errorBanner : styles.successBanner}
-        >
-          {feedback.message}
-        </p>
-      ) : null}
+      {notices}
       {authorizationUrl ? (
         <p>
           {t("mcp.browserDidNotOpen", "Browser did not open?")}{" "}
@@ -255,42 +340,122 @@ export function McpPage({
         </p>
       ) : null}
 
-      <section className={styles.section}>
-        <header className={styles.sectionHeader}>
-          <div>
-            <h2>{t("mcp.configured.title", "Configured servers")}</h2>
-          </div>
-          <span>
-            {t("mcp.configured.total", "{{total}} configured", {
-              total: servers.length,
-            })}
-          </span>
-        </header>
-        <div className={styles.cardList}>
-          {servers.length ? servers.map((server) => (
-            <article className={styles.card} key={`${server.source}:${server.id}`}>
-            <header>
-              <div>
-                <p className={styles.eyebrow}>{mcpSourceLabel(server.source, t)} · {mcpTransportLabel(server.transport, t)}</p>
-                <h2>{server.name}</h2>
-              </div>
-              <span className={styles.badge} data-status={mcpStatus(server)}>
-                {mcpStatusLabel(server, t)}
-              </span>
-            </header>
-            <p>{mcpConfigurationText(server, t)}</p>
-            <dl className={styles.metadata}>
-              <div><dt>{t("mcp.server.endpoint", "Endpoint")}</dt><dd>{server.command ?? server.url}</dd></div>
-              <div><dt>{t("mcp.server.configuration", "Configuration")}</dt><dd>{mcpConfigurationLabel(server.configurationState, t)}</dd></div>
-              <div><dt>{t("mcp.server.authentication", "Authentication")}</dt><dd>{mcpAuthLabel(server.authState, t)}</dd></div>
-              <div><dt>{t("mcp.server.lastCheck", "Last check")}</dt><dd>{mcpRuntimeText(server, t)}</dd></div>
-              <div><dt>{t("mcp.server.capabilities", "Capabilities")}</dt><dd>{capabilitySummary(t, server.toolCount, server.resourceCount, server.promptCount)}</dd></div>
-              <div><dt>{t("mcp.server.approval", "Approval")}</dt><dd>{mcpApprovalLabel(server.approvalMode, t)}</dd></div>
-              {server.missingEnvKeys.length ? (
-                <div><dt>{t("mcp.server.missingEnvironment", "Missing environment")}</dt><dd>{server.missingEnvKeys.join(", ")}</dd></div>
+      <section className={styles.rows}>
+        <h2>{t("mcp.configured.title", "Configured servers")}</h2>
+        {servers.length ? servers.map((server) => (
+          <article className={styles.row} key={`${server.source}:${server.id}`}>
+            <div>
+              <h3>{server.name}</h3>
+              <p>
+                <span data-status={mcpStatus(server)}>{mcpStatusLabel(server, t)}</span>
+                {" · "}{mcpSourceLabel(server.source, t)} · {mcpTransportLabel(server.transport, t)}
+              </p>
+            </div>
+            <div className={styles.headerActions}>
+              {server.auth !== "oauth" ? null : server.authState === "authenticated" ? (
+                <IconButton label={t("mcp.logout", "Logout")} disabled={busy !== null} onClick={() => void perform(`logout:${server.id}`, async () => {
+                  await catalog.logout(server.id);
+                  setFeedback({
+                    tone: "success",
+                    message: t("mcp.feedback.signedOut", "Signed out of {{name}}.", { name: server.name }),
+                  });
+                })}>
+                  <LogOut size={15} />
+                </IconButton>
+              ) : (
+                <button className={styles.secondaryButton} type="button" disabled={busy !== null || server.authState === "authorizing"} onClick={() => void perform(`login:${server.id}`, async () => {
+                  const flow = await catalog.startOAuth(server.id);
+                  setAuthorizationUrl(flow.authorizationUrl);
+                  setFeedback({
+                    tone: "success",
+                    message: t(
+                      "mcp.feedback.authorizationStarted",
+                      "Authorization started for {{name}}. Return here after approving access.",
+                      { name: server.name },
+                    ),
+                  });
+                })}>
+                  {t("mcp.authenticate", "Authenticate")}
+                </button>
+              )}
+              <IconButton
+                label={t("mcp.testConnection", "Test connection")}
+                disabled={busy !== null || server.configurationState === "invalid" || server.configurationState === "blocked"}
+                onClick={() => void perform(`test:${server.id}`, async () => {
+                  const result = await catalog.probe(server.id);
+                  setFeedback({
+                    tone: result.ok ? "success" : "error",
+                    message: result.ok
+                      ? t(
+                          "mcp.feedback.testPassed",
+                          "{{name}} passed its connection test: {{summary}}. The test connection is now closed.",
+                          {
+                            name: server.name,
+                            summary: capabilitySummary(t, result.toolCount, result.resourceCount, result.promptCount),
+                          },
+                        )
+                      : t(
+                          "mcp.feedback.testFailed",
+                          "{{name}} failed its connection test: {{error}}",
+                          { name: server.name, error: result.error },
+                        ),
+                  });
+                })}
+              >
+                <Play size={15} />
+              </IconButton>
+              {server.source !== "plugin" ? (
+                <>
+                  <IconButton label={t("mcp.edit", "Edit")} onClick={() => edit(server)}><Pencil size={15} /></IconButton>
+                  <IconButton label={t("mcp.remove", "Remove")} disabled={busy !== null || server.configurationState === "blocked"} onClick={() => {
+                    void (async () => {
+                      if (!(await confirmAction(
+                        t("mcp.removeConfirm", "Remove MCP server “{{name}}”?", { name: server.name }),
+                        { destructive: true, confirmLabel: t("mcp.remove", "Remove") },
+                      ))) return;
+                      await perform(`remove:${server.id}`, async () => {
+                        await catalog.remove(server.name, server.source === "project" ? "project" : "user");
+                        setFeedback({
+                          tone: "success",
+                          message: t("mcp.feedback.removed", "Removed {{name}}.", { name: server.name }),
+                        });
+                      });
+                    })();
+                  }}><Trash2 size={15} /></IconButton>
+                  <Switch
+                    checked={server.enabled}
+                    label={t("mcp.use", "Use {{name}}", { name: server.name })}
+                    disabled={busy !== null}
+                    onChange={(enabled) => void perform(`toggle:${server.id}`, async () => {
+                      await catalog.setEnabled(server.id, enabled);
+                      setFeedback({
+                        tone: "success",
+                        message: enabled
+                          ? t(
+                              "mcp.feedback.enabled",
+                              "Enabled {{name}}. The agent can now call its tools when a task needs them.",
+                              { name: server.name },
+                            )
+                          : t(
+                              "mcp.feedback.disabled",
+                              "Disabled {{name}}. It will not be offered to the agent on new turns.",
+                              { name: server.name },
+                            ),
+                      });
+                    })}
+                  />
+                </>
               ) : null}
-              {server.policyKey ? <div><dt>{t("mcp.server.pluginPolicy", "Plugin policy")}</dt><dd>{server.policyKey}</dd></div> : null}
-            </dl>
+            </div>
+            {server.missingEnvKeys.length ? (
+              <p className={styles.rowNotice}>
+                {t("mcp.templates.setBeforeTesting", "Set before testing: {{names}}", {
+                  names: server.missingEnvKeys.join(", "),
+                })}
+              </p>
+            ) : server.configurationState === "invalid" || server.configurationState === "blocked" ? (
+              <p className={styles.rowNotice}>{mcpConfigurationText(server, t)}</p>
+            ) : null}
             {server.toolChangeCount ? (
               <div className={styles.warningBlock}>
                 <strong role="status">
@@ -366,290 +531,140 @@ export function McpPage({
                     )}
                   </p>
                 )}
+                {server.toolChangesToken !== null && server.toolChangesComplete ? (
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    aria-label={t(
+                      "mcp.toolChanges.acceptFor",
+                      "I have read the changes to {{name}}",
+                      { name: server.name },
+                    )}
+                    onClick={() => void perform(`accept:${server.id}`, async () => {
+                      const after = await catalog.acceptToolChanges(
+                        server.id,
+                        server.toolChangesToken ?? "",
+                      );
+                      // Accepted only if it was what is on screen; otherwise
+                      // the notice now shows what the server said meanwhile.
+                      const left = after.servers.find(
+                        (item) => item.id === server.id && item.source === server.source,
+                      );
+                      setFeedback(
+                        left && left.toolChangeCount > 0
+                          ? {
+                              tone: "error",
+                              message: t(
+                                "mcp.feedback.toolChangesMoved",
+                                "{{name}} said something else while you were reading, so nothing was accepted. The notice shows what it says now.",
+                                { name: server.name },
+                              ),
+                            }
+                          : {
+                              tone: "success",
+                              message: t(
+                                "mcp.feedback.toolChangesAccepted",
+                                "{{name}} is compared with what it says now from here on.",
+                                { name: server.name },
+                              ),
+                            },
+                      );
+                    })}
+                  >
+                    <Check size={14} /> {t("mcp.toolChanges.accept", "I have read the changes")}
+                  </button>
+                ) : null}
               </div>
             ) : null}
-            <div className={styles.cardActions}>
-              {server.toolChangesToken !== null && server.toolChangesComplete ? (
-                <button
-                  type="button"
-                  disabled={busy !== null}
-                  aria-label={t(
-                    "mcp.toolChanges.acceptFor",
-                    "I have read the changes to {{name}}",
-                    { name: server.name },
-                  )}
-                  onClick={() => void perform(`accept:${server.id}`, async () => {
-                    const after = await catalog.acceptToolChanges(
-                      server.id,
-                      server.toolChangesToken ?? "",
-                    );
-                    // Accepted only if it was what is on screen; otherwise
-                    // the notice now shows what the server said meanwhile.
-                    const left = after.servers.find(
-                      (item) => item.id === server.id && item.source === server.source,
-                    );
-                    setFeedback(
-                      left && left.toolChangeCount > 0
-                        ? {
-                            tone: "error",
-                            message: t(
-                              "mcp.feedback.toolChangesMoved",
-                              "{{name}} said something else while you were reading, so nothing was accepted. The notice shows what it says now.",
-                              { name: server.name },
-                            ),
-                          }
-                        : {
-                            tone: "success",
-                            message: t(
-                              "mcp.feedback.toolChangesAccepted",
-                              "{{name}} is compared with what it says now from here on.",
-                              { name: server.name },
-                            ),
-                          },
-                    );
-                  })}
-                >
-                  <Check size={14} /> {t("mcp.toolChanges.accept", "I have read the changes")}
-                </button>
-              ) : null}
+            <details>
+              <summary>{t("mcp.server.more", "Details")}</summary>
+              <dl className={styles.metadata}>
+                <div><dt>{t("mcp.server.endpoint", "Endpoint")}</dt><dd>{server.command ? [server.command, ...server.args].join(" ") : server.url}</dd></div>
+                <div><dt>{t("mcp.server.authentication", "Authentication")}</dt><dd>{mcpAuthLabel(server.authState, t)}</dd></div>
+                <div><dt>{t("mcp.server.lastCheck", "Last check")}</dt><dd>{mcpRuntimeText(server, t)}</dd></div>
+                <div><dt>{t("mcp.server.capabilities", "Capabilities")}</dt><dd>{capabilitySummary(t, server.toolCount, server.resourceCount, server.promptCount)}</dd></div>
+                <div><dt>{t("mcp.server.approval", "Approval")}</dt><dd>{mcpApprovalLabel(server.approvalMode, t)}</dd></div>
+                {server.policyKey ? <div><dt>{t("mcp.server.pluginPolicy", "Plugin policy")}</dt><dd>{server.policyKey}</dd></div> : null}
+              </dl>
+            </details>
+          </article>
+        )) : catalog.loading ? null : (
+          <p className={styles.emptyCopy}>
+            {t("mcp.empty.title", "No MCP servers configured")}
+          </p>
+        )}
+      </section>
+
+      <section className={styles.rows}>
+        <h2>{t("mcp.templates.title", "Reviewed MCP templates")}</h2>
+        {presets.map((preset) => (
+          <article className={styles.row} key={preset.id}>
+            <div>
+              <h3>{preset.displayName}</h3>
+              <p>
+                {t(
+                  `mcp.template.${preset.id}`,
+                  [preset.description, `Needs ${preset.requires}.`, preset.note]
+                    .filter(Boolean)
+                    .join(" "),
+                )}
+              </p>
+            </div>
+            <a
+              className={styles.iconButton}
+              href={preset.docsUrl}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={t("mcp.templates.docsFor", "{{name}} docs", { name: preset.displayName })}
+              title={t("mcp.templates.docs", "Docs")}
+            >
+              <ExternalLink size={15} />
+            </a>
+            {preset.configured ? (
+              <span className={styles.badge}>{t("mcp.templates.configured", "configured")}</span>
+            ) : (
               <button
+                className={styles.secondaryButton}
                 type="button"
-                disabled={busy !== null || server.configurationState === "invalid" || server.configurationState === "blocked"}
-                onClick={() => void perform(`test:${server.id}`, async () => {
-                  const result = await catalog.probe(server.id);
+                disabled={busy !== null}
+                onClick={() => void perform(`preset:${preset.id}`, async () => {
+                  await catalog.addPreset(preset.id);
                   setFeedback({
-                    tone: result.ok ? "success" : "error",
-                    message: result.ok
-                      ? t(
-                          "mcp.feedback.testPassed",
-                          "{{name}} passed its connection test: {{summary}}. The test connection is now closed.",
-                          {
-                            name: server.name,
-                            summary: capabilitySummary(t, result.toolCount, result.resourceCount, result.promptCount),
-                          },
-                        )
-                      : t(
-                          "mcp.feedback.testFailed",
-                          "{{name}} failed its connection test: {{error}}",
-                          { name: server.name, error: result.error },
-                        ),
+                    tone: "success",
+                    message: t(
+                      "mcp.feedback.presetAdded",
+                      "Added {{name}} in disabled state. No package was downloaded and no process was started. Test it before enabling.",
+                      { name: preset.displayName },
+                    ),
                   });
                 })}
               >
-                <Play size={14} /> {t("mcp.testConnection", "Test connection")}
+                {t("mcp.templates.add", "Add server")}
               </button>
-              {server.auth === "oauth" ? (
-                server.authState === "authenticated" ? (
-                  <button type="button" disabled={busy !== null} onClick={() => void perform(`logout:${server.id}`, async () => {
-                    await catalog.logout(server.id);
-                    setFeedback({
-                      tone: "success",
-                      message: t("mcp.feedback.signedOut", "Signed out of {{name}}.", { name: server.name }),
-                    });
-                  })}>
-                    <LogOut size={14} /> {t("mcp.logout", "Logout")}
-                  </button>
-                ) : (
-                  <button type="button" disabled={busy !== null || server.authState === "authorizing"} onClick={() => void perform(`login:${server.id}`, async () => {
-                    const flow = await catalog.startOAuth(server.id);
-                    setAuthorizationUrl(flow.authorizationUrl);
-                    setFeedback({
-                      tone: "success",
-                      message: t(
-                        "mcp.feedback.authorizationStarted",
-                        "Authorization started for {{name}}. Return here after approving access.",
-                        { name: server.name },
-                      ),
-                    });
-                  })}>
-                    <LogIn size={14} /> {t("mcp.authenticate", "Authenticate")}
-                  </button>
-                )
-              ) : null}
-              {server.source !== "plugin" ? (
-                <>
-                  <button type="button" disabled={busy !== null} onClick={() => void perform(`toggle:${server.id}`, async () => {
-                    await catalog.setEnabled(server.id, !server.enabled);
-                    setFeedback({
-                      tone: "success",
-                      message: server.enabled
-                        ? t(
-                            "mcp.feedback.disabled",
-                            "Disabled {{name}}. It will not be offered to the agent on new turns.",
-                            { name: server.name },
-                          )
-                        : t(
-                            "mcp.feedback.enabled",
-                            "Enabled {{name}}. The agent can now call its tools when a task needs them.",
-                            { name: server.name },
-                          ),
-                    });
-                  })}>
-                    <CirclePower size={14} />{" "}
-                    {server.enabled ? t("mcp.disable", "Disable") : t("mcp.enable", "Enable")}
-                  </button>
-                  <button type="button" onClick={() => edit(server)}><Pencil size={14} /> {t("mcp.edit", "Edit")}</button>
-                  <button type="button" disabled={busy !== null || server.configurationState === "blocked"} onClick={() => {
-                    void (async () => {
-                      if (!(await confirmAction(
-                        t("mcp.removeConfirm", "Remove MCP server “{{name}}”?", { name: server.name }),
-                        { destructive: true, confirmLabel: t("mcp.remove", "Remove") },
-                      ))) return;
-                      await perform(`remove:${server.id}`, async () => {
-                        await catalog.remove(server.name, server.source === "project" ? "project" : "user");
-                        setFeedback({
-                          tone: "success",
-                          message: t("mcp.feedback.removed", "Removed {{name}}.", { name: server.name }),
-                        });
-                      });
-                    })();
-                  }}><Trash2 size={14} /> {t("mcp.remove", "Remove")}</button>
-                </>
-              ) : null}
-            </div>
-          </article>
-        )) : (
-          <article className={styles.card}>
-            <Cable size={18} />
-            <h2>{t("mcp.empty.title", "No MCP servers configured")}</h2>
-            <p>
-              {t(
-                "mcp.empty.hint",
-                "Add a reviewed template or configure a custom server below.",
-              )}
-            </p>
-          </article>
-        )}
-        </div>
-      </section>
-
-      <section className={styles.section}>
-        <header className={styles.sectionHeader}>
-          <div>
-            <h2>{t("mcp.templates.title", "Reviewed MCP templates")}</h2>
-            <p className={styles.cardDescription}>
-              {t(
-                "mcp.templates.description",
-                "Adding a template saves configuration only. It does not download a package, start a process, or enable tools.",
-              )}
-            </p>
-          </div>
-          <span>
-            {t("mcp.templates.total", "{{total}} templates", {
-              total: presets.length,
-            })}
-          </span>
-        </header>
-        <div className={styles.cardList}>
-          {presets.map((preset) => (
-            <article className={styles.card} key={preset.id}>
-              <header>
-                <div>
-                  <p className={styles.eyebrow}>{mcpCategoryLabel(preset.category, t)} · {mcpTransportLabel(preset.transport, t)}</p>
-                  <h2>{preset.displayName}</h2>
-                </div>
-                <span className={styles.badge} data-status={preset.configured ? "configured" : "available"}>
-                  {preset.configured
-                    ? t("mcp.templates.configured", "configured")
-                    : t("mcp.templates.available", "available")}
-                </span>
-              </header>
-              <p>{preset.description}</p>
-              <p>{preset.requires}{preset.note ? ` · ${preset.note}` : ""}</p>
-              {preset.missingEnvironment.length ? (
-                <p>
-                  {t("mcp.templates.setBeforeTesting", "Set before testing: {{names}}", {
-                    names: preset.missingEnvironment.join(", "),
-                  })}
-                </p>
-              ) : null}
-              <div className={styles.cardActions}>
-                <a href={preset.docsUrl} target="_blank" rel="noreferrer">
-                  {t("mcp.templates.docs", "Docs")} <ExternalLink size={12} />
-                </a>
-                <button
-                  type="button"
-                  disabled={preset.configured || busy !== null}
-                  onClick={() => void perform(`preset:${preset.id}`, async () => {
-                    await catalog.addPreset(preset.id);
-                    setFeedback({
-                      tone: "success",
-                      message: t(
-                        "mcp.feedback.presetAdded",
-                        "Added {{name}} in disabled state. No package was downloaded and no process was started. Test it before enabling.",
-                        { name: preset.displayName },
-                      ),
-                    });
-                  })}
-                >
-                  <Plus size={14} /> {t("mcp.templates.add", "Add server")}
-                </button>
-              </div>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <article className={styles.formCard}>
-        <header>
-          <div>
-            <p className={styles.eyebrow}>
-              {editing
-                ? t("mcp.form.editEyebrow", "Edit server")
-                : t("mcp.form.customEyebrow", "Custom server")}
-            </p>
-            <h2>{editing?.name ?? t("mcp.form.title", "Connect an MCP server")}</h2>
-          </div>
-          {editing ? <button type="button" onClick={() => setDraft(EMPTY_DRAFT)}>{t("mcp.form.cancel", "Cancel")}</button> : null}
-        </header>
-        <div className={styles.formGrid}>
-          <Field label={t("mcp.form.name", "Name")}><input value={draft.name} onChange={(event) => update(setDraft, "name", event.target.value)} /></Field>
-          <Field label={t("mcp.form.scope", "Scope")}><select value={draft.scope} onChange={(event) => update(setDraft, "scope", event.target.value as ConfigScope)}><option value="user">{configScopeLabel("user", t)}</option><option value="project" disabled={!canUseProjectScope}>{configScopeLabel("project", t)}</option></select></Field>
-          <Field label={t("mcp.form.transport", "Transport")}><select value={draft.transport} onChange={(event) => update(setDraft, "transport", event.target.value as Transport)}><option value="stdio">{mcpTransportLabel("stdio", t)}</option><option value="streamableHttp">{mcpTransportLabel("streamableHttp", t)}</option><option value="sse">{mcpTransportLabel("sse", t)}</option></select></Field>
-          <Field label={t("mcp.form.approval", "Approval")}><select value={draft.approvalMode} onChange={(event) => update(setDraft, "approvalMode", event.target.value as Draft["approvalMode"])}><option value="writes">{mcpApprovalLabel("writes", t)}</option><option value="prompt">{mcpApprovalLabel("prompt", t)}</option><option value="auto">{mcpApprovalLabel("auto", t)}</option></select></Field>
-          {draft.transport === "stdio" ? (
-            <>
-              <Field label={t("mcp.form.command", "Command")} wide><input value={draft.command} onChange={(event) => update(setDraft, "command", event.target.value)} placeholder={t("mcp.form.commandPlaceholder", "Executable or absolute path")} /></Field>
-              <Field label={t("mcp.form.arguments", "Arguments")} wide><textarea rows={3} value={draft.args} onChange={(event) => update(setDraft, "args", event.target.value)} placeholder={t("mcp.form.argumentsPlaceholder", "One argument per line")} /></Field>
-              <Field label={t("mcp.form.cwd", "Working directory")}><input value={draft.cwd} onChange={(event) => update(setDraft, "cwd", event.target.value)} /></Field>
-              <Field label={t("mcp.form.forwardEnvironment", "Forward environment")}><input value={draft.envVars} onChange={(event) => update(setDraft, "envVars", event.target.value)} placeholder="OPTIONAL_NAME" /></Field>
-              <Field label={t("mcp.form.requiredEnvironment", "Required environment")}><input value={draft.requiredEnvVars} onChange={(event) => update(setDraft, "requiredEnvVars", event.target.value)} placeholder="REQUIRED_API_KEY" /></Field>
-              <Field label={t("mcp.form.credentialBindings", "Credential bindings")} wide><textarea rows={2} value={draft.credentialEnv} onChange={(event) => update(setDraft, "credentialEnv", event.target.value)} placeholder="API_KEY=openrouter" /></Field>
-            </>
-          ) : (
-            <>
-              <Field label="URL" wide><input value={draft.url} onChange={(event) => update(setDraft, "url", event.target.value)} placeholder="https://example.com/mcp" /></Field>
-              <Field label={t("mcp.form.authentication", "Authentication")}><select value={draft.auth} onChange={(event) => update(setDraft, "auth", event.target.value as Draft["auth"])}><option value="none">{t("mcp.form.authNone", "None / configured headers")}</option><option value="oauth">OAuth</option></select></Field>
-              <Field label={t("mcp.form.headerEnv", "Headers from environment")} wide><textarea rows={2} value={draft.headerEnv} onChange={(event) => update(setDraft, "headerEnv", event.target.value)} placeholder="Authorization=MY_HEADER_ENV" /></Field>
-              <Field label={t("mcp.form.urlParamEnv", "URL parameters from environment")} wide><textarea rows={2} value={draft.urlParamEnv} onChange={(event) => update(setDraft, "urlParamEnv", event.target.value)} placeholder="apiKey=MY_API_KEY" /></Field>
-            </>
-          )}
-          <Field label={t("mcp.form.enabledTools", "Enabled tools")}><input value={draft.enabledTools} onChange={(event) => update(setDraft, "enabledTools", event.target.value)} placeholder={t("mcp.form.enabledToolsPlaceholder", "Blank means all")} /></Field>
-          <Field label={t("mcp.form.disabledTools", "Disabled tools")}><input value={draft.disabledTools} onChange={(event) => update(setDraft, "disabledTools", event.target.value)} /></Field>
-          <Field label={t("mcp.form.startupTimeout", "Startup timeout (seconds)")}><input type="number" min="1" value={draft.startupTimeout} onChange={(event) => update(setDraft, "startupTimeout", event.target.value)} /></Field>
-          <Field label={t("mcp.form.toolTimeout", "Tool timeout (seconds)")}><input type="number" min="1" value={draft.toolTimeout} onChange={(event) => update(setDraft, "toolTimeout", event.target.value)} /></Field>
-          <label className={styles.checkboxField}><input type="checkbox" checked={draft.required} onChange={(event) => update(setDraft, "required", event.target.checked)} /> {t("mcp.form.required", "Required for agent startup")}</label>
-        </div>
-        <div className={styles.formActions}>
-          <span>
-            {t(
-              "mcp.form.note",
-              "New servers stay disabled. Saving never starts a process.",
             )}
-          </span>
-          <button className={styles.primaryButton} type="button" disabled={busy !== null || !draft.name.trim()} onClick={() => void save()}><Plus size={14} /> {editing ? t("mcp.form.saveChanges", "Save changes") : t("mcp.form.add", "Add custom server")}</button>
-        </div>
-      </article>
+          </article>
+        ))}
+        <p className={styles.note}>
+          {t(
+            "mcp.templates.description",
+            "Adding a template saves configuration only. It does not download a package, start a process, or enable tools.",
+          )}
+        </p>
+      </section>
     </section>
   );
+}
+
+function IconButton({ label, disabled, onClick, children }: { label: string; disabled?: boolean; onClick(): void; children: ReactNode }) {
+  return <button type="button" className={styles.iconButton} aria-label={label} title={label} disabled={disabled} onClick={onClick}>{children}</button>;
 }
 
 function Field({ label, wide = false, children }: { label: string; wide?: boolean; children: ReactNode }) {
   return <label className={wide ? styles.wideField : undefined}>{label}{children}</label>;
 }
 
-function update<K extends keyof Draft>(setDraft: Dispatch<SetStateAction<Draft>>, key: K, value: Draft[K]) {
-  setDraft((current) => ({ ...current, [key]: value }));
+function update<K extends keyof Draft>(setDraft: Dispatch<SetStateAction<Draft | null>>, key: K, value: Draft[K]) {
+  setDraft((current) => current && { ...current, [key]: value });
 }
 
 function csv(value: string): string[] {

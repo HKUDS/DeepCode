@@ -74,3 +74,40 @@
   right: 8px;
   width: calc(100vw - 16px);
 }
+
+/* Without access there is no app to show: this is the page (App). */
+.access {
+  display: grid;
+  height: 100%;
+  align-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 32px 24px 96px;
+  background: var(--surface-canvas);
+  text-align: center;
+}
+
+.access h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.857rem;
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-tight);
+}
+
+.access p {
+  max-width: 440px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+  text-wrap: balance;
+}
+
+.access code {
+  padding: 10px 18px;
+  border-radius: var(--radius-md);
+  background: var(--surface-code);
+  font: var(--text-sm) var(--font-mono);
+  user-select: all;
+}

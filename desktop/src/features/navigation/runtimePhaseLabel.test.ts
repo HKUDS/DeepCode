@@ -22,5 +22,5 @@ it("names every service phase in the interface language", () => {
   // The sidebar used to show the raw phase ("stopped") outside English.
   expect(labels.filter((label) => /[A-Za-z]/.test(label))).toEqual([]);
   expect(new Set(labels).size).toBe(PHASES.length);
-  expect(runtimePhaseLabel("stopped", i18n.t)).toBe("本地智能体已停止");
+  expect(runtimePhaseLabel("stopped", i18n.t)).toBe("已停止");
 });

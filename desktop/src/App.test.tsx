@@ -690,7 +690,9 @@ class TestRuntime implements ClientRuntime {
       case "thread/list":
         return {
           threads: this.threadState.filter(
-            (candidate) => candidate.status !== "archived",
+            (candidate) =>
+              (params as MethodParams["thread/list"]).includeArchived ||
+              candidate.status !== "archived",
           ),
         } as MethodResults[M];
       case "thread/start": {
@@ -853,8 +855,8 @@ class TestRuntime implements ClientRuntime {
           throw new Error(`Missing test thread: ${request.threadId}`);
         this.threadState[index] = {
           ...this.threadState[index],
-          status: "archived",
-          archivedAt: "2026-07-16T02:00:00Z",
+          status: request.archived === false ? "idle" : "archived",
+          archivedAt: request.archived === false ? null : "2026-07-16T02:00:00Z",
         };
         return { thread: this.threadState[index] } as MethodResults[M];
       }
@@ -1807,12 +1809,13 @@ describe("desktop command center", () => {
     expect(
       screen.getByRole("heading", { name: "Start a local coding Session" }),
     ).toBeTruthy();
+    // Nothing is said about Projects until the service has listed them.
+    expect(screen.queryByText("Open a local folder")).toBeNull();
+    expect(await screen.findByText("Open a local folder")).toBeTruthy();
     expect(
       screen.getAllByRole("button", { name: "Open project folder" }),
     ).toHaveLength(2);
-    await waitFor(() =>
-      expect(screen.getByText("Local agent ready")).toBeTruthy(),
-    );
+    expect(screen.getByText("Local agent ready")).toBeTruthy();
   });
 
   it("keeps what sits above the composer clear of it as the composer grows", async () => {
@@ -1975,9 +1978,9 @@ describe("desktop command center", () => {
     await waitFor(() => expect(runtime.calls).toContain("automation/run"));
 
     fireEvent.click(screen.getByRole("button", { name: "Runs" }));
-    expect(await screen.findByText(/· completed/)).toBeTruthy();
+    expect(await screen.findAllByText("completed")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    fireEvent.click(screen.getByRole("switch"));
     await waitFor(() => {
       const request = runtime.requests.find(
         (candidate) =>
@@ -1988,7 +1991,7 @@ describe("desktop command center", () => {
       expect(request).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Open Session" }));
+    fireEvent.click(screen.getByRole("button", { name: "Repository caretaker" }));
     await screen.findByRole("heading", { name: "Repository caretaker" });
     expect(
       runtime.requests.filter(
@@ -2282,15 +2285,12 @@ describe("desktop command center", () => {
       { timeout: 5_000 },
     );
     const picker = await within(dialog).findByRole("combobox", {
-      name: "Default for new Sessions",
+      name: "Agent preset for new Sessions",
     });
     await within(dialog).findByRole("option", {
       name: "Code reader · Built in",
     });
     fireEvent.change(picker, { target: { value: "code-reader" } });
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Save preset default" }),
-    );
 
     await waitFor(() =>
       expect(
@@ -2306,7 +2306,7 @@ describe("desktop command center", () => {
     );
   });
 
-  it("switches the appearance mode from the tri-cards", async () => {
+  it("switches the theme from its cards", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);
 
@@ -2317,6 +2317,7 @@ describe("desktop command center", () => {
       { name: "Settings" },
       { timeout: 5_000 },
     );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Appearance" }));
     const dark = within(dialog).getByRole("button", { name: "Dark" });
     expect(dark.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(dark);
@@ -2337,6 +2338,7 @@ describe("desktop command center", () => {
       { name: "Settings" },
       { timeout: 5_000 },
     );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Appearance" }));
     const input = within(dialog).getByLabelText(
       "Import VS Code theme",
     ) as HTMLInputElement;
@@ -2365,7 +2367,7 @@ describe("desktop command center", () => {
     expect(
       document.documentElement.style.getPropertyValue("--surface-canvas"),
     ).toBe("#102030");
-    expect(within(dialog).getByRole("option", { name: /Ocean/ })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: /Ocean/ })).toBeTruthy();
 
     const invalid = new File(["theme"], "invalid.json");
     Object.defineProperty(invalid, "text", {
@@ -2430,10 +2432,11 @@ describe("desktop command center", () => {
       within(nav)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["通用", "模型", "插件", "智能体预设"]);
+    ).toEqual(["通用", "外观", "模型", "智能体预设", "已归档", "关于"]);
     expect(screen.getByRole("button", { name: "打开配置文件" })).toBeTruthy();
+    fireEvent.click(within(nav).getByRole("button", { name: "外观" }));
     expect(
-      within(dialog).getByRole("group", { name: "外观模式" }),
+      within(dialog).getByRole("group", { name: "主题" }),
     ).toBeTruthy();
     expect(
       within(dialog).getByRole("button", { name: "浅色" }),
@@ -2448,17 +2451,13 @@ describe("desktop command center", () => {
     expect(within(dialog).getByLabelText(/^字号/)).toBeTruthy();
     expect(within(dialog).getByLabelText("首选字体")).toBeTruthy();
     expect(
-      within(dialog).getByRole("option", { name: "纸张 · 暖色低蓝光" }),
-    ).toBeTruthy();
-    expect(
-      within(dialog).getByText(
-        "这些显示设置仅保存在本机，会立即生效，不属于项目配置。",
-      ),
+      within(dialog).getByRole("button", { name: "纸张" }),
     ).toBeTruthy();
     expect(
       within(dialog).getByRole("button", { name: "恢复默认设置" }),
     ).toBeTruthy();
 
+    fireEvent.click(within(nav).getByRole("button", { name: "通用" }));
     // Switching back restores English for the remaining tests' queries.
     fireEvent.change(
       screen.getByRole("combobox", { name: "界面语言" }),
@@ -2474,7 +2473,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     const composer = screen.getByLabelText("任务指令");
-    fireEvent.change(composer, { target: { value: "/rename" } });
+    fireEvent.change(composer, { target: { value: "/rename " } });
     fireEvent.keyDown(composer, { key: "Enter" });
     expect(await screen.findByText("用法：/rename <会话标题>")).toBeTruthy();
     fireEvent.change(composer, { target: { value: "" } });
@@ -2487,7 +2486,7 @@ describe("desktop command center", () => {
     expect(
       await screen.findByRole("heading", { name: "MCP 服务器" }),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "添加自定义服务器" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "新建" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "技能" }));
     expect(await screen.findByRole("heading", { name: "技能" })).toBeTruthy();
@@ -2504,9 +2503,6 @@ describe("desktop command center", () => {
     const dialog = await screen.findByRole("dialog", { name: "设置" });
     expect(
       await within(dialog).findByRole("combobox", { name: "会话默认权限" }),
-    ).toBeTruthy();
-    expect(
-      within(dialog).getByRole("button", { name: "保存安全设置" }),
     ).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "模型" }));
     expect(
@@ -2536,7 +2532,14 @@ describe("desktop command center", () => {
       within(nav)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["General", "Models", "Plugins", "Agent presets"]);
+    ).toEqual([
+      "General",
+      "Appearance",
+      "Models",
+      "Agent presets",
+      "Archived",
+      "About",
+    ]);
 
     // General is active by default and carries the permission card.
     expect(
@@ -2565,7 +2568,7 @@ describe("desktop command center", () => {
     await screen.findByRole("heading", { name: "AI providers" });
     expect(screen.queryByRole("note")).toBeNull();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Write to" }), {
+    fireEvent.change(screen.getByRole("combobox", { name: "Save to" }), {
       target: { value: "project" },
     });
     expect(
@@ -2636,6 +2639,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "About" }));
 
     await screen.findByRole("heading", { name: "Settings" });
     expect(
@@ -2669,6 +2673,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "About" }));
     expect(await screen.findByText("Diagnostics are unavailable")).toBeTruthy();
     const runChecks = screen.getByRole("button", {
       name: "Run checks",
@@ -2693,14 +2698,11 @@ describe("desktop command center", () => {
     });
     expect((access as HTMLSelectElement).value).toBe("");
     expect(
-      screen.getByRole("option", { name: "Use resolved fallback · Ask" }),
+      within(access).getByRole("option", { name: "Default · Ask" }),
     ).toBeTruthy();
     expect(screen.queryByLabelText("Enable command sandbox")).toBeNull();
 
     fireEvent.change(access, { target: { value: "read_only" } });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Save safety settings" }),
-    );
 
     await waitFor(() =>
       expect(
@@ -2736,9 +2738,6 @@ describe("desktop command center", () => {
       name: "Default Session access",
     });
     fireEvent.change(access, { target: { value: "full_access" } });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Save safety settings" }),
-    );
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     expect(
       runtime.requests.some(
@@ -2750,9 +2749,7 @@ describe("desktop command center", () => {
     ).toBe(false);
 
     confirm.mockReturnValue(true);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Save safety settings" }),
-    );
+    fireEvent.change(access, { target: { value: "full_access" } });
     await waitFor(() =>
       expect(
         runtime.requests.find(
@@ -2776,7 +2773,7 @@ describe("desktop command center", () => {
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     const scope = await screen.findByRole("combobox", {
-      name: "Write to",
+      name: "Save to",
     });
     fireEvent.change(scope, { target: { value: "project" } });
     const access = screen.getByRole("combobox", {
@@ -2788,17 +2785,11 @@ describe("desktop command center", () => {
     ).toBeTruthy();
 
     fireEvent.change(access, { target: { value: "read_only" } });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Save safety settings" }),
-    );
     await waitFor(() =>
       expect((access as HTMLSelectElement).value).toBe("read_only"),
     );
 
     fireEvent.change(access, { target: { value: "" } });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Save safety settings" }),
-    );
     await waitFor(() => {
       const updates = runtime.requests.filter(
         (request) => request.method === "settings/update",
@@ -2820,7 +2811,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const scope = await screen.findByRole("combobox", { name: "Write to" });
+    const scope = await screen.findByRole("combobox", { name: "Save to" });
     expect(
       screen.getByText(/project's deepcode_config\.json asks for Full access/),
     ).toBeTruthy();
@@ -2847,7 +2838,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const scope = await screen.findByRole("combobox", { name: "Write to" });
+    const scope = await screen.findByRole("combobox", { name: "Save to" });
     expect(
       screen.getByText(
         /asks for a default access less strict than yours\. DeepCode ignores that: a project's settings file can make your settings stricter, not looser/,
@@ -2866,7 +2857,7 @@ describe("desktop command center", () => {
     expect(ask().textContent).toContain("less strict than your user default");
   });
 
-  it("keeps Settings edits when saving them fails", async () => {
+  it("says when a setting did not save and keeps the model draft", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     const original = runtime.request.bind(runtime);
     let failedUpdates = 0;
@@ -2890,13 +2881,13 @@ describe("desktop command center", () => {
       name: "Default Session access",
     })) as HTMLSelectElement;
     fireEvent.change(access, { target: { value: "read_only" } });
-    const saveAccess = within(dialog).getByRole("button", {
-      name: "Save safety settings",
-    }) as HTMLButtonElement;
-    fireEvent.click(saveAccess);
-    await waitFor(() => expect(failedUpdates).toBe(1));
-    await waitFor(() => expect(saveAccess.disabled).toBe(false));
-    expect(access.value).toBe("read_only");
+    // A choice that did not save shows the old value again, and why.
+    expect((await within(dialog).findByRole("alert")).textContent).toBe(
+      "config is locked",
+    );
+    await waitFor(() => expect(access.disabled).toBe(false));
+    expect(access.value).toBe("");
+    expect(failedUpdates).toBe(1);
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Models" }));
     const effort = (await within(dialog).findByRole("combobox", {
@@ -2956,9 +2947,8 @@ describe("desktop command center", () => {
     // Saving runs the staged check automatically; its result lands on the
     // row card without a separate Check action.
     expect(
-      await within(card as HTMLElement).findByText("Credential"),
+      await within(card as HTMLElement).findByText("Catalog connected"),
     ).toBeTruthy();
-    expect(within(card as HTMLElement).getByText("Model catalog")).toBeTruthy();
 
     fireEvent.click(
       within(card as HTMLElement).getByRole("button", { name: "Edit" }),
@@ -3175,6 +3165,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "About" }));
     await screen.findByRole("heading", { name: "Application updates" });
     fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
 
@@ -3452,12 +3443,13 @@ describe("desktop command center", () => {
         screen.getByRole("heading", { name: "Recovered task" }),
       ).toBeTruthy(),
     );
-    fireEvent.change(screen.getByPlaceholderText("Search Sessions"), {
-      target: { value: "Cross-project" },
-    });
-    fireEvent.click(
+    const search = screen.getByPlaceholderText("Search Sessions");
+    fireEvent.change(search, { target: { value: "Cross-project" } });
+    expect(
       screen.getByRole("button", { name: "Open Session Cross-project task" }),
-    );
+    ).toBeTruthy();
+    // Enter opens the first match.
+    fireEvent.keyDown(search, { key: "Enter" });
 
     await waitFor(() => {
       expect(
@@ -3504,7 +3496,7 @@ describe("desktop command center", () => {
     await waitFor(() => {
       expect(
         screen.getByRole("heading", {
-          name: "No Sessions here yet.",
+          name: "No Sessions here yet",
         }),
       ).toBeTruthy();
       expect(
@@ -3515,6 +3507,16 @@ describe("desktop command center", () => {
     });
     expect(runtime.calls).toContain("thread/rename");
     expect(runtime.calls).toContain("thread/archive");
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Archived" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Restore Architecture audit" }),
+    );
+    expect(await screen.findByText(/Nothing archived/)).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Open Session Architecture audit" }),
+    ).toBeTruthy();
   });
 
   it("permanently deletes a Session only after explicit destructive confirmation", async () => {
@@ -3532,7 +3534,7 @@ describe("desktop command center", () => {
     );
 
     const dialog = screen.getByRole("alertdialog", {
-      name: "Delete Recovered task",
+      name: "Delete “Recovered task” permanently?",
     });
     expect(
       within(dialog).getByText("Workspace files stay untouched.", {
@@ -3662,6 +3664,36 @@ describe("desktop command center", () => {
     expect(runtime.calls).toContain("thread/rename");
   });
 
+  it("completes a file and a command from the message box with the keyboard", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    const request = runtime.request.bind(runtime);
+    vi.spyOn(runtime, "request").mockImplementation((async (method, params) =>
+      method === "file/list"
+        ? {
+            entries: [
+              { path: "src", name: "src", kind: "directory", hidden: false },
+              { path: "src/main.py", name: "main.py", kind: "file", hidden: false },
+            ],
+            truncated: false,
+          }
+        : request(method, params)) as typeof runtime.request);
+    render(<App runtime={runtime} />);
+
+    const box = (await screen.findByLabelText("Task instruction")) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Fix @mai" } });
+    expect(
+      (await screen.findByRole("option", { name: /main\.py/ })).getAttribute("aria-selected"),
+    ).toBe("true");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(box.value).toBe("Fix src/main.py ");
+    expect(runtime.calls).not.toContain("turn/start");
+
+    fireEvent.change(box, { target: { value: "/re" } });
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(box.value).toBe("/rename ");
+  });
+
   it("applies real per-Session model and access settings", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);
@@ -3683,15 +3715,14 @@ describe("desktop command center", () => {
       screen.getByRole("combobox", { name: "Context window cap" }),
       { target: { value: "64000" } },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() => {
       expect(runtime.calls).toContain("thread/execution/update");
       expect(screen.getByText("gpt-5-mini")).toBeTruthy();
     });
     expect(
-      runtime.requests.find(
-        (request) => request.method === "thread/execution/update",
-      )?.params,
+      runtime.requests
+        .filter((request) => request.method === "thread/execution/update")
+        .at(-1)?.params,
     ).toEqual({
       threadId: thread.id,
       connectionId: "openai",
@@ -3861,7 +3892,7 @@ describe("desktop command center", () => {
       await screen.findByRole("button", { name: "Add files, Skills or a Goal" }),
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Attach workspace files" }),
+      screen.getByRole("button", { name: "Add files" }),
     );
     await screen.findByText("App.tsx");
     expect(

@@ -46,6 +46,12 @@ export function presentItem(item: Item, t: TFunction): ItemPresentation {
           item.summary,
       };
     case "plan":
+      if (item.payload.interactionId)
+        return {
+          stage: t("item.stage.plan", "Plan"),
+          label: t("workflow.interaction.title", "Review the plan"),
+          body: null,
+        };
       return {
         stage: t("item.stage.plan", "Plan"),
         label: t("item.kind.plan", "Execution plan"),
@@ -96,8 +102,11 @@ export function presentItem(item: Item, t: TFunction): ItemPresentation {
     case "workflow_stage":
       return {
         stage: t("item.stage.workflow", "Workflow"),
-        label: t("item.kind.workflowStage", "Workflow stage"),
-        body: item.summary,
+        label:
+          workflowFiles(item.summary, t) ??
+          workflowStageText(item.payload.stage, t) ??
+          t("item.kind.workflowStage", "Workflow stage"),
+        body: null,
       };
     case "error":
       if (isWarning(item))
@@ -149,6 +158,24 @@ export function activityLabel(
       return t("tool.requestUserInput", "Ask you");
     case "web_fetch":
       return t("tool.webFetch", "Fetch web page");
+    case "propose_goal_checks":
+      return t("tool.proposeGoalChecks", "Propose checks");
+    case "web_search":
+      return t("tool.webSearch", "Search the web");
+    case "skill":
+      return t("tool.skill", "Use Skill");
+    case "memory":
+      return t("tool.memory", "Memory");
+    case "notebook_edit":
+      return t("tool.notebookEdit", "Edit notebook");
+    case "bash_output":
+      return t("tool.bashOutput", "Read command output");
+    case "bash_kill":
+      return t("tool.bashKill", "Stop command");
+    case "code":
+      return t("tool.code", "Run code");
+    case "run_steps":
+      return t("tool.runSteps", "Run steps");
   }
   switch (activity.kind) {
     case "read":
@@ -166,6 +193,45 @@ export function activityLabel(
     default:
       return activity.label;
   }
+}
+
+/** How many of its files a Paper2Code run has written, if it says so. */
+function workflowFiles(message: string, t: TFunction): string | null {
+  const [, done, total] = /(\d+)\/(\d+) (?:planned )?files completed/.exec(message) ?? [];
+  return total
+    ? t("workflow.files", "{{done}} of {{total}} files", { done, total })
+    : null;
+}
+
+/** What a Paper2Code run does at a stage; null for one it does not name. */
+export function workflowStageText(stage: unknown, t: TFunction): string | null {
+  switch (stage) {
+    case "preparing":
+      return t("workflow.stage.preparing", "Get ready");
+    case "acquiring_input":
+      return t("workflow.stage.acquiring", "Fetch the paper");
+    case "extracting_document":
+      return t("workflow.stage.extracting", "Read the paper");
+    case "segmenting_document":
+      return t("workflow.stage.segmenting", "Split it into parts");
+    case "planning":
+      return t("workflow.stage.planning", "Make the plan");
+    case "collecting_references":
+      return t("workflow.stage.references", "Look up the code it cites");
+    case "indexing":
+      return t("workflow.stage.indexing", "Study the code it cites");
+    case "implementing":
+      return t("workflow.stage.implementing", "Write the code and test it");
+    case "finalizing":
+      return t("workflow.stage.finalizing", "Finish up");
+    default:
+      return null;
+  }
+}
+
+/** Whether the user's stop ended this step, rather than a failure of its own. */
+export function wasStopped(item: Item): boolean {
+  return item.status === "failed" && item.payload.interrupted === true;
 }
 
 /** An item's status, in words. */

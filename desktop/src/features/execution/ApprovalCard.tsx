@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
-import { useTranslation } from "react-i18next";
+import type { ReactNode } from "react";
+import { Trans, useTranslation } from "react-i18next";
 
 import type { Approval, ApprovalDecision } from "../../generated/app-server";
 import { pathInFolder, useSessionFolder } from "../thread/sessionFolder";
@@ -23,20 +24,51 @@ const ARGUMENTS_MAX = 4000;
 const STANDING_REASON = /needs your approval\.$/;
 
 // What "always allow" covers ("`git status …`", "edits in this workspace"),
-// computed by the service so every client names the same scope.
-function sessionLabel(approval: Approval, t: TFunction): string {
+// computed by the service so every client names the same scope. Its commands
+// and paths, in backticks, are set as code; its few words are translated.
+const SCOPE_PART =
+  /(`[^`]*`|edits in this workspace|edits to |this exact change|exactly |, | and )/;
+
+function sessionScope(target: string, t: TFunction): ReactNode[] {
+  const words: Record<string, string> = {
+    "edits in this workspace": t("approval.workspaceEdits", "edits in this workspace"),
+    "edits to ": t("approval.scope.editsTo", "edits to "),
+    "this exact change": t("approval.scope.exactChange", "this exact change"),
+    "exactly ": t("approval.scope.exactly", "exactly "),
+    ", ": t("approval.scope.comma", ", "),
+    " and ": t("approval.scope.and", " and "),
+  };
+  return target.split(SCOPE_PART).map((part, index) =>
+    part.startsWith("`") && part.length > 1 ? (
+      <code key={index}>{readableTool(part.slice(1, -1))}</code>
+    ) : (
+      (words[part] ?? part)
+    ),
+  );
+}
+
+function SessionLabel({ approval }: { approval: Approval }) {
+  const { t } = useTranslation();
   const scope = approval.request.sessionScope;
   const target =
     typeof scope === "object" && scope !== null && !Array.isArray(scope) ? scope.target : undefined;
-  if (typeof target === "string" && target) {
-    return t("approval.allowSessionScope", "Always allow {{target}} this Session", {
-      target:
-        target === "edits in this workspace"
-          ? t("approval.workspaceEdits", "edits in this workspace")
-          : target,
-    });
+  if (typeof target !== "string" || !target) {
+    return t("approval.allowSession", "Allow for Session");
   }
-  return t("approval.allowSession", "Allow for Session");
+  return (
+    <Trans
+      t={t}
+      i18nKey="approval.allowSessionScope"
+      defaults="Always allow <scope/> this Session"
+      components={{ scope: <span>{sessionScope(target, t)}</span> }}
+    />
+  );
+}
+
+/** An MCP tool as "server: tool"; every other name as it is. */
+function readableTool(name: string): string {
+  const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(name) ?? [];
+  return tool ? `${server}: ${tool}` : name;
 }
 
 function question(
@@ -64,9 +96,21 @@ function question(
         : t("approval.ask.patch", "Change {{count}} files?", {
             count: view.paths.length,
           });
+    case "page":
+      return t("approval.ask.page", "Open this web page?");
     default:
-      return t("approval.ask.tool", "Use {{tool}}?", { tool });
+      return t("approval.ask.tool", "Use {{tool}}?", { tool: readableTool(tool) });
   }
+}
+
+const PATCHED_FILE = /^(Add|Update|Delete) File: (.+)$/;
+
+/** A line of a change; a patch's file marker as the file's name. */
+function lineText({ kind, text }: ChangeLine, t: TFunction): string {
+  const [, action, path] = (kind === "heading" && PATCHED_FILE.exec(text)) || [];
+  if (action === "Add") return t("approval.file.added", "{{path}} (new file)", { path });
+  if (action === "Delete") return t("approval.file.deleted", "{{path}} (deleted)", { path });
+  return path ?? text;
 }
 
 function Change({ lines }: { lines: ChangeLine[] }) {
@@ -75,9 +119,13 @@ function Change({ lines }: { lines: ChangeLine[] }) {
   return (
     <div className={styles.change}>
       {lines.slice(0, LINES_MAX).map((line, index) => (
-        <code data-kind={line.kind} key={index}>
+        <code
+          data-kind={line.kind}
+          data-file={(line.kind === "heading" && PATCHED_FILE.test(line.text)) || undefined}
+          key={index}
+        >
           <i>{line.kind === "addition" ? "+" : line.kind === "deletion" ? "−" : ""}</i>
-          <span>{line.text}</span>
+          <span>{lineText(line, t)}</span>
         </code>
       ))}
       {hidden > 0 ? (
@@ -88,13 +136,27 @@ function Change({ lines }: { lines: ChangeLine[] }) {
 }
 
 function Arguments({ value }: { value: Record<string, unknown> }) {
-  const text = JSON.stringify(value, null, 2);
   return (
-    <pre className={styles.code}>
-      {text.length > ARGUMENTS_MAX
-        ? `${text.slice(0, ARGUMENTS_MAX)}\n… truncated`
-        : text}
-    </pre>
+    <dl className={styles.values}>
+      {Object.entries(value).map(([name, given]) => {
+        const text =
+          typeof given === "string"
+            ? given
+            : Array.isArray(given) && given.every((entry) => typeof entry !== "object")
+              ? given.join(", ")
+              : JSON.stringify(given, null, 2);
+        return (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>
+              {text.length > ARGUMENTS_MAX
+                ? `${text.slice(0, ARGUMENTS_MAX)}\n… truncated`
+                : text}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
   );
 }
 
@@ -126,13 +188,15 @@ export function ApprovalCard({ approval, busy, onRespond }: ApprovalCardProps) {
         {approval.category === "destructive" ? (
           <em>{approvalCategoryLabel(approval.category, t)}</em>
         ) : null}
-        <small>{tool}</small>
+        {view.kind === "other" ? null : <small>{tool}</small>}
       </header>
       {typeof reason === "string" && reason && !STANDING_REASON.test(reason) ? (
         <p className={styles.note}>{reason}</p>
       ) : null}
       {view.kind === "command" ? (
         <pre className={styles.code}>{view.command}</pre>
+      ) : view.kind === "page" ? (
+        <pre className={styles.code}>{view.url}</pre>
       ) : view.kind === "other" ? (
         hasRest ? <Arguments value={view.rest} /> : null
       ) : (
@@ -159,7 +223,7 @@ export function ApprovalCard({ approval, busy, onRespond }: ApprovalCardProps) {
           onClick={() => onRespond(approval.id, "approved_session")}
           disabled={busy}
         >
-          {sessionLabel(approval, t)}
+          <SessionLabel approval={approval} />
         </button>
         <button
           className={styles.deny}

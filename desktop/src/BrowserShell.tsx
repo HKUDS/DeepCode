@@ -50,17 +50,7 @@ export function BrowserShell() {
         className={styles.signOut}
         type="button"
         onClick={() =>
-          void runtime
-            .logout()
-            .then(() =>
-              setNotice(
-                t(
-                  "browser.signedOut",
-                  "Signed out · run deepcode web for a fresh link",
-                ),
-              ),
-            )
-            .catch((error) => setNotice(String(error)))
+          void runtime.logout().catch((error) => setNotice(String(error)))
         }
       >
         {t("browser.signOut", "Sign out")}

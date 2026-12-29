@@ -103,8 +103,11 @@ test("adds, disables, and unregisters a local Plugin", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Add local Plugin" }));
   await screen.findByRole("heading", { name: "review-tools" });
 
-  fireEvent.click(screen.getByRole("button", { name: "Disable" }));
-  await screen.findByRole("button", { name: "Enable" });
+  fireEvent.click(screen.getByRole("switch"));
+  await waitFor(() =>
+    expect(screen.getByRole("switch")).toHaveProperty("checked", false),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "review-tools" }));
   fireEvent.click(screen.getByRole("button", { name: "Unregister" }));
   await screen.findByText(/No Plugins registered/);
 

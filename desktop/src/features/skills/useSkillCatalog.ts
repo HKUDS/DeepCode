@@ -213,7 +213,22 @@ export function useSkillCatalog(
     [projectId, store],
   );
   const activeSkills = useMemo<SkillInfo[]>(
-    () => state.skills.filter((skill) => skill.selectable && skill.enabled),
+    () =>
+      state.skills.filter(
+        (skill, index, all) =>
+          skill.selectable &&
+          skill.enabled &&
+          // The same Skill installed in two places is one choice.
+          !all.some(
+            (other, place) =>
+              other.selectable &&
+              other.enabled &&
+              other.name === skill.name &&
+              other.revision === skill.revision &&
+              (other.id === skill.shadowedBy ||
+                (place < index && other.shadowedBy === skill.shadowedBy)),
+          ),
+      ),
     [state.skills],
   );
   return {

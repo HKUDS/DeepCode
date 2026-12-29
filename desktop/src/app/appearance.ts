@@ -204,9 +204,8 @@ const FONT_FAMILY: AppearanceSetting<"fontFamily"> = {
   key: "fontFamily",
   label: "Preferred fonts",
   description:
-    "Comma-separated families tried before the built-in stack — useful for " +
-    "picking a CJK face so mixed text renders consistently. Anything the " +
-    "system lacks is skipped, so listing several is safe.",
+    "Several names, separated by commas, are tried in order; one this " +
+    "computer lacks is skipped.",
   cssVariable: "--font-ui-preferred",
   noteKey: "settings.appearance.fontDescription",
   placeholder: {
@@ -221,10 +220,8 @@ const FONT_FAMILY_MONO: AppearanceSetting<"fontFamilyMono"> = {
   key: "fontFamilyMono",
   label: "Preferred monospace fonts",
   description:
-    "Comma-separated families tried before the built-in monospace stack: " +
-    "code blocks, diffs and the small monospace labels follow it. A face " +
-    "chosen for prose is rarely the one that reads well in code, so this list " +
-    "is independent of the one above. The terminal pane keeps its own font.",
+    "For code, diffs and commands, written the same way. The terminal keeps " +
+    "its own font.",
   cssVariable: "--font-mono-preferred",
   noteKey: "settings.appearance.fontMonoDescription",
   placeholder: {
@@ -236,9 +233,9 @@ const FONT_FAMILY_MONO: AppearanceSetting<"fontFamilyMono"> = {
 };
 
 export const APPEARANCE_SETTINGS = [
-  CONVERSATION_WIDTH,
   THEME,
   FONT_SIZE,
+  CONVERSATION_WIDTH,
   FONT_FAMILY,
   FONT_FAMILY_MONO,
 ] as const;

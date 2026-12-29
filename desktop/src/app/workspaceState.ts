@@ -18,6 +18,7 @@ import type {
   WorkflowSnapshotResult,
 } from "../generated/app-server";
 import type { BridgeError, SidecarStatus } from "../rpc/contracts";
+import { trackWork, type WorkingTurns } from "./folderQueue";
 import {
   adoptLiveText,
   applyLiveDelta,
@@ -38,6 +39,8 @@ export interface TurnPlanState extends TurnPlan {
 export interface WorkspaceState {
   runtime: SidecarStatus;
   projects: Project[];
+  /** The Projects, and the chosen one's Sessions, have arrived. */
+  loaded: boolean;
   settings: SettingsSnapshot | null;
   threads: Thread[];
   selectedProjectId: string | null;
@@ -47,6 +50,7 @@ export interface WorkspaceState {
   /** The selected thread's history has been replayed up to the live head. */
   historyLoaded: boolean;
   turns: Turn[];
+  workingTurns: WorkingTurns;
   items: Item[];
   approvals: Approval[];
   workflows: WorkflowRun[];
@@ -109,6 +113,7 @@ export const initialRuntimeStatus: SidecarStatus = {
 export const initialWorkspaceState: WorkspaceState = {
   runtime: initialRuntimeStatus,
   projects: [],
+  loaded: false,
   settings: null,
   threads: [],
   selectedProjectId: null,
@@ -116,6 +121,7 @@ export const initialWorkspaceState: WorkspaceState = {
   unreadableThreadId: null,
   historyLoaded: false,
   turns: [],
+  workingTurns: {},
   items: [],
   approvals: [],
   workflows: [],
@@ -141,6 +147,13 @@ function upsert<T extends { id: string }>(values: T[], value: T): T[] {
   const next = values.slice();
   next[existing] = value;
   return next;
+}
+
+/** The list holds the Sessions in use: news that one was archived takes it out. */
+function listThread(threads: Thread[], thread: Thread): Thread[] {
+  return thread.status === "archived"
+    ? threads.filter((candidate) => candidate.id !== thread.id)
+    : upsert(threads, thread);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -395,8 +408,12 @@ function applyDomainEvent(state: WorkspaceState, event: Event): WorkspaceState {
   const streamed = item && accepted.get("item") ? withStreamedText(state, item) : null;
   return {
     ...state,
-    threads: thread && accepted.get("thread") ? upsert(state.threads, thread) : state.threads,
+    threads: thread && accepted.get("thread") ? listThread(state.threads, thread) : state.threads,
     turns: turn && accepted.get("turn") ? upsert(state.turns, turn) : state.turns,
+    workingTurns:
+      turn && accepted.get("turn")
+        ? trackWork(state.workingTurns, turn)
+        : state.workingTurns,
     items: streamed ? upsert(state.items, streamed.item) : state.items,
     liveBytes: streamed ? streamed.bytes : state.liveBytes,
     approvals:
@@ -438,6 +455,7 @@ export function workspaceReducer(
         ...state,
         projects: action.projects,
         selectedProjectId: action.selectedProjectId,
+        loaded: action.selectedProjectId === null,
       };
     case "settings":
       return { ...state, settings: action.settings };
@@ -447,6 +465,7 @@ export function workspaceReducer(
       return {
         ...state,
         selectedProjectId: action.projectId,
+        loaded: false,
         selectedThreadId: null,
         historyLoaded: false,
         turns: [],
@@ -471,10 +490,11 @@ export function workspaceReducer(
             action.threads.some((incoming) => incoming.id === thread.id),
           ),
         ),
+        loaded: true,
         selectedThreadId: action.selectedThreadId,
       };
     case "thread-upsert":
-      return { ...state, threads: upsert(state.threads, action.thread) };
+      return { ...state, threads: listThread(state.threads, action.thread) };
     case "thread-remove": {
       const selected = state.selectedThreadId === action.threadId;
       return {
@@ -497,6 +517,7 @@ export function workspaceReducer(
     case "select-thread":
       return {
         ...state,
+        loaded: true,
         selectedThreadId: action.threadId,
         historyLoaded: false,
         turns: [],
@@ -534,6 +555,7 @@ export function workspaceReducer(
     case "snapshot":
       return {
         ...state,
+        workingTurns: trackWork(state.workingTurns, action.snapshot.turn),
         turns: preserveEventVersion(
           state,
           "turn",

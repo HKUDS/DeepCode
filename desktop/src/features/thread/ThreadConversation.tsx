@@ -15,6 +15,7 @@ import type {
   ApprovalDecision,
   GoalOutcome,
   Item,
+  Thread,
   Turn,
 } from "../../generated/app-server";
 import type { TurnPlanState } from "../../app/workspaceState";
@@ -27,6 +28,8 @@ import { TurnBlock } from "./TurnBlock";
 import type { TranscriptMode } from "./transcriptMode";
 
 interface ThreadConversationProps {
+  /** A paper-to-code Session: its empty page says something else. */
+  paper?: boolean;
   turns: Turn[];
   items: Item[];
   approvals: Approval[];
@@ -38,10 +41,14 @@ interface ThreadConversationProps {
   selectedItemId: string | null;
   transcriptMode: TranscriptMode;
   busy: boolean;
+  /** The Session whose question the queued Turn here is waiting behind. */
+  heldBy: Thread | null;
+  onOpenThread(threadId: string): void;
   onSelectItem(itemId: string): void;
   onOpenInspector(tab?: DesktopInspectorTab): void;
   onRespondToApproval(approvalId: string, decision: ApprovalDecision): void;
   onRetryTurn(turnId: string): void;
+  onOpenModelSettings(): void;
   onCancelQueuedTurn(turnId: string): void;
 }
 
@@ -54,6 +61,7 @@ const FOLLOW_THRESHOLD = 40;
 const HISTORY_BATCH_ROWS = 200;
 
 export function ThreadConversation({
+  paper = false,
   turns,
   items,
   approvals,
@@ -63,10 +71,13 @@ export function ThreadConversation({
   selectedItemId,
   transcriptMode,
   busy,
+  heldBy,
+  onOpenThread,
   onSelectItem,
   onOpenInspector,
   onRespondToApproval,
   onRetryTurn,
+  onOpenModelSettings,
   onCancelQueuedTurn,
 }: ThreadConversationProps) {
   const { t } = useTranslation();
@@ -220,7 +231,19 @@ export function ThreadConversation({
         <div className={styles.conversationScroller}>
           <div className={styles.empty}>
             <BrandMark size={46} />
-            <h2>{t("thread.empty.title", "What are we working on?")}</h2>
+            {paper ? (
+              <>
+                <h2>{t("thread.empty.paper", "Turn a paper into working code")}</h2>
+                <p>
+                  {t(
+                    "thread.empty.paperHint",
+                    "You see the plan first. The code is done when its tests pass.",
+                  )}
+                </p>
+              </>
+            ) : (
+              <h2>{t("thread.empty.title", "What are we working on?")}</h2>
+            )}
           </div>
         </div>
       </div>
@@ -260,6 +283,7 @@ export function ThreadConversation({
           ) : null}
           {groupedTurns.slice(firstShown).map((group) => (
             <TurnBlock
+              paper={paper}
               key={group.id}
               group={group}
               approvalsByItem={approvalsByItem}
@@ -270,10 +294,13 @@ export function ThreadConversation({
                 goalOutcome?.decidedByTurnId === group.id ? goalOutcome : null
               }
               busy={busy}
+              heldBy={heldBy}
+              onOpenThread={onOpenThread}
               onSelectItem={onSelectItem}
               onOpenInspector={onOpenInspector}
               onRespondToApproval={onRespondToApproval}
               onRetryTurn={onRetryTurn}
+              onOpenModelSettings={onOpenModelSettings}
               onCancelQueuedTurn={onCancelQueuedTurn}
             />
           ))}

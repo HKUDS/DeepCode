@@ -388,7 +388,7 @@ it("passes exact mutation identities and retains the latest verification result"
   await act(async () => {
     await result.current.discardChange(changedFile);
     await result.current.createWorktree();
-    await result.current.resolveWorktree("clean", true);
+    await result.current.removeWorktree(true);
     await result.current.runTest("turn-completed", "npm-test");
   });
 

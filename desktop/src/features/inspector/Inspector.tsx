@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -87,6 +87,21 @@ export function Inspector({
     ["queued", "running", "waiting_approval"].includes(turn.status),
   );
 
+  // The panel shows the folder as the work leaves it: read it again after
+  // each file change, and when a Turn ends.
+  const progress = `${thread?.id}:${hasActiveTurn}:${
+    items.filter(
+      (item) => item.kind === "file_change" && item.status === "completed",
+    ).length
+  }`;
+  const seenProgress = useRef(progress);
+  useEffect(() => {
+    if (seenProgress.current === progress) return;
+    seenProgress.current = progress;
+    void workbench.refresh();
+    if (workbench.file && !dirty) void workbench.openFile(workbench.file.path);
+  }, [dirty, progress, workbench]);
+
   useEffect(() => {
     if (!dirty) return;
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -105,6 +120,8 @@ export function Inspector({
   // Every way of opening a file goes through here: another file replaces
   // the editor draft, so ask first.
   const openFile = async (path: string) => {
+    // The file being edited is shown with its draft as it stands.
+    if (dirty && workbench.file?.path === path) return;
     if (
       dirty &&
       !(await confirmAction(
@@ -124,8 +141,6 @@ export function Inspector({
 
   const openChangedFile = (path: string) => {
     onTabChange("files");
-    // The file being edited is shown with its draft as it stands.
-    if (dirty && workbench.file?.path === path) return;
     void openFile(path);
   };
 
@@ -144,10 +159,21 @@ export function Inspector({
     details: t("inspector.tab.details", "details"),
   };
 
+  // These two have something to say only at times.
+  const shown = tabs.filter(
+    (candidate) =>
+      candidate === tab ||
+      (candidate === "artifacts"
+        ? artifacts.length > 0 || latestWorkflow !== null
+        : candidate === "details"
+          ? selected !== null
+          : true),
+  );
+
   return (
     <aside className={styles.inspector} aria-label={t("inspector.label", "Inspector")}>
       <div className={styles.tabs} role="tablist" aria-label={t("inspector.views", "Inspector views")}>
-        {tabs.map((candidate) => (
+        {shown.map((candidate) => (
           <button
             key={candidate}
             type="button"
@@ -156,7 +182,7 @@ export function Inspector({
             onClick={() => onTabChange(candidate)}
           >
             {TAB_LABELS[candidate] ?? candidate}
-            {badge(candidate) ? ` ${badge(candidate)}` : ""}
+            {badge(candidate) ? <small>{badge(candidate)}</small> : null}
           </button>
         ))}
       </div>
@@ -182,6 +208,9 @@ export function Inspector({
         ) : null}
         {tab === "files" ? (
           <FilesPanel
+            key={thread?.id}
+            runtime={runtime}
+            threadId={thread?.id ?? null}
             onDownload={runtime.downloadFile && thread ? (path) => runtime.downloadFile!(thread.id, path) : undefined}
             trusted={trusted}
             hasActiveTurn={hasActiveTurn}

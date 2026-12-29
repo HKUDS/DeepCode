@@ -1,4 +1,5 @@
 import type { TFunction } from "i18next";
+import { FileText } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -8,6 +9,8 @@ import type {
   WorkflowStartParams,
 } from "../../generated/app-server";
 import { attachmentErrorText } from "../execution/attachmentErrorText";
+import { fileName } from "../execution/contextFiles";
+import { workflowStageText } from "../execution/itemPresentation";
 import styles from "./WorkflowComposer.module.css";
 
 type SourceType = WorkflowStartParams["sourceType"];
@@ -34,10 +37,10 @@ interface WorkflowComposerProps {
 }
 
 const sourceLabels: Array<[SourceType, string]> = [
-  ["local", "Document"],
-  ["url", "URL"],
+  ["local", "File"],
+  ["url", "Link"],
   ["repository", "Repository"],
-  ["requirement", "Requirement"],
+  ["requirement", "In your words"],
 ];
 
 export function WorkflowComposer({
@@ -68,6 +71,12 @@ export function WorkflowComposer({
     ? Math.round((workflow.progressCurrent / workflow.progressTotal) * 100)
     : 0;
 
+  const sourceLabel = t(
+    `workflow.source.${sourceType}`,
+    sourceLabels.find(([value]) => value === sourceType)?.[1] ?? "",
+  );
+  const note = active ? null : (disabledReason ?? terminalSummary(workflow, t));
+
   const chooseFile = async () => {
     setFileError(null);
     try {
@@ -92,20 +101,27 @@ export function WorkflowComposer({
 
   return (
     <footer className={styles.region}>
-      {fileError && <p role="alert">{fileError}</p>}
+      {fileError ? (
+        <p className={styles.note} role="alert">
+          {fileError}
+        </p>
+      ) : null}
       {active ? (
         <section className={styles.console} aria-live="polite">
           <div className={styles.consoleHead}>
-            <div>
-              <span className={styles.kicker}>
-                {t("workflow.attempt", "Paper2Code · attempt {{attempt}}", {
+            <strong>
+              {interaction
+                ? interaction.title
+                : (workflowStageText(workflow.currentStage, t) ??
+                  t("workflow.stage.preparing", "Get ready"))}
+            </strong>
+            {workflow.attempt > 1 ? (
+              <span>
+                {t("workflow.attempt", "Attempt {{attempt}}", {
                   attempt: workflow.attempt,
                 })}
               </span>
-              <strong>
-                {workflow.currentStage?.replaceAll("_", " ") ?? workflow.status}
-              </strong>
-            </div>
+            ) : null}
             <span className={styles.percent}>{progress}%</span>
           </div>
           <div
@@ -118,13 +134,7 @@ export function WorkflowComposer({
           </div>
           {interaction ? (
             <div className={styles.review}>
-              <div>
-                <span className={styles.kicker}>
-                  {t("workflow.reviewGate", "Review gate")}
-                </span>
-                <h3>{interaction.title}</h3>
-                <p>{interaction.description}</p>
-              </div>
+              <p>{interaction.description}</p>
               {interaction.planPreview ? (
                 <pre>{interaction.planPreview}</pre>
               ) : null}
@@ -133,8 +143,9 @@ export function WorkflowComposer({
                 onChange={(event) => setFeedback(event.target.value)}
                 placeholder={t(
                   "workflow.feedbackPlaceholder",
-                  "Optional feedback for a revised plan…",
+                  "What should change? Leave empty to go ahead.",
                 )}
+                aria-label={t("workflow.feedback", "Changes to the plan")}
                 rows={2}
               />
               <div className={styles.reviewActions}>
@@ -163,7 +174,7 @@ export function WorkflowComposer({
               <span>
                 {t(
                   "workflow.durable",
-                  "The run is durable; closing the window will recover it as retryable.",
+                  "Quitting DeepCode stops the run; you can retry it here.",
                 )}
               </span>
               <button
@@ -171,13 +182,19 @@ export function WorkflowComposer({
                 type="button"
                 onClick={onInterrupt}
               >
-                {t("workflow.stop", "Stop workflow")}
+                {t("workflow.stop", "Stop")}
               </button>
             </div>
           )}
         </section>
       ) : (
-        <section className={styles.composer}>
+        <form
+          className={styles.composer}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void start();
+          }}
+        >
           <div
             className={styles.sourceTabs}
             role="tablist"
@@ -205,29 +222,44 @@ export function WorkflowComposer({
                 onChange={(event) => setSource(event.target.value)}
                 placeholder={t(
                   "workflow.requirementPlaceholder",
-                  "Describe the implementation outcome and verification criteria…",
+                  "What should it do, and how will you know it works?",
                 )}
-                rows={2}
+                rows={1}
+                aria-label={sourceLabel}
                 disabled={!enabled}
               />
+            ) : sourceType === "local" ? (
+              <button
+                type="button"
+                className={styles.file}
+                title={source || undefined}
+                data-chosen={Boolean(source)}
+                onClick={() => void chooseFile()}
+                disabled={!enabled}
+              >
+                <FileText size={16} aria-hidden="true" />
+                <span>
+                  {source
+                    ? fileName(source)
+                    : t(
+                        "workflow.documentPlaceholder",
+                        "Choose a PDF, Markdown, DOCX, HTML or text file",
+                      )}
+                </span>
+              </button>
             ) : (
               <input
                 value={source}
                 onChange={(event) => setSource(event.target.value)}
-                placeholder={placeholderFor(sourceType, t)}
-                readOnly={sourceType === "local"}
+                placeholder={
+                  sourceType === "url"
+                    ? "https://arxiv.org/abs/…"
+                    : "https://github.com/owner/repository"
+                }
+                aria-label={sourceLabel}
                 disabled={!enabled}
               />
             )}
-            {sourceType === "local" ? (
-              <button
-                type="button"
-                onClick={() => void chooseFile()}
-                disabled={!enabled}
-              >
-                {t("workflow.chooseFile", "Choose file")}
-              </button>
-            ) : null}
           </div>
           <div className={styles.toolbar}>
             <div className={styles.options}>
@@ -237,7 +269,7 @@ export function WorkflowComposer({
                   checked={planReview}
                   onChange={(event) => setPlanReview(event.target.checked)}
                 />
-                {t("workflow.reviewPlan", "Review plan")}
+                {t("workflow.reviewPlan", "Show me the plan first")}
               </label>
               <label>
                 <input
@@ -245,11 +277,10 @@ export function WorkflowComposer({
                   checked={enableIndexing}
                   onChange={(event) => setEnableIndexing(event.target.checked)}
                 />
-                {t("workflow.referenceIndexing", "Reference indexing")}
+                {t("workflow.referenceIndexing", "Study the code it cites (slower)")}
               </label>
             </div>
             <div className={styles.submit}>
-              <span>{disabledReason ?? terminalSummary(workflow, t)}</span>
               {workflow?.status === "failed" ||
               workflow?.status === "cancelled" ? (
                 <button
@@ -257,23 +288,21 @@ export function WorkflowComposer({
                   disabled={busy}
                   onClick={() => void onRetry(workflow.id)}
                 >
-                  {t("workflow.retry", "Retry attempt {{attempt}}", {
-                    attempt: workflow.attempt + 1,
-                  })}
+                  {t("workflow.retry", "Retry the last run")}
                 </button>
               ) : null}
               <button
                 className={styles.primary}
-                type="button"
+                type="submit"
                 disabled={!enabled || busy || !source.trim()}
-                onClick={() => void start()}
               >
-                {t("workflow.start", "Start Paper2Code")}
+                {t("workflow.start", "Start")}
               </button>
             </div>
           </div>
-        </section>
+        </form>
       )}
+      {note ? <p className={styles.note}>{note}</p> : null}
     </footer>
   );
 }
@@ -294,17 +323,24 @@ function workflowInteraction(
   if (!interaction || typeof interaction.id !== "string") return null;
   const request = recordValue(interaction.request) ?? ({} as JsonObject);
   const data = recordValue(request.data);
+  const lastError = stringValue(data?.last_error);
+  // The plan review speaks the interface's language; anything else, its own.
+  const review = request.interaction_type === "plan_review";
   return {
     id: interaction.id,
     title:
-      stringValue(request.title) ??
-      t("workflow.interaction.title", "Review implementation plan"),
-    description:
-      stringValue(request.description) ??
-      t(
-        "workflow.interaction.description",
-        "Approve or revise the plan before generation.",
-      ),
+      (review ? null : stringValue(request.title)) ??
+      t("workflow.interaction.title", "Review the plan"),
+    description: [
+      (review ? null : stringValue(request.description)) ??
+        t(
+          "workflow.interaction.description",
+          "No code is written until you approve it.",
+        ),
+      review ? lastError : null,
+    ]
+      .filter(Boolean)
+      .join(" "),
     planPreview: stringValue(data?.plan_preview),
   };
 }
@@ -319,28 +355,15 @@ function stringValue(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
 
-function placeholderFor(sourceType: SourceType, t: TFunction): string {
-  if (sourceType === "url") return "https://arxiv.org/abs/…";
-  if (sourceType === "repository") return "https://github.com/owner/repository";
-  return t(
-    "workflow.documentPlaceholder",
-    "Choose a PDF, Markdown, DOCX, HTML, or text document",
-  );
-}
-
-function terminalSummary(workflow: WorkflowRun | null, t: TFunction): string {
-  if (!workflow)
-    return t(
-      "workflow.summary.idle",
-      "The generated code must pass discovered tests to complete.",
-    );
+function terminalSummary(
+  workflow: WorkflowRun | null,
+  t: TFunction,
+): string | null {
+  if (!workflow) return null;
   if (workflow.status === "completed")
-    return t(
-      "workflow.summary.completed",
-      "Last run completed with passing verification.",
-    );
+    return t("workflow.summary.completed", "The last run finished and its tests passed.");
   return (
     workflow.errorMessage ??
-    t("workflow.summary.retryable", "Last run can be retried from its checkpoint.")
+    t("workflow.summary.retryable", "The last run can be picked up where it stopped.")
   );
 }

@@ -1,12 +1,4 @@
-import {
-  KeyRound,
-  Plus,
-  Save,
-  Server,
-  SlidersHorizontal,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Trash2, X } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -282,14 +274,13 @@ export function ConnectionSettings({
     <section className={styles.section} aria-labelledby="connections-title">
       <header className={styles.heading}>
         <div>
-          <p>{t("settings.connections.step", "Step 1 · Connect a provider")}</p>
           <h2 id="connections-title">
             {t("settings.connections.title", "AI providers")}
           </h2>
           <span>
             {t(
               "settings.connections.description",
-              "Add the service that supplies your models. DeepCode keeps API keys in user-private storage and shares the connection with CLI and Desktop.",
+              "Connect the services that give you models. Keys stay on the computer that runs DeepCode, and the CLI uses the same ones.",
             )}
           </span>
           {scope === "project" ? (
@@ -342,7 +333,6 @@ export function ConnectionSettings({
               "Declare an OpenAI-compatible or Anthropic endpoint DeepCode does not ship",
             )}
           >
-            <Plus size={14} />
             {t("settings.connections.addCustom", "Add a custom provider")}
           </button>
         </div>
@@ -357,42 +347,22 @@ export function ConnectionSettings({
           const result = testResults[connection.id];
           return (
             <article key={connection.id} className={styles.connection}>
-              <span
-                className={styles.statusLight}
-                data-status={
-                  result?.status ??
-                  (connection.configured ? "configured" : "error")
-                }
-                aria-hidden="true"
-              />
               <div className={styles.connectionBody}>
                 <header>
                   <div>
                     <strong>{connection.label}</strong>
-                    <code>{connection.id}</code>
                   </div>
-                  <span data-status={result?.status ?? "configured"}>
+                  <span
+                    data-status={
+                      result?.status ??
+                      (connection.configured ? "configured" : "error")
+                    }
+                  >
                     {connectionStatus(connection, result, t)}
                   </span>
                 </header>
                 <p>
                   <small>
-                    <i
-                      className={styles.credentialDot}
-                      data-configured={connection.configured || undefined}
-                      role="img"
-                      aria-label={
-                        connection.configured
-                          ? t(
-                              "settings.connections.credentialConfigured",
-                              "Credential configured",
-                            )
-                          : t(
-                              "settings.connections.credentialMissing",
-                              "Credential missing",
-                            )
-                      }
-                    />
                     {credentialLabel(connection, t)} ·{" "}
                     {modelFaceLabel(connection, result, t)}
                   </small>
@@ -434,7 +404,6 @@ export function ConnectionSettings({
         })}
         {!controller.loading && !connections.some(isManagedConnection) ? (
           <div className={styles.emptyState}>
-            <Server size={18} />
             <strong>
               {t("settings.connections.emptyTitle", "No provider connected")}
             </strong>
@@ -466,22 +435,14 @@ export function ConnectionSettings({
           onClose={() => setEditing(null)}
         >
           <header>
-            <div>
-              <KeyRound size={16} />
-              <span>
-                <strong id="connection-editor-title">
-                  {editingExisting
-                    ? t("settings.connections.editProvider", "Edit provider")
-                    : t("settings.connections.connectProvider", "Connect a provider")}
-                </strong>
-                <small>
-                  {t(
-                    "settings.connections.oneSetup",
-                    "One setup works in CLI and Desktop",
-                  )}
-                </small>
-              </span>
-            </div>
+            <strong id="connection-editor-title">
+              {editingExisting
+                ? t("settings.connections.editProvider", "Edit provider")
+                : t("settings.connections.connectProvider", "Connect a provider")}
+              {selectedTemplate && editing.template !== "custom"
+                ? ` · ${selectedTemplate.label}`
+                : ""}
+            </strong>
             <button
               type="button"
               onClick={() => setEditing(null)}
@@ -500,17 +461,6 @@ export function ConnectionSettings({
                   {controller.error}
                 </p>
               ) : null}
-              <div className={`${styles.providerSummary} ${styles.wide}`}>
-                <Server size={18} />
-                <span>
-                  <strong>{selectedTemplate?.label ?? editing.label}</strong>
-                  <small>
-                    {selectedTemplate?.local
-                      ? t("settings.connections.localService", "Local model service")
-                      : t("settings.connections.apiProvider", "API provider")}
-                  </small>
-                </span>
-              </div>
               <label className={styles.wide}>
                 {t("settings.connections.displayName", "Display name")}
                 <input
@@ -546,7 +496,6 @@ export function ConnectionSettings({
                   </small>
                 </label>
               ) : null}
-              <ProtocolSettings draft={editing} onChange={setEditing} />
               {editing.auth === "api_key" ? (
                 <fieldset className={`${styles.credentials} ${styles.wide}`}>
                   <legend>
@@ -607,134 +556,134 @@ export function ConnectionSettings({
                   </small>
                 </fieldset>
               ) : null}
-              {editing.template ? (
-                <fieldset className={`${styles.modelsField} ${styles.wide}`}>
-                  <legend>{t("settings.connections.models", "Models")}</legend>
-                  <div className={styles.modelFetchRow}>
-                    <button
-                      type="button"
-                      onClick={() => void fetchModels()}
-                      disabled={modelFetch.loading || busy}
-                    >
-                      {modelFetch.loading
-                        ? t("settings.connections.fetching", "Fetching…")
-                        : t(
-                            "settings.connections.fetchModels",
-                            "Fetch models from provider",
-                          )}
-                    </button>
-                    <small>
-                      {t(
-                        "settings.connections.fetchNote",
-                        "Probes the endpoint as filled in above — an unsaved URL or key works; picks become the manual model list.",
-                      )}
-                    </small>
-                  </div>
-                  {modelFetch.error ? (
-                    <p className={styles.modelFetchError} role="alert">
-                      {modelFetch.error}
-                    </p>
-                  ) : null}
-                  {modelFetch.models && modelFetch.models.length > 0 ? (
-                    <>
-                      <ul
-                        className={styles.modelPicker}
-                        aria-label={t(
-                          "settings.connections.discovered",
-                          "Discovered models",
-                        )}
-                      >
-                        {modelFetch.models.map((model) => {
-                          const listed = manualModelIds.has(model.id);
-                          const picked = pickedModels.has(model.id);
-                          return (
-                            <li key={model.id}>
-                              <label data-listed={listed || undefined}>
-                                <input
-                                  type="checkbox"
-                                  checked={listed || picked}
-                                  disabled={listed}
-                                  onChange={() => {
-                                    const next = new Set(pickedModels);
-                                    if (picked) next.delete(model.id);
-                                    else next.add(model.id);
-                                    setPickedModels(next);
-                                  }}
-                                />
-                                <span>
-                                  <strong>{model.name || model.id}</strong>
-                                  <small>
-                                    {model.id}
-                                    {model.contextWindow
-                                      ? t(
-                                          "settings.connections.contextWindow",
-                                          " · {{size}}K context",
-                                          {
-                                            size: Math.round(
-                                              model.contextWindow / 1000,
-                                            ),
-                                          },
-                                        )
-                                      : ""}
-                                    {listed
-                                      ? t(
-                                          "settings.connections.alreadyListed",
-                                          " · already listed",
-                                        )
-                                      : ""}
-                                  </small>
-                                </span>
-                              </label>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                      <button
-                        type="button"
-                        className={styles.adoptButton}
-                        onClick={adoptPickedModels}
-                        disabled={pickedModels.size === 0}
-                      >
-                        {pickedModels.size === 0
-                          ? t(
-                              "settings.connections.addSelected",
-                              "Add selected models to this connection",
-                            )
-                          : pickedModels.size === 1
-                            ? t(
-                                "settings.connections.addOne",
-                                "Add 1 model to this connection",
-                              )
-                            : t(
-                                "settings.connections.addMany",
-                                "Add {{total}} models to this connection",
-                                { total: pickedModels.size },
-                              )}
-                      </button>
-                    </>
-                  ) : null}
-                  <ModelListEditor
-                    protocol={editing.protocol}
-                    entries={editing.manualModels}
-                    onChange={(manualModels) =>
-                      setEditing({ ...editing, manualModels })
-                    }
-                  />
-                  <small>
-                    {t(
-                      "settings.connections.reasoningNote",
-                      "Per-model reasoning declarations (`reasoningEfforts`) live in the configuration file — Open configuration file edits them directly.",
-                    )}
-                  </small>
-                </fieldset>
-              ) : null}
-              <ConnectionProbe key={editing.id} connection={connectionMutation(editing)} controller={controller} />
               <details className={`${styles.advanced} ${styles.wide}`}>
                 <summary>
-                  <SlidersHorizontal size={14} />{" "}
                   {t("settings.connections.advanced", "Advanced connection settings")}
                 </summary>
                 <div>
+                  <ProtocolSettings draft={editing} onChange={setEditing} />
+                  {editing.template ? (
+                    <fieldset className={`${styles.modelsField} ${styles.wide}`}>
+                      <legend>{t("settings.connections.models", "Models")}</legend>
+                      <div className={styles.modelFetchRow}>
+                        <button
+                          type="button"
+                          onClick={() => void fetchModels()}
+                          disabled={modelFetch.loading || busy}
+                        >
+                          {modelFetch.loading
+                            ? t("settings.connections.fetching", "Fetching…")
+                            : t(
+                                "settings.connections.fetchModels",
+                                "Fetch models from provider",
+                              )}
+                        </button>
+                        <small>
+                          {t(
+                            "settings.connections.fetchNote",
+                            "Probes the endpoint as filled in above — an unsaved URL or key works; picks become the manual model list.",
+                          )}
+                        </small>
+                      </div>
+                      {modelFetch.error ? (
+                        <p className={styles.modelFetchError} role="alert">
+                          {modelFetch.error}
+                        </p>
+                      ) : null}
+                      {modelFetch.models && modelFetch.models.length > 0 ? (
+                        <>
+                          <ul
+                            className={styles.modelPicker}
+                            aria-label={t(
+                              "settings.connections.discovered",
+                              "Discovered models",
+                            )}
+                          >
+                            {modelFetch.models.map((model) => {
+                              const listed = manualModelIds.has(model.id);
+                              const picked = pickedModels.has(model.id);
+                              return (
+                                <li key={model.id}>
+                                  <label data-listed={listed || undefined}>
+                                    <input
+                                      type="checkbox"
+                                      checked={listed || picked}
+                                      disabled={listed}
+                                      onChange={() => {
+                                        const next = new Set(pickedModels);
+                                        if (picked) next.delete(model.id);
+                                        else next.add(model.id);
+                                        setPickedModels(next);
+                                      }}
+                                    />
+                                    <span>
+                                      <strong>{model.name || model.id}</strong>
+                                      <small>
+                                        {model.id}
+                                        {model.contextWindow
+                                          ? t(
+                                              "settings.connections.contextWindow",
+                                              " · {{size}}K context",
+                                              {
+                                                size: Math.round(
+                                                  model.contextWindow / 1000,
+                                                ),
+                                              },
+                                            )
+                                          : ""}
+                                        {listed
+                                          ? t(
+                                              "settings.connections.alreadyListed",
+                                              " · already listed",
+                                            )
+                                          : ""}
+                                      </small>
+                                    </span>
+                                  </label>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                          <button
+                            type="button"
+                            className={styles.adoptButton}
+                            onClick={adoptPickedModels}
+                            disabled={pickedModels.size === 0}
+                          >
+                            {pickedModels.size === 0
+                              ? t(
+                                  "settings.connections.addSelected",
+                                  "Add selected models to this connection",
+                                )
+                              : pickedModels.size === 1
+                                ? t(
+                                    "settings.connections.addOne",
+                                    "Add 1 model to this connection",
+                                  )
+                                : t(
+                                    "settings.connections.addMany",
+                                    "Add {{total}} models to this connection",
+                                    { total: pickedModels.size },
+                                  )}
+                          </button>
+                        </>
+                      ) : null}
+                      <ModelListEditor
+                        protocol={editing.protocol}
+                        entries={editing.manualModels}
+                        onChange={(manualModels) =>
+                          setEditing({ ...editing, manualModels })
+                        }
+                      />
+                      <small>
+                        {t(
+                          "settings.connections.reasoningNote",
+                          "Per-model reasoning declarations (`reasoningEfforts`) live in the configuration file — Open configuration file edits them directly.",
+                        )}
+                      </small>
+                    </fieldset>
+                  ) : null}
+                  <ConnectionProbe key={editing.id} connection={connectionMutation(editing)} controller={controller} />
                   <label>
                     {t("settings.connections.connectionId", "Connection ID")}
                     <input
@@ -901,7 +850,6 @@ export function ConnectionSettings({
                 (endpointRequired && !editing.apiBase.trim())
               }
             >
-              <Save size={14} />
               {saving
                 ? t("settings.connections.saving", "Saving…")
                 : t("settings.connections.saveCheck", "Save and check")}
@@ -921,19 +869,19 @@ function modelFaceLabel(
 ): string {
   if (connection.manualModels.length > 0) {
     return connection.manualModels.length === 1
-      ? t("settings.connections.manualOne", "manual · 1 model")
-      : t("settings.connections.manualMany", "manual · {{total}} models", {
+      ? t("settings.connections.manualOne", "1 model you entered")
+      : t("settings.connections.manualMany", "{{total}} models you entered", {
           total: connection.manualModels.length,
         });
   }
   if (result?.modelCount) {
-    return t("settings.connections.catalogCount", "catalog · {{total}} models", {
+    return t("settings.connections.catalogCount", "{{total}} models", {
       total: result.modelCount,
     });
   }
   return connection.modelCatalog === "auto"
-    ? t("settings.connections.providerCatalog", "provider catalog")
-    : t("settings.connections.namedCatalog", "{{name}} catalog", {
+    ? t("settings.connections.providerCatalog", "models listed by the provider")
+    : t("settings.connections.namedCatalog", "models listed by {{name}}", {
         name: connection.modelCatalog,
       });
 }
@@ -942,20 +890,20 @@ function credentialLabel(connection: ConnectionInfo, t: TFunction): string {
   switch (connection.credentialSource) {
     case "environment":
       return connection.apiKeyEnv
-        ? t("settings.credential.environmentNamed", "environment · {{name}}", {
+        ? t("settings.credential.environmentNamed", "Key from {{name}}", {
             name: connection.apiKeyEnv,
           })
-        : t("settings.credential.environment", "environment");
+        : t("settings.credential.environment", "Key from the environment");
     case "credential_store":
-      return t("settings.credential.store", "credential store");
+      return t("settings.credential.store", "Key saved");
     case "legacy_config":
-      return t("settings.credential.legacy", "legacy config");
+      return t("settings.credential.legacy", "Key in an old config file");
     case "not_required":
-      return t("settings.credential.notRequired", "no key required");
+      return t("settings.credential.notRequired", "No key needed");
     case "oauth":
-      return t("settings.credential.oauth", "signed-in account");
+      return t("settings.credential.oauth", "Signed-in account");
     default:
-      return t("settings.credential.none", "no key");
+      return t("settings.credential.none", "No key");
   }
 }
 
@@ -979,7 +927,7 @@ function connectionStatus(
       ? t("settings.connectionStatus.signedIn", "Signed in")
       : t("settings.connectionStatus.signInRequired", "Sign-in required");
   return connection.configured
-    ? t("settings.connectionStatus.saved", "Credential saved")
+    ? t("settings.connectionStatus.saved", "Saved")
     : t("settings.connectionStatus.needsCredential", "Needs credential");
 }
 

@@ -6,8 +6,6 @@ import type { McpServerInfo } from "../../generated/app-server";
 import {
   mcpApprovalLabel,
   mcpAuthLabel,
-  mcpCategoryLabel,
-  mcpConfigurationLabel,
   mcpConfigurationText,
   mcpRuntimeText,
   mcpSourceLabel,
@@ -59,18 +57,14 @@ it("says every MCP state in Chinese, not as its raw value", () => {
   const labels = [
     ...SOURCES.map((value) => mcpSourceLabel(value, t)),
     ...TRANSPORTS.map((value) => mcpTransportLabel(value, t)),
-    ...CONFIGURATIONS.map((value) => mcpConfigurationLabel(value, t)),
     ...AUTH.map((value) => mcpAuthLabel(value, t)),
     ...APPROVALS.map((value) => mcpApprovalLabel(value, t)),
     ...RUNTIME.map((value) => mcpStatusLabel(server({ runtimeState: value }), t)),
     ...RUNTIME.filter((value) => value !== "failed").map((value) =>
       mcpRuntimeText(server({ runtimeState: value }), t),
     ),
-    ...["configured", "disabled", "blocked", "missing_credentials"].map((value) =>
-      mcpConfigurationText(server({ configurationState: value as Server["configurationState"] }), t),
-    ),
-    ...["browser", "docs", "web", "api", "design", "productivity", "code", "database"].map(
-      (value) => mcpCategoryLabel(value, t),
+    ...CONFIGURATIONS.filter((value) => value !== "invalid").map((value) =>
+      mcpConfigurationText(server({ configurationState: value }), t),
     ),
   ];
   expect(labels.filter((label) => english(label).length)).toEqual([]);
@@ -82,7 +76,6 @@ it("keeps the service's words where they name the problem", () => {
   expect(mcpConfigurationText(server({ configurationState: "invalid" }), t)).toBe(
     "Configured command is not on PATH",
   );
-  expect(mcpCategoryLabel("robotics", t)).toBe("robotics");
   // An invalid configuration can name a transport that does not exist.
   expect(mcpTransportLabel("http", t)).toBe("http");
 });

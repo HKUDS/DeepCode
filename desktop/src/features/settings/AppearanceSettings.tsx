@@ -1,11 +1,9 @@
-import { Monitor, Moon, Sun } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 
 import {
   APPEARANCE_DEFAULTS,
   APPEARANCE_SETTINGS,
   THEME_PREFERENCES,
-  type AppearanceState,
   type ThemePreference,
 } from "../../app/appearance";
 import {
@@ -17,33 +15,20 @@ import { useAppearance } from "../../app/useAppearance";
 import { parseVsCodeTheme, ThemeImportError } from "../../app/importedTheme";
 import { useTranslation } from "react-i18next";
 import styles from "../management/ManagementWorkspace.module.css";
-import modeStyles from "./AppearanceSettings.module.css";
-
-// The dsh tri-state: the three modes everyone reaches for, as cards. The
-// full palette list (Paper, Midnight, Claude, …) stays in the advanced
-// select below; picking a palette there simply means none of the three
-// cards is pressed.
-const MODE_CARDS = [
-  { value: "light", label: "Light", icon: Sun },
-  { value: "dark", label: "Dark", icon: Moon },
-  { value: "system", label: "System", icon: Monitor },
-] as const satisfies readonly {
-  value: ThemePreference;
-  label: string;
-  icon: typeof Sun;
-}[];
+import { SettingRow } from "./SettingRow";
+import themeStyles from "./AppearanceSettings.module.css";
 
 // Record, not Partial — TypeScript fails the build if a palette is added to
 // THEME_PREFERENCES without a name to show for it.
 const THEME_LABELS: Record<ThemePreference, string> = {
-  system: "Match system",
+  system: "System",
   light: "Light",
   dark: "Dark",
-  paper: "Paper — warm, low blue",
-  midnight: "Midnight — deep, cool",
-  claude: "Claude — ivory & terracotta",
-  "claude-dark": "Claude Dark — slate & terracotta",
-  contrast: "High contrast — AAA",
+  paper: "Paper",
+  midnight: "Midnight",
+  claude: "Claude",
+  "claude-dark": "Claude Dark",
+  contrast: "High contrast",
   imported: "Imported theme",
 };
 
@@ -51,6 +36,9 @@ function themeTranslationKey(preference: ThemePreference): string {
   const suffix = preference === "claude-dark" ? "claudeDark" : preference;
   return `settings.appearance.${suffix}`;
 }
+
+// The theme is picked from its cards; everything else is a row.
+const ROWS = APPEARANCE_SETTINGS.filter((setting) => setting.key !== "theme");
 
 const FONT_GROUPS = [
   {
@@ -81,7 +69,6 @@ const FONT_GROUPS = [
 export function AppearanceSettings() {
   const { appearance, set, update, reset } = useAppearance();
   const { t } = useTranslation();
-  const fieldId = useId();
   const [importError, setImportError] = useState<string | null>(null);
   // The installed set is probed once per mount — it does not change while the
   // settings page is open — and the probe is asynchronous because the engine's
@@ -121,185 +108,153 @@ export function AppearanceSettings() {
   };
 
   return (
-    <section className={styles.formCard}>
-      <header>
-        <div>
-          <h2>{t("settings.appearance.title", "Appearance")}</h2>
-        </div>
-      </header>
-
+    <section className={styles.settingGroup}>
+      <h2>{t("settings.appearance.title", "Appearance")}</h2>
       <div
-        className={modeStyles.modeRow}
+        className={themeStyles.themes}
         role="group"
-        aria-label={t("settings.appearance.mode", "Appearance mode")}
+        aria-label={t("settings.appearance.theme", "Theme")}
       >
-        {MODE_CARDS.map((mode) => {
-          const Icon = mode.icon;
+        {THEME_PREFERENCES.map((preference) => {
+          const { importedTheme } = appearance;
+          const imported = preference === "imported";
+          if (imported && !importedTheme) return null;
           return (
             <button
-              key={mode.value}
+              key={preference}
               type="button"
-              className={modeStyles.modeCard}
-              aria-pressed={appearance.theme === mode.value}
-              onClick={() => set("theme", mode.value)}
+              aria-pressed={appearance.theme === preference}
+              onClick={() => set("theme", preference)}
             >
-              <Icon size={18} />
-              {t(themeTranslationKey(mode.value), mode.label)}
+              <span className={themeStyles.preview} aria-hidden="true">
+                {(preference === "system" ? ["light", "dark"] : [preference]).map(
+                  (sample) => (
+                    <span
+                      key={sample}
+                      data-theme-sample={sample}
+                      style={
+                        imported ? (importedTheme?.tokens as CSSProperties) : undefined
+                      }
+                    >
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  ),
+                )}
+              </span>
+              {imported && importedTheme
+                ? importedTheme.name
+                : t(themeTranslationKey(preference), THEME_LABELS[preference])}
             </button>
           );
         })}
       </div>
 
-      <div className={styles.formGrid}>
-        {APPEARANCE_SETTINGS.map((setting) => {
-          const id = `${fieldId}-${setting.key}`;
-          const value = appearance[setting.key];
-          const label = t(`settings.appearance.${setting.key}`, setting.label);
-
-          if (setting.key === "theme") {
-            return (
-              <label key={setting.key} htmlFor={id}>
-                {label}
-                <select
-                  id={id}
-                  value={value as ThemePreference}
-                  onChange={(event) =>
-                    set("theme", event.target.value as ThemePreference)
-                  }
-                >
-                  {THEME_PREFERENCES.map((preference) => (
-                    <option
-                      key={preference}
-                      value={preference}
-                      disabled={preference === "imported" && !appearance.importedTheme}
-                    >
-                      {preference === "imported" && appearance.importedTheme
-                        ? t(
-                            "settings.appearance.importedNamed",
-                            "Imported — {{name}}",
-                            { name: appearance.importedTheme.name },
-                          )
-                        : t(
-                            themeTranslationKey(preference),
-                            THEME_LABELS[preference],
-                          )}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            );
-          }
-
-          if (setting.range) {
-            const { min, max, step, unit } = setting.range;
-            return (
-              <label key={setting.key} htmlFor={id}>
-                {label}
-                <span className={styles.note}>
-                  {value}
-                  {unit}
+      {ROWS.map((setting) => (
+        <SettingRow
+          key={setting.key}
+          label={t(`settings.appearance.${setting.key}`, setting.label)}
+          hint={setting.noteKey ? t(setting.noteKey, setting.description) : null}
+        >
+          {(id) => {
+            const value = appearance[setting.key];
+            if (setting.range) {
+              const { min, max, step, unit } = setting.range;
+              return (
+                <span className={themeStyles.range}>
+                  <input
+                    id={id}
+                    type="range"
+                    min={min}
+                    max={max}
+                    step={step}
+                    value={value as number}
+                    onChange={(event) =>
+                      set(
+                        setting.key as "conversationWidth" | "fontSize",
+                        Number(event.target.value),
+                      )
+                    }
+                  />
+                  <output htmlFor={id}>
+                    {value as number}
+                    {unit}
+                  </output>
                 </span>
+              );
+            }
+
+            // The remaining settings are free-text family lists. Each edits the
+            // key it was reached through, so the two cannot write each other.
+            const fontKey = setting.key as "fontFamily" | "fontFamilyMono";
+            return (
+              <>
                 <input
                   id={id}
-                  type="range"
-                  min={min}
-                  max={max}
-                  step={step}
-                  value={value as number}
-                  onChange={(event) =>
-                    set(
-                      setting.key as "conversationWidth" | "fontSize",
-                      Number(event.target.value),
-                    )
+                  type="text"
+                  value={value as string}
+                  placeholder={
+                    setting.placeholder
+                      ? t(setting.placeholder.key, setting.placeholder.fallback)
+                      : undefined
                   }
+                  onChange={(event) => set(fontKey, event.target.value)}
                 />
-              </label>
-            );
-          }
-
-          // The remaining settings are free-text family lists. Each edits the key
-          // it was reached through, so the two lists cannot write each other.
-          const fontKey = setting.key as "fontFamily" | "fontFamilyMono";
-          return (
-            <label key={setting.key} htmlFor={id}>
-              {label}
-              <input
-                id={id}
-                type="text"
-                value={value as string}
-                placeholder={
-                  setting.placeholder
-                    ? t(setting.placeholder.key, setting.placeholder.fallback)
-                    : undefined
-                }
-                onChange={(event) => set(fontKey, event.target.value)}
-              />
-              {installed.length > 0 ? (
-                <select
-                  aria-label={t(
-                    "settings.appearance.addInstalledFont",
-                    "Add an installed font",
-                  )}
-                  value=""
-                  onChange={(event) => {
-                    if (!event.target.value) return;
-                    set(
-                      fontKey,
-                      appendFamily(appearance[fontKey], event.target.value),
-                    );
-                  }}
-                >
-                  <option value="">
-                    {t(
+                {installed.length > 0 ? (
+                  <select
+                    aria-label={t(
                       "settings.appearance.addInstalledFont",
-                      "Add an installed font…",
+                      "Add an installed font",
                     )}
-                  </option>
-                  {FONT_GROUPS.map((group) => {
-                    const members = installed.filter(
-                      (candidate) => candidate.group === group.value,
-                    );
-                    if (members.length === 0) return null;
-                    return (
-                      <optgroup
-                        key={group.value}
-                        label={t(group.key, group.defaultValue)}
-                      >
-                        {members.map((candidate) => (
-                          <option
-                            key={candidate.family}
-                            value={candidate.family}
-                          >
-                            {candidate.family}
-                          </option>
-                        ))}
-                      </optgroup>
-                    );
-                  })}
-                </select>
-              ) : null}
-            </label>
-          );
-        })}
-      </div>
+                    value=""
+                    onChange={(event) => {
+                      if (!event.target.value) return;
+                      set(
+                        fontKey,
+                        appendFamily(appearance[fontKey], event.target.value),
+                      );
+                    }}
+                  >
+                    <option value="">
+                      {t(
+                        "settings.appearance.addInstalledFont",
+                        "Add an installed font…",
+                      )}
+                    </option>
+                    {FONT_GROUPS.map((group) => {
+                      const members = installed.filter(
+                        (candidate) => candidate.group === group.value,
+                      );
+                      if (members.length === 0) return null;
+                      return (
+                        <optgroup
+                          key={group.value}
+                          label={t(group.key, group.defaultValue)}
+                        >
+                          {members.map((candidate) => (
+                            <option
+                              key={candidate.family}
+                              value={candidate.family}
+                            >
+                              {candidate.family}
+                            </option>
+                          ))}
+                        </optgroup>
+                      );
+                    })}
+                  </select>
+                ) : null}
+              </>
+            );
+          }}
+        </SettingRow>
+      ))}
 
-      <div className={modeStyles.importTheme}>
-        <label>
-          <span>
-            {t("settings.appearance.importTheme", "Import VS Code theme")}
-          </span>
-          <input
-            type="file"
-            accept=".json,.jsonc,application/json"
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0] ?? null;
-              event.currentTarget.value = "";
-              void importTheme(file);
-            }}
-          />
-        </label>
-        <p>
-          {appearance.importedTheme
+      <SettingRow
+        label={t("settings.appearance.importTheme", "Import VS Code theme")}
+        hint={
+          appearance.importedTheme
             ? t(
                 "settings.appearance.importedReady",
                 "Imported {{name}} · {{base}} base",
@@ -311,38 +266,36 @@ export function AppearanceSettings() {
             : t(
                 "settings.appearance.importHint",
                 "Reads one local JSON/JSONC color-theme file. Theme includes and syntax colors are not imported.",
-              )}
+              )
+        }
+      >
+        {(id) => (
+          <label className={themeStyles.file}>
+            {t("settings.appearance.chooseFile", "Choose a file…")}
+            <input
+              id={id}
+              type="file"
+              accept=".json,.jsonc,application/json"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0] ?? null;
+                event.currentTarget.value = "";
+                void importTheme(file);
+              }}
+            />
+          </label>
+        )}
+      </SettingRow>
+      {importError ? (
+        <p className={styles.errorBanner} role="alert">
+          {importError}
         </p>
-        {importError ? <p role="alert">{importError}</p> : null}
-      </div>
-
-      {/* One note per preference that asks for one, in table order. */}
-      {APPEARANCE_SETTINGS.map((setting) =>
-        setting.noteKey ? (
-          <p className={styles.note} key={setting.key}>
-            {t(setting.noteKey, setting.description)}
-          </p>
-        ) : null,
-      )}
+      ) : null}
 
       <footer className={styles.formActions}>
-        <span>
-          {t(
-            "settings.appearance.localOnly",
-            "These are per-machine display settings. They apply immediately and are not part of project configuration.",
-          )}
-        </span>
-        <button
-          className={styles.primaryButton}
-          type="button"
-          disabled={isDefault}
-          onClick={reset}
-        >
+        <button type="button" disabled={isDefault} onClick={reset}>
           {t("settings.appearance.reset", "Reset to defaults")}
         </button>
       </footer>
     </section>
   );
 }
-
-export type { AppearanceState };

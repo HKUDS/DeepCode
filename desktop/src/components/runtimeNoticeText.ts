@@ -1,5 +1,16 @@
 import type { TFunction } from "i18next";
 
+import type { BridgeError, SidecarStatus } from "../rpc/contracts";
+
+/** Whether this browser has no access: signed out, or its link was used up. */
+export function needsAccess(
+  runtime: SidecarStatus,
+  error: BridgeError | null,
+  browserHost: boolean,
+): boolean {
+  return browserHost && (runtime.errorCode ?? error?.code) === "AUTH_REQUIRED";
+}
+
 /**
  * What the browser's own connection reports, by the codes it raises itself
  * (src/rpc/browserRuntime.ts): a title and a text in the user's language.
@@ -15,7 +26,7 @@ function browserReport(
     case "AUTH_REQUIRED":
       return [
         t("runtime.browserAuthRequired", "Browser access required"),
-        t("runtime.browserAuthHelp", "Run deepcode web in your terminal to open a new browser access link. No DeepCode account is needed."),
+        t("runtime.browserAuthHelp", "On the computer that runs DeepCode, type this in a terminal and open the link it gives you. No account is needed."),
       ];
     case "CONNECTION_LOST":
       return [

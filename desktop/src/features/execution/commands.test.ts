@@ -32,6 +32,14 @@ describe("Composer commands", () => {
       ok: true,
       command: { type: "rename", title: "Architecture review" },
     });
+    expect(parseComposerCommand("/goal Resume the export", t)).toEqual({
+      ok: true,
+      command: { type: "goal", action: "write", objective: "Resume the export" },
+    });
+    expect(parseComposerCommand("/goal resume", t)).toEqual({
+      ok: true,
+      command: { type: "goal", action: "resume" },
+    });
   });
 
   it("returns actionable errors and filtered suggestions", () => {

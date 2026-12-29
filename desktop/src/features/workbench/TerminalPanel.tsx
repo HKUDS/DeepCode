@@ -117,7 +117,7 @@ export function TerminalPanel({
       const instance = new XTerm({
         cursorBlink: true,
         convertEol: true,
-        fontFamily: '"SFMono-Regular", Consolas, monospace',
+        fontFamily: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace',
         // Left alone on purpose: the fit addon derives cols/rows from these,
         // and those numbers are sent to the PTY. Colour below is canvas-only.
         fontSize: 11,
@@ -367,34 +367,42 @@ export function TerminalPanel({
     }
   };
 
+  const startButton = (
+    <button
+      type="button"
+      onClick={() => void start()}
+      disabled={!enabled || !rendererReady || !connected || busy}
+    >
+      {t("terminal.start", "Start terminal")}
+    </button>
+  );
   return (
     <div className={styles.panel} data-active={active}>
-      <div className={styles.toolbar}>
-        <span>
-          {terminalInfo
-            ? t("terminal.pid", "PID {{pid}}", { pid: terminalInfo.pid })
-            : ended
-              ? t("terminal.exited", "Exited")
-              : t("terminal.noSession", "No session")}
-        </span>
-        {terminalInfo ? (
-          <button
-            type="button"
-            disabled={busy || !connected}
-            onClick={() => void close()}
-          >
-            {t("terminal.close", "Close")}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => void start()}
-            disabled={!enabled || !rendererReady || !connected || busy}
-          >
-            {t("terminal.start", "Start terminal")}
-          </button>
-        )}
-      </div>
+      {terminalInfo || ended ? (
+        <div className={styles.toolbar}>
+          <span title={terminalInfo?.workspacePath}>
+            {terminalInfo
+              ? t("terminal.pid", "PID {{pid}}", { pid: terminalInfo.pid })
+              : t("terminal.exited", "Exited")}
+          </span>
+          {terminalInfo ? (
+            <button
+              type="button"
+              disabled={busy || !connected}
+              onClick={() => void close()}
+            >
+              {t("terminal.close", "Close")}
+            </button>
+          ) : (
+            startButton
+          )}
+        </div>
+      ) : (
+        <div className={styles.start}>
+          <p>{t("terminal.empty", "A shell in this Session's folder.")}</p>
+          {startButton}
+        </div>
+      )}
       {error ? <p className={styles.error}>{error}</p> : null}
       <div className={styles.host} ref={host} />
     </div>

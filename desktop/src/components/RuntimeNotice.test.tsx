@@ -38,7 +38,7 @@ it.each(["en", "zh-CN"] as const)(
     );
     expect(screen.getByRole("alert").textContent).toContain("deepcode web");
     expect(screen.getByRole("alert").textContent).toContain(
-      locale === "en" ? "Browser access required" : "需要授权浏览器访问",
+      locale === "en" ? "Browser access required" : "需要新的访问链接",
     );
     expect(screen.getByRole("alert").textContent).not.toContain("APP_SERVER_OFFLINE");
     expect(screen.queryByRole("button")).toBeNull();

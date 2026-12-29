@@ -1,3 +1,4 @@
+import { Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type { Turn } from "../../generated/app-server";
@@ -21,10 +22,6 @@ export function TestsPanel({
   const { t } = useTranslation();
   return (
     <div className={styles.content}>
-      <p className={styles.eyebrow}>
-        {t("inspector.tests.eyebrow", "Verification")}
-      </p>
-      <h2>{t("inspector.tests.title", "Project test commands")}</h2>
       {workbench.tests.length ? (
         <div className={styles.testList}>
           {workbench.tests.map((command) => (
@@ -38,6 +35,7 @@ export function TestsPanel({
                 latestTurn && void workbench.runTest(latestTurn.id, command.id)
               }
             >
+              <Play size={14} aria-hidden="true" />
               <strong>{command.label}</strong>
               <code>{command.argv.join(" ")}</code>
             </button>
@@ -49,7 +47,6 @@ export function TestsPanel({
             "inspector.tests.none",
             "No supported test command was detected.",
           )}
-          compact
         />
       )}
       {workbench.testError ? (
@@ -90,7 +87,7 @@ export function TestsPanel({
                       t("inspector.tests.unknownCode", "unknown"),
                   })}
               {" · "}
-              {workbench.lastTestRun.durationMs} ms
+              {(workbench.lastTestRun.durationMs / 1000).toFixed(1)}s
             </span>
           </header>
           {workbench.lastTestRun.stdout ? (

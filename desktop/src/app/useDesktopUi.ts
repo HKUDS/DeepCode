@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { SettingsSectionId } from "../features/settings/settingsSections";
 import { confirmAction } from "../platform/confirmAction";
 
 export type DesktopDestination =
@@ -31,7 +32,8 @@ export interface DesktopUiController extends DesktopUiState {
   setDestination(destination: DesktopDestination): void;
   navigateTo(destination: DesktopDestination): Promise<boolean>;
   setSessionQuery(query: string): void;
-  openSettings(): void;
+  settingsSection: SettingsSectionId;
+  openSettings(section?: SettingsSectionId): void;
   closeSettings(): void;
   openInspector(tab?: DesktopInspectorTab): void;
   closeInspector(): Promise<void>;
@@ -50,7 +52,12 @@ export function useDesktopUi(): DesktopUiController {
     useState<DesktopInspectorTab>("changes");
   const [inspectorDirty, setInspectorDirty] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const [settingsSection, setSettingsSection] =
+    useState<SettingsSectionId>("general");
+  const openSettings = useCallback((section: SettingsSectionId = "general") => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  }, []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   const confirmDiscardInspectorDraft = useCallback(async () => {
@@ -107,6 +114,7 @@ export function useDesktopUi(): DesktopUiController {
       setDestination,
       navigateTo,
       setSessionQuery,
+      settingsSection,
       openSettings,
       closeSettings,
       openInspector,
@@ -125,6 +133,7 @@ export function useDesktopUi(): DesktopUiController {
       inspectorDirty,
       navigateTo,
       openInspector,
+      settingsSection,
       openSettings,
       sessionQuery,
       settingsOpen,

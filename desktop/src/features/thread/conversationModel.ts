@@ -1,4 +1,5 @@
 import type { Item, Turn } from "../../generated/app-server";
+import { wasStopped } from "../execution/itemPresentation";
 
 export interface TimelineItemEntry {
   type: "item";
@@ -18,6 +19,7 @@ export type TimelineEntry = TimelineItemEntry | TimelineWorkGroup;
 export interface ConversationTurn {
   id: string;
   turn: Turn | null;
+  /** What the user asked for; what they add later is in the timeline. */
   userMessages: Item[];
   timeline: TimelineEntry[];
   completion: Item | null;
@@ -178,7 +180,7 @@ export function summarizeWork(items: readonly Item[]): WorkSummary {
     const tally = workTally(item);
     if (tally) {
       counts.set(tally, (counts.get(tally) ?? 0) + 1);
-      if (item.status === "failed") failed += 1;
+      if (item.status === "failed" && !wasStopped(item)) failed += 1;
     }
     if (item.status === "in_progress") current = item;
     const created = Date.parse(item.createdAt);
@@ -233,10 +235,15 @@ export function buildConversationTurns(
     }
     switch (item.kind) {
       case "user_message":
-        group.userMessages.push(item);
+        (group.timelineItems.length ? group.timelineItems : group.userMessages).push(item);
         break;
       case "completion":
         group.completion = item;
+        break;
+      case "assistant_message":
+        // A step asked for without a word, in history read back from a file.
+        if (item.status === "completed" && !item.payload.text && !item.summary) break;
+        group.timelineItems.push(item);
         break;
       default:
         group.timelineItems.push(item);

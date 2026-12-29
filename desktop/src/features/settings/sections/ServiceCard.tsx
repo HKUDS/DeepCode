@@ -70,11 +70,12 @@ export function ServiceCard({ runtime }: { runtime: ClientRuntime }) {
     }
   };
   return (
-    <section className={styles.section}>
-      <header className={styles.sectionHeader}>
+    <section className={styles.settingGroup}>
+      <header>
         <h2>{t("service.title", "Background service")}</h2>
         <button
           className={styles.secondaryButton}
+          type="button"
           disabled={busy || activity?.phase === "stopped"}
           onClick={() => void stop()}
         >
@@ -85,22 +86,19 @@ export function ServiceCard({ runtime }: { runtime: ClientRuntime }) {
         {t(
           "service.detach",
           "Closing Desktop disconnects this window. Tasks and scheduled work continue in the shared service.",
-        )}
+        )}{" "}
+        {activity
+          ? t(
+              "service.activity",
+              "{{active}} active tasks · {{queued}} queued · {{terminals}} terminals",
+              {
+                active: activity.activeTurns,
+                queued: activity.queuedTurns,
+                terminals: activity.terminals,
+              },
+            )
+          : null}
       </p>
-      {activity && (
-        <p>
-          {t(
-            "service.activity",
-            "{{phase}} · {{active}} active tasks · {{queued}} queued · {{terminals}} terminals",
-            {
-              phase: activity.phase,
-              active: activity.activeTurns,
-              queued: activity.queuedTurns,
-              terminals: activity.terminals,
-            },
-          )}
-        </p>
-      )}
       {error && (
         <p className={styles.errorBanner} role="alert">
           {error}

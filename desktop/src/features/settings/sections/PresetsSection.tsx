@@ -11,7 +11,7 @@ import { useTranslation } from "react-i18next";
 import type { AgentPresetEntry } from "../../../generated/app-server";
 import type { SettingsSectionProps } from "../settingsSections";
 import styles from "../../management/ManagementWorkspace.module.css";
-import { presetTrustLabel } from "../../presets/presetPresentation";
+import { presetText, presetTrustLabel } from "../../presets/presetPresentation";
 
 export function PresetsSection({ runtime, project }: SettingsSectionProps) {
   const { t } = useTranslation();
@@ -44,52 +44,46 @@ export function PresetsSection({ runtime, project }: SettingsSectionProps) {
   const entries = roster?.projectId === projectId ? roster.entries : [];
 
   return (
-    <section className={styles.section}>
-      <header className={styles.sectionHeader}>
-        <div>
-          <h2>{t("settings.presets.title", "Agent presets")}</h2>
-        </div>
-      </header>
+    <section className={styles.settingGroup}>
+      <h2>{t("settings.presets.title", "Agent presets")}</h2>
       <p className={styles.note}>
         {t(
           "settings.presets.description",
-          "A preset bundles a system prompt and tool policy. Pick one per Session from the composer before the conversation starts; the selection is snapshotted into the Session so later edits to the preset file never change a running conversation.",
-        )}
+          "A preset is a role with its own instructions and tools. Pick one in the composer before a Session starts; the Session keeps it as it was then.",
+        )}{" "}
+        {t(
+          "settings.presets.noneBefore",
+          "Add your own as Markdown files under",
+        )}{" "}
+        <code>.deepcode/agents/</code>{" "}
+        {t("settings.presets.noneAfter", "in the project or your home directory.")}
       </p>
       {!projectId ? (
         <p className={styles.note}>
           {t("settings.presets.openProject", "Open a project to list its presets.")}
         </p>
-      ) : error ? (
-        <p className={styles.errorBanner}>{error}</p>
-      ) : !entries.length ? (
-        <p className={styles.note}>
-          {t(
-            "settings.presets.noneBefore",
-            "No presets discovered. Add markdown presets under",
-          )}{" "}
-          <code>.deepcode/agents/</code>{" "}
-          {t("settings.presets.noneAfter", "in the project or your home directory.")}
-        </p>
-      ) : (
-        <div className={styles.checkList}>
-          {entries.map((entry) => (
-            <article key={entry.id} data-status={entry.broken ? "warn" : "ok"}>
-              <span />
-              <div>
-                <strong>
-                  {entry.name} <small>{presetTrustLabel(entry.trust, t)}</small>
-                </strong>
-                <p>
-                  {entry.broken ??
-                    (entry.description ||
-                      t("settings.presets.noDescription", "No description."))}
-                </p>
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
+      ) : null}
+      {error ? <p className={styles.errorBanner}>{error}</p> : null}
+      <div className={styles.rows}>
+        {entries.map((entry) => (
+          <article className={styles.row} key={entry.id}>
+            <div>
+              <h3>{presetText(entry, "name", t)}</h3>
+              <p>
+                {entry.broken ??
+                  (presetText(entry, "description", t) ||
+                    t("settings.presets.noDescription", "No description."))}
+              </p>
+            </div>
+            <span
+              className={styles.badge}
+              data-status={entry.broken ? "invalid" : undefined}
+            >
+              {presetTrustLabel(entry.trust, t)}
+            </span>
+          </article>
+        ))}
+      </div>
     </section>
   );
 }

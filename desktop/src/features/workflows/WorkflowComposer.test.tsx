@@ -54,17 +54,14 @@ describe("WorkflowComposer", () => {
   it("shows the Paper2Code controls in the interface language", () => {
     __setLocaleForTests("zh-CN");
     const { unmount } = render(composer(null));
-    expect(screen.getByRole("tablist", { name: "输入来源" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "文档" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "开始 Paper2Code" })).toBeTruthy();
-    expect(
-      screen.getByText("生成的代码必须通过发现的测试才算完成。"),
-    ).toBeTruthy();
+    expect(screen.getByRole("tablist", { name: "论文从哪来" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "文件" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "开始" })).toBeTruthy();
     unmount();
 
     render(composer(waiting));
-    expect(screen.getByText("Paper2Code · 第 2 次尝试")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "审查实现计划" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "批准并继续" })).toBeTruthy();
+    expect(screen.getByText("第 2 次尝试")).toBeTruthy();
+    expect(screen.getByText("看一下计划")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "同意，开始写" })).toBeTruthy();
   });
 });

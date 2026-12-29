@@ -51,25 +51,18 @@ export function ArtifactsPanel({
 
   return (
     <div className={styles.content}>
-      <div className={styles.heading}>
-        <div>
-          <p className={styles.eyebrow}>
-            {t("inspector.artifacts.eyebrow", "Workflow outputs")}
-          </p>
-          <h2>
-            {workflow
-              ? t("inspector.artifacts.attempt", "Attempt {{attempt}}", {
-                  attempt: workflow.attempt,
-                })
-              : t("inspector.artifacts.title", "Artifacts")}
-          </h2>
-        </div>
-        {workflow ? (
+      {workflow ? (
+        <div className={styles.heading}>
+          <strong>
+            {t("inspector.artifacts.attempt", "Attempt {{attempt}}", {
+              attempt: workflow.attempt,
+            })}
+          </strong>
           <span className={styles.runStatus} data-status={workflow.status}>
-            {workflow.status}
+            {t(`session.status.${workflow.status}`, workflow.status)}
           </span>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
       {workflow?.errorMessage ? (
         <p className={styles.panelError}>{workflow.errorMessage}</p>
       ) : null}
@@ -95,7 +88,6 @@ export function ArtifactsPanel({
             "inspector.artifacts.empty",
             "Verified workflow outputs will appear here.",
           )}
-          compact
         />
       )}
       {preview ? (

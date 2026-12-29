@@ -1,4 +1,5 @@
-import { FolderInput, Power, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import type { TFunction } from "i18next";
+import { ChevronLeft, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -7,6 +8,7 @@ import type {
   Project,
   SkillInfo,
 } from "../../generated/app-server";
+import { Switch } from "../../components/Switch";
 import { confirmAction } from "../../platform/confirmAction";
 import type { ClientRuntime } from "../../rpc/contracts";
 import styles from "../management/ManagementWorkspace.module.css";
@@ -50,6 +52,113 @@ export function SkillsPage({ runtime, project, onCreateSkill }: SkillsPageProps)
     if (path) await catalog.importSkill(path, scope);
   };
 
+  const setEnabled = (skill: SkillInfo) =>
+    void catalog.setEnabled(skill.id, !skill.enabled, scope);
+
+  const removeSkill = async (skill: SkillInfo) => {
+    if (
+      await confirmAction(
+        t("skills.deleteConfirm", "Delete the managed Skill “{{name}}”?", {
+          name: skill.name,
+        }),
+        { destructive: true, confirmLabel: t("skills.delete", "Delete") },
+      )
+    ) {
+      await catalog.deleteSkill(skill.id);
+    }
+  };
+
+  const error = catalog.error ? (
+    <p className={styles.errorBanner}>{catalog.error}</p>
+  ) : null;
+
+  const selected = catalog.selectedSkill;
+  if (selected) {
+    return (
+      <section className={styles.page} aria-labelledby="skills-title">
+        <button type="button" className={styles.back} onClick={catalog.closeSkill}>
+          <ChevronLeft size={15} aria-hidden="true" />
+          {t("skills.title", "Skills")}
+        </button>
+        <header className={styles.pageHeader}>
+          <div>
+            <h1 id="skills-title">{skillName(selected, t)}</h1>
+            <p>{selected.shortDescription ?? selected.description}</p>
+          </div>
+          <div className={styles.headerActions}>
+            {selected.configurableScopes.length ? (
+              <button
+                className={styles.secondaryButton}
+                type="button"
+                disabled={catalog.loading}
+                onClick={() => setEnabled(selected)}
+              >
+                {selected.enabled
+                  ? t("skills.disable", "Disable")
+                  : t("skills.enable", "Enable")}
+              </button>
+            ) : null}
+            {selected.deletable ? (
+              <button
+                className={styles.dangerButton}
+                type="button"
+                disabled={catalog.loading}
+                onClick={() => void removeSkill(selected)}
+              >
+                {t("skills.delete", "Delete")}
+              </button>
+            ) : null}
+          </div>
+        </header>
+        {error}
+        {selected.error ? (
+          <p className={styles.errorBanner}>{selected.error}</p>
+        ) : null}
+        <dl className={styles.metadata}>
+          {selected.status !== "active" ? (
+            <div>
+              <dt>{t("skills.detail.status", "Status")}</dt>
+              <dd>{skillStatusLabel(selected.status, t)}</dd>
+            </div>
+          ) : null}
+          <div>
+            <dt>{t("skills.detail.location", "Location")}</dt>
+            <dd title={selected.revision}>{selected.location}</dd>
+          </div>
+          {selected.allowedTools.length ? (
+            <div>
+              <dt>{t("skills.detail.intendedTools", "Intended tools")}</dt>
+              <dd>{selected.allowedTools.join(", ")}</dd>
+            </div>
+          ) : null}
+          <div>
+            <dt>{t("skills.detail.invocation", "Invocation")}</dt>
+            <dd>
+              {selected.allowImplicitInvocation
+                ? t("skills.detail.invocationAutomatic", "Explicit or automatic")
+                : t("skills.detail.invocationExplicit", "Explicit selection only")}
+            </dd>
+          </div>
+        </dl>
+        <MarkdownContent>{selected.instructions}</MarkdownContent>
+        {selected.truncated ? (
+          <p className={styles.note}>
+            {t(
+              "skills.detail.truncated",
+              "Instructions were truncated at the safe preview limit.",
+            )}
+          </p>
+        ) : null}
+      </section>
+    );
+  }
+
+  const origins = new Map<string, SkillInfo[]>();
+  for (const skill of catalog.skills) {
+    const origin = skillOriginLabel(skill, t);
+    origins.set(origin, [...(origins.get(origin) ?? []), skill]);
+  }
+
   return (
     <section className={styles.page} aria-labelledby="skills-title">
       <header className={styles.pageHeader}>
@@ -62,52 +171,34 @@ export function SkillsPage({ runtime, project, onCreateSkill }: SkillsPageProps)
             )}
           </p>
         </div>
-        <div className={styles.formActions}>
-          <label className={styles.compactSelect}>
-            <span>{t("skills.storeChangesIn", "Store changes in")}</span>
-            <select
-              aria-label={t("skills.scopeLabel", "Skill configuration scope")}
-              title={t(
-                "skills.scopeTitle",
-                "Controls the import destination and enablement policy layer",
-              )}
-              value={scope}
-              onChange={(event) => setScope(event.target.value as ConfigScope)}
-            >
-              <option value="project">
-                {configScopeLabel("project", t)}
-              </option>
-              <option value="user">{configScopeLabel("user", t)}</option>
-            </select>
-          </label>
+        <div className={styles.headerActions}>
           <button
-            className={styles.secondaryButton}
+            className={styles.iconButton}
             type="button"
             disabled={!project || catalog.loading}
             onClick={() => void catalog.refresh()}
+            aria-label={t("skills.reload", "Reload")}
+            title={t("skills.reload", "Reload")}
           >
-            <RefreshCw size={14} />
-            {t("skills.reload", "Reload")}
+            <RefreshCw size={15} />
           </button>
           <button
             className={styles.secondaryButton}
-            type="button"
-            disabled={!project || !creator || catalog.loading || creating}
-            onClick={() => void createSkill()}
-          >
-            <Sparkles size={14} />
-            {creating
-              ? t("skills.opening", "Opening…")
-              : t("skills.create", "Create Skill")}
-          </button>
-          <button
-            className={styles.primaryButton}
             type="button"
             disabled={!project || catalog.loading}
             onClick={() => void importSkill()}
           >
-            <FolderInput size={14} />
             {t("skills.import", "Import folder")}
+          </button>
+          <button
+            className={styles.primaryButton}
+            type="button"
+            disabled={!project || !creator || catalog.loading || creating}
+            onClick={() => void createSkill()}
+          >
+            {creating
+              ? t("skills.opening", "Opening…")
+              : t("skills.create", "Create Skill")}
           </button>
         </div>
       </header>
@@ -116,13 +207,7 @@ export function SkillsPage({ runtime, project, onCreateSkill }: SkillsPageProps)
         <EmptyProject />
       ) : (
         <>
-          <div className={styles.contextBar}>
-            <strong>{project.displayName}</strong>
-            <span>{project.canonicalPath}</span>
-          </div>
-          {catalog.error ? (
-            <p className={styles.errorBanner}>{catalog.error}</p>
-          ) : null}
+          {error}
           {catalog.warnings.length ? (
             <details className={styles.warningBlock}>
               <summary>
@@ -135,167 +220,81 @@ export function SkillsPage({ runtime, project, onCreateSkill }: SkillsPageProps)
               ))}
             </details>
           ) : null}
-          <div className={styles.splitView}>
-            <div className={styles.listPane}>
-              {catalog.skills.length ? (
-                catalog.skills.map((skill) => (
-                  <button
-                    type="button"
-                    key={skill.id}
-                    data-active={catalog.selectedSkill?.id === skill.id}
-                    data-status={skill.status}
-                    onClick={() => void catalog.selectSkill(skill.id)}
-                  >
-                    <span className={styles.skillRowMeta}>
-                      {skillOriginLabel(skill, t)}
-                      <em data-status={skill.status}>{skillStatusLabel(skill.status, t)}</em>
-                    </span>
-                    <strong>
-                      {skill.displayName ??
-                        skill.name ??
-                        t("skills.invalid", "Invalid Skill")}
-                    </strong>
-                    <small>
-                      {skill.shortDescription ?? skill.description ?? skill.error}
-                    </small>
-                  </button>
-                ))
-              ) : (
-                <p className={styles.emptyCopy}>
-                  {t(
-                    "skills.empty",
-                    "No Skills yet. Import a folder containing a valid SKILL.md or create a reusable workflow.",
-                  )}
-                </p>
-              )}
-            </div>
-            <article className={styles.detailPane}>
-              {catalog.selectedSkill ? (
-                <>
-                  <p className={styles.eyebrow}>
-                    {skillOriginLabel(catalog.selectedSkill, t)}
-                  </p>
-                  <h2>
-                    {catalog.selectedSkill.displayName ??
-                      catalog.selectedSkill.name}
-                  </h2>
-                  <p>
-                    {catalog.selectedSkill.shortDescription ??
-                      catalog.selectedSkill.description}
-                  </p>
-                  <div className={styles.skillActions}>
-                    <span
-                      className={styles.badge}
-                      data-status={catalog.selectedSkill.status}
-                    >
-                      {skillStatusLabel(catalog.selectedSkill.status, t)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void catalog.setEnabled(
-                          catalog.selectedSkill!.id,
-                          !catalog.selectedSkill!.enabled,
-                          scope,
-                        )
-                      }
-                      disabled={
-                        catalog.loading ||
-                        !catalog.selectedSkill.configurableScopes.includes(scope)
-                      }
-                    >
-                      <Power size={14} />
-                      {catalog.selectedSkill.enabled
-                        ? t("skills.disable", "Disable")
-                        : t("skills.enable", "Enable")}
-                    </button>
-                    {catalog.selectedSkill.deletable ? (
+          {[...origins].map(([origin, skills]) => (
+            <section className={styles.rows} key={origin} aria-label={origin}>
+              <h2>{origin}</h2>
+              {skills.map((skill) => (
+                <article
+                  className={styles.row}
+                  key={skill.id}
+                  data-status={skill.status}
+                >
+                  <div>
+                    <h3>
                       <button
                         type="button"
-                        className={styles.dangerButton}
-                        disabled={catalog.loading}
-                        onClick={() => {
-                          const selected = catalog.selectedSkill;
-                          if (!selected) return;
-                          void (async () => {
-                            if (
-                              await confirmAction(
-                                t(
-                                  "skills.deleteConfirm",
-                                  "Delete the managed Skill “{{name}}”?",
-                                  { name: selected.name },
-                                ),
-                                {
-                                  destructive: true,
-                                  confirmLabel: t("skills.delete", "Delete"),
-                                },
-                              )
-                            ) {
-                              await catalog.deleteSkill(selected.id);
-                            }
-                          })();
-                        }}
+                        onClick={() => void catalog.selectSkill(skill.id)}
                       >
-                        <Trash2 size={14} />
-                        {t("skills.delete", "Delete")}
+                        {skillName(skill, t)}
                       </button>
-                    ) : null}
+                    </h3>
+                    <p>
+                      {skill.shortDescription ?? (skill.description || skill.error)}
+                    </p>
                   </div>
-                  <dl className={styles.metadata}>
-                    <div>
-                      <dt>{t("skills.detail.location", "Location")}</dt>
-                      <dd>{catalog.selectedSkill.location}</dd>
-                    </div>
-                    <div>
-                      <dt>{t("skills.detail.intendedTools", "Intended tools")}</dt>
-                      <dd>
-                        {catalog.selectedSkill.allowedTools.join(", ") ||
-                          t("skills.detail.notDeclared", "Not declared")}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{t("skills.detail.invocation", "Invocation")}</dt>
-                      <dd>
-                        {catalog.selectedSkill.allowImplicitInvocation
-                          ? t("skills.detail.invocationAutomatic", "Explicit or automatic")
-                          : t("skills.detail.invocationExplicit", "Explicit selection only")}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{t("skills.detail.revision", "Revision")}</dt>
-                      <dd>{catalog.selectedSkill.revision}</dd>
-                    </div>
-                  </dl>
-                  {catalog.selectedSkill.error ? (
-                    <p className={styles.errorBanner}>
-                      {catalog.selectedSkill.error}
-                    </p>
+                  {skill.status === "shadowed" || skill.status === "invalid" ? (
+                    <span className={styles.badge} data-status={skill.status}>
+                      {skillStatusLabel(skill.status, t)}
+                    </span>
+                  ) : skill.configurableScopes.length ? (
+                    <Switch
+                      checked={skill.enabled}
+                      label={t("skills.use", "Use {{name}}", {
+                        name: skillName(skill, t),
+                      })}
+                      disabled={catalog.loading}
+                      onChange={() => setEnabled(skill)}
+                    />
                   ) : null}
-                  <MarkdownContent>
-                    {catalog.selectedSkill.instructions}
-                  </MarkdownContent>
-                  {catalog.selectedSkill.truncated ? (
-                    <p className={styles.note}>
-                      {t(
-                        "skills.detail.truncated",
-                        "Instructions were truncated at the safe preview limit.",
-                      )}
-                    </p>
-                  ) : null}
-                </>
-              ) : (
-                <p className={styles.emptyCopy}>
-                  {t(
-                    "skills.selectHint",
-                    "Select a Skill to inspect its exact instructions, source, status, and revision.",
-                  )}
-                </p>
-              )}
-            </article>
-          </div>
+                </article>
+              ))}
+            </section>
+          ))}
+          {catalog.skills.length ? (
+            <label className={styles.compactSelect}>
+              <span>{t("skills.storeChangesIn", "Store changes in")}</span>
+              <select
+                aria-label={t("skills.scopeLabel", "Skill configuration scope")}
+                title={t(
+                  "skills.scopeTitle",
+                  "Controls the import destination and enablement policy layer",
+                )}
+                value={scope}
+                onChange={(event) => setScope(event.target.value as ConfigScope)}
+              >
+                <option value="project">{configScopeLabel("project", t)}</option>
+                <option value="user">{configScopeLabel("user", t)}</option>
+              </select>
+            </label>
+          ) : catalog.loading ? null : (
+            <div className={styles.emptyState}>
+              <p>
+                {t(
+                  "skills.empty",
+                  "No Skills yet. Import a folder containing a valid SKILL.md or create a reusable workflow.",
+                )}
+              </p>
+            </div>
+          )}
         </>
       )}
     </section>
+  );
+}
+
+function skillName(skill: SkillInfo, t: TFunction): string {
+  return (
+    skill.displayName ?? (skill.name || t("skills.invalid", "Invalid Skill"))
   );
 }
 

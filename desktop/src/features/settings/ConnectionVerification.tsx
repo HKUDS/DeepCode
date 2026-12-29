@@ -34,6 +34,17 @@ export function ConnectionVerification({
   compact = false,
 }: ConnectionVerificationProps) {
   const { t } = useTranslation();
+  const stageLabel = (stage: ProviderVerificationStage) =>
+    t(`provider.verification.stage.${stage.id}`, STAGE_LABELS[stage.id]);
+  if (compact) {
+    // The row already says how it went; only a failure has more to tell.
+    const failed = result.stages.find((stage) => stage.status === "failed");
+    return failed ? (
+      <p className={styles.reason}>
+        {stageLabel(failed)}: {failed.detail}
+      </p>
+    ) : null;
+  }
   const label =
     result.status === "ready" &&
     result.stages.some(
@@ -45,7 +56,6 @@ export function ConnectionVerification({
     <section
       className={styles.verification}
       data-status={result.status}
-      data-compact={compact}
       aria-label={t("provider.verification.status", "Connection status: {{label}}", {
         label,
       })}
@@ -63,9 +73,7 @@ export function ConnectionVerification({
           <div key={stage.id} data-status={stage.status}>
             <StageIcon stage={stage} />
             <span>
-              <strong>
-                {t(`provider.verification.stage.${stage.id}`, STAGE_LABELS[stage.id])}
-              </strong>
+              <strong>{stageLabel(stage)}</strong>
               <small>{stage.detail}</small>
             </span>
           </div>

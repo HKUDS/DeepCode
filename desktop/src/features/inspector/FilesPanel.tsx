@@ -1,15 +1,20 @@
-import { lazy, Suspense, useState } from "react";
+import { ChevronLeft, ChevronRight, FileText, Folder, Search } from "lucide-react";
+import { Fragment, lazy, Suspense, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useDarkMode } from "../../app/useDarkMode";
+import type { FileEntry } from "../../generated/app-server";
+import type { ClientRuntime } from "../../rpc/contracts";
+import { useFileMatches } from "../execution/promptSuggestions";
 import type { CodeWorkbenchController } from "../workbench/useCodeWorkbench";
-import { InspectorEmpty } from "./InspectorEmpty";
 import { languageFor } from "./inspectorFormat";
 import styles from "./Inspector.module.css";
 
 const LocalMonacoEditor = lazy(() => import("../workbench/LocalMonacoEditor"));
 
 interface FilesPanelProps {
+  runtime: ClientRuntime;
+  threadId: string | null;
   trusted: boolean;
   hasActiveTurn: boolean;
   workbench: CodeWorkbenchController;
@@ -18,6 +23,8 @@ interface FilesPanelProps {
 }
 
 export function FilesPanel({
+  runtime,
+  threadId,
   trusted,
   hasActiveTurn,
   workbench,
@@ -31,105 +38,163 @@ export function FilesPanel({
     workbench.file && workbench.draft !== workbench.file.content,
   );
 
-  return (
-    <div className={styles.filesView}>
-      <div
-        className={styles.fileTree}
-        aria-label={t("inspector.files.label", "Workspace files")}
-      >
-        {workbench.entries.map((entry) => (
+  const [query, setQuery] = useState("");
+  const [browsing, setBrowsing] = useState(false);
+  const matches = useFileMatches(runtime, threadId, query.trim() || null);
+
+  const open = async (path: string) => {
+    await onOpenFile(path);
+    setBrowsing(false);
+  };
+  const rows = (entries: FileEntry[], depth: number): ReactNode =>
+    entries.map((entry) => {
+      const folder = workbench.folders[entry.path];
+      return (
+        <Fragment key={entry.path}>
           <button
-            key={entry.path}
             type="button"
-            disabled={entry.kind !== "file"}
-            onClick={() => void onOpenFile(entry.path)}
-            style={{ paddingLeft: `${10 + (entry.path.split("/").length - 1) * 10}px` }}
-          >
-            <span aria-hidden="true">{entry.kind === "directory" ? "▾" : "·"}</span>
-            {entry.name}
-          </button>
-        ))}
-        {workbench.entriesTruncated ? (
-          <p className={styles.treeNotice}>
-            {t(
-              "inspector.files.truncated",
-              "File list limited to the first 750 entries.",
-            )}
-          </p>
-        ) : null}
-      </div>
-      {workbench.file ? (
-        <div className={styles.fileEditor}>
-          <header>
-            <span title={workbench.file.path}>{workbench.file.path}</span>
-            <div>
-              {onDownload && <button type="button" onClick={() => {
-                setDownloadError(null);
-                void onDownload(workbench.file!.path).catch((error) => setDownloadError(String(error)));
-              }}>{t("inspector.files.download", "Download")}</button>}
-              {workbench.file.truncated ? (
-                <small>
-                  {t("inspector.files.truncatedReadOnly", "Truncated · read-only")}
-                </small>
-              ) : dirty ? (
-                <small>{t("inspector.files.unsaved", "Unsaved")}</small>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => void workbench.saveFile()}
-                disabled={
-                  !trusted ||
-                  hasActiveTurn ||
-                  workbench.file.truncated ||
-                  !dirty ||
-                  workbench.loading
-                }
-              >
-                {t("inspector.files.save", "Save")}
-              </button>
-            </div>
-          </header>
-          {downloadError && <p role="alert">{downloadError}</p>}
-          <Suspense
-            fallback={
-              <div className={styles.editorLoading}>
-                {t("inspector.files.loadingEditor", "Loading editor…")}
-              </div>
+            disabled={entry.kind === "symlink"}
+            aria-expanded={entry.kind === "directory" ? Boolean(folder) : undefined}
+            data-active={entry.path === workbench.file?.path}
+            onClick={() =>
+              void (entry.kind === "directory"
+                ? workbench.toggleFolder(entry.path)
+                : open(entry.path))
             }
+            style={{ paddingLeft: `${8 + depth * 14}px` }}
           >
-            <LocalMonacoEditor
-              height="100%"
-              language={languageFor(workbench.file.path)}
-              value={workbench.draft}
-              onChange={(value) => workbench.setDraft(value ?? "")}
-              theme={darkMode ? "vs-dark" : "vs-light"}
-              options={{
-                minimap: { enabled: false },
-                readOnly:
-                  !trusted || hasActiveTurn || workbench.file.truncated,
-                fontSize: 12,
-                lineHeight: 20,
-                renderLineHighlight: "line",
-                scrollBeyondLastLine: false,
-                wordWrap: "on",
-                automaticLayout: true,
-              }}
-            />
-          </Suspense>
-          {hasActiveTurn ? (
-            <p className={styles.editorNotice}>
+            {entry.kind === "directory" ? (
+              <ChevronRight size={14} aria-hidden="true" />
+            ) : (
+              <span />
+            )}
+            {entry.kind === "directory" ? (
+              <Folder size={14} aria-hidden="true" />
+            ) : (
+              <FileText size={14} aria-hidden="true" />
+            )}
+            <strong>{entry.name}</strong>
+          </button>
+          {folder ? rows(folder, depth + 1) : null}
+        </Fragment>
+      );
+    });
+
+  if (!workbench.file || browsing) {
+    return (
+      <div className={styles.filesView}>
+        <label className={styles.fileSearch}>
+          <Search size={14} aria-hidden="true" />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t("inspector.files.search", "Find a file")}
+            aria-label={t("inspector.files.search", "Find a file")}
+            spellCheck={false}
+          />
+        </label>
+        <div
+          className={styles.fileTree}
+          aria-label={t("inspector.files.label", "Workspace files")}
+        >
+          {query.trim()
+            ? matches
+                .filter((entry) => entry.kind === "file")
+                .map((entry) => (
+                  <button key={entry.path} type="button" onClick={() => void open(entry.path)}>
+                    <FileText size={14} aria-hidden="true" />
+                    <strong>{entry.name}</strong>
+                    <small>{entry.path.split("/").slice(0, -1).join("/")}</small>
+                  </button>
+                ))
+            : rows(workbench.entries, 0)}
+          {workbench.entriesTruncated && !query.trim() ? (
+            <p className={styles.treeNotice}>
               {t(
-                "inspector.files.locked",
-                "Editing is locked until the active Turn finishes.",
+                "inspector.files.truncated",
+                "File list limited to the first 750 entries.",
               )}
             </p>
           ) : null}
         </div>
-      ) : (
-        <InspectorEmpty
-          label={t("inspector.files.empty", "Select a text file to inspect it.")}
-        />
-      )}
-    </div>
+      </div>
+    );
+  }
+
+  return (
+      <div className={styles.fileEditor}>
+        <header>
+          <button
+          type="button"
+          onClick={() => setBrowsing(true)}
+          aria-label={t("inspector.files.back", "All files")}
+          title={t("inspector.files.back", "All files")}
+        >
+          <ChevronLeft size={16} />
+        </button>
+        <span title={workbench.file.path}>{workbench.file.path}</span>
+          <div>
+            {onDownload && <button type="button" onClick={() => {
+              setDownloadError(null);
+              void onDownload(workbench.file!.path).catch((error) => setDownloadError(String(error)));
+            }}>{t("inspector.files.download", "Download")}</button>}
+            {workbench.file.truncated ? (
+              <small>
+                {t("inspector.files.truncatedReadOnly", "Truncated · read-only")}
+              </small>
+            ) : dirty ? (
+              <small>{t("inspector.files.unsaved", "Unsaved")}</small>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void workbench.saveFile()}
+              disabled={
+                !trusted ||
+                hasActiveTurn ||
+                workbench.file.truncated ||
+                !dirty ||
+                workbench.loading
+              }
+            >
+              {t("inspector.files.save", "Save")}
+            </button>
+          </div>
+        </header>
+        {downloadError && <p role="alert">{downloadError}</p>}
+        <Suspense
+          fallback={
+            <div className={styles.editorLoading}>
+              {t("inspector.files.loadingEditor", "Loading editor…")}
+            </div>
+          }
+        >
+          <LocalMonacoEditor
+            height="100%"
+            language={languageFor(workbench.file.path)}
+            value={workbench.draft}
+            onChange={(value) => workbench.setDraft(value ?? "")}
+            theme={darkMode ? "vs-dark" : "vs-light"}
+            options={{
+              minimap: { enabled: false },
+              readOnly:
+                !trusted || hasActiveTurn || workbench.file.truncated,
+              fontSize: 12,
+              lineHeight: 20,
+              renderLineHighlight: "line",
+              scrollBeyondLastLine: false,
+              wordWrap: "on",
+              automaticLayout: true,
+            }}
+          />
+        </Suspense>
+        {hasActiveTurn ? (
+          <p className={styles.editorNotice}>
+            {t(
+              "inspector.files.locked",
+              "Editing is locked until the active Turn finishes.",
+            )}
+          </p>
+        ) : null}
+      </div>
   );
 }

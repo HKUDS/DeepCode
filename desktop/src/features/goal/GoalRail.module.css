@@ -184,10 +184,8 @@
 .outcome {
   display: grid;
   gap: 6px;
-  padding: 9px 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-inset);
+  padding: 10px 0;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .outcome > small {
@@ -271,6 +269,12 @@
   gap: 5px;
 }
 
+.limits {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
 .editor label > span,
 .editor legend {
   color: var(--text-secondary);
@@ -331,7 +335,7 @@
 
 .skillList {
   display: flex;
-  max-height: 74px;
+  max-height: 104px;
   flex-wrap: wrap;
   gap: 5px;
   overflow-y: auto;
@@ -347,6 +351,10 @@
   border-radius: var(--radius-pill);
   color: var(--text-secondary);
   font-size: var(--text-micro);
+}
+
+.skillList small {
+  color: var(--text-tertiary);
 }
 
 .skillList button[aria-pressed="true"] {
@@ -390,7 +398,6 @@
   }
 
   .summary progress,
-  .emptyRail small,
   .actions button:not(:first-child) {
     display: none;
   }

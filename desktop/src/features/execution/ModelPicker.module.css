@@ -32,8 +32,8 @@
 
 .trigger strong {
   min-width: 0;
-  color: var(--text-primary);
-  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
 }
 
 .trigger em {
@@ -47,9 +47,10 @@
   z-index: 42;
   right: 8px;
   bottom: 46px;
-  display: grid;
-  width: min(440px, calc(100% - 16px));
+  display: flex;
+  width: min(400px, calc(100% - 16px));
   max-height: calc(100dvh - 180px);
+  flex-direction: column;
   overflow: hidden auto;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -96,6 +97,21 @@
 }
 
 .menu > header button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.menu > .settings {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 15px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  text-align: left;
+}
+
+.menu > .settings:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
@@ -166,9 +182,16 @@
   box-shadow: 0 0 0 2px var(--signal-soft);
 }
 
-.models {
+.menu > * {
+  flex: 0 0 auto;
+}
+
+.menu > .models {
   display: grid;
+  min-height: 128px;
   max-height: 290px;
+  flex: 0 1 auto;
+  align-content: start;
   gap: 2px;
   padding: 2px 8px 9px;
   overflow-y: auto;
@@ -176,7 +199,7 @@
 
 .models > button {
   display: flex;
-  min-height: 47px;
+  min-height: 36px;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -205,8 +228,8 @@
 
 .models strong {
   color: var(--text-primary);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-semibold);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
 }
 
 .models code {
@@ -311,73 +334,21 @@
 }
 
 .menu > footer {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
-  gap: 6px;
-  padding: 9px;
+  padding: 6px 8px;
   border-top: 1px solid var(--border-subtle);
-  background: var(--surface-code);
-}
-
-.menu > footer input {
-  min-width: 0;
-  min-height: 34px;
-  padding: 0 9px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  outline: 0;
-  background: var(--surface-raised);
-  color: var(--text-primary);
-  font: var(--text-2xs) var(--font-mono);
-}
-
-.menu > footer input:focus {
-  border-color: var(--signal);
-  box-shadow: 0 0 0 2px var(--signal-soft);
 }
 
 .menu > footer button {
-  min-height: 34px;
-  padding: 0 10px;
+  min-height: 30px;
+  padding: 0 9px;
   border-radius: var(--radius-sm);
-  background: var(--signal);
-  color: var(--text-on-accent);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-bold);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
 }
 
-.menu > footer button:disabled {
-  cursor: default;
-  opacity: 0.45;
-}
-
-.menu > footer .apply {
-  background: var(--signal);
-  color: var(--text-on-accent);
-}
-
-.menu > footer .reset {
-  background: transparent;
-  color: var(--text-tertiary);
-}
-
-.menu > footer .reset:hover {
+.menu > footer button:hover:not(:disabled) {
   background: var(--surface-hover);
   color: var(--text-primary);
-}
-
-@media (max-width: 680px) {
-  .trigger span {
-    display: none;
-  }
-
-  .menu > footer {
-    grid-template-columns: 1fr auto;
-  }
-
-  .menu > footer .reset {
-    grid-column: 1 / -1;
-  }
 }
 
 /* On a phone the model's name alone, cut short when the row is full. */

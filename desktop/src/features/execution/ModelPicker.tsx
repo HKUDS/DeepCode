@@ -28,6 +28,7 @@ interface ModelPickerProps {
   thread: Thread | null;
   settings: SettingsSnapshot | null;
   disabled: boolean;
+  onOpenModelSettings(): void;
   onChange(
     connectionId: string | null,
     model: string | null,
@@ -42,6 +43,7 @@ export function ModelPicker({
   thread,
   settings,
   disabled,
+  onOpenModelSettings,
   onChange,
 }: ModelPickerProps) {
   const { t } = useTranslation();
@@ -62,7 +64,6 @@ export function ModelPicker({
     message: string;
   } | null>(null);
   const [query, setQuery] = useState("");
-  const [manualModel, setManualModel] = useState("");
   const defaults = agentDefaults(settings);
   const effectiveModel = thread?.model ?? defaults.model;
   const effectiveConnection = resolveConnection(
@@ -148,18 +149,24 @@ export function ModelPicker({
 
   const effortText = (value: string) => effortLabel(value, t);
 
-  const apply = () => {
-    if (!selectedConnectionId || !modelId) return;
-    onChange(
-      selectedConnectionId,
-      modelId,
-      validReasoningEffort,
-      contextWindow,
-    );
+  // Each choice takes effect at once. A new model starts from its own
+  // automatic thinking and context.
+  const choose = (
+    model: string,
+    effort = "auto",
+    context: number | null = null,
+  ) => {
+    if (!selectedConnectionId || !model) return;
+    setModelId(model);
+    setReasoningEffort(effort);
+    setContextWindow(context);
+    onChange(selectedConnectionId, model, effort, context);
+  };
+  const close = () => {
     setOpen(false);
     setQuery("");
-    setManualModel("");
   };
+  const typedModel = query.trim();
 
   const refresh = async () => {
     if (!selectedConnectionId) return;
@@ -226,7 +233,7 @@ export function ModelPicker({
           data-popover=""
           label={t("composer.model.choose", "Choose connection and model")}
           dismissOnPressOutside={rootRef}
-          onClose={() => setOpen(false)}
+          onClose={close}
         >
           <header>
             <div>
@@ -300,14 +307,14 @@ export function ModelPicker({
                   aria-selected={selected}
                   key={model.id}
                   onClick={() => {
-                    setModelId(model.id);
-                    setReasoningEffort("auto");
-                    setContextWindow(null);
+                    choose(model.id);
+                    // Stay for the thinking level where the model has any.
+                    if (reasoningOptions(model).length < 2) close();
                   }}
                 >
                   <span>
                     <strong>{model.name}</strong>
-                    <code>{model.id}</code>
+                    {model.name === model.id ? null : <code>{model.id}</code>}
                   </span>
                   <small>
                     {t("composer.model.contextSize", "{{tokens}} context", {
@@ -321,131 +328,131 @@ export function ModelPicker({
                 </button>
               );
             })}
+            {typedModel && !models.some((model) => model.id === typedModel) ? (
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                disabled={!selectedConnectionId}
+                onClick={() => {
+                  choose(typedModel);
+                  close();
+                }}
+              >
+                <span>
+                  <strong>
+                    {t("composer.model.useTyped", "Use “{{model}}”", { model: typedModel })}
+                  </strong>
+                </span>
+              </button>
+            ) : null}
             {loadingModels ? (
               <p>{t("composer.model.loading", "Loading model catalog…")}</p>
             ) : null}
-            {!loadingModels && !models.length ? (
+            {!loadingModels && !models.length && (modelError || catalog?.error || !typedModel) ? (
               <p>
                 {modelError ??
                   catalog?.error ??
                   t(
                     "composer.model.noMatches",
-                    "No matching models. Enter an exact model ID below.",
+                    "This connection lists no models. Type an exact model ID above.",
                   )}
               </p>
             ) : null}
           </div>
 
-          <section
-            className={styles.effort}
-            aria-label={t("composer.model.effort", "Thinking effort")}
-          >
-            <div>
-              <strong>{t("composer.model.thinking", "Thinking")}</strong>
-              <span>
-                {selectedModel?.reasoning
-                  ? t(
-                      "composer.model.effortApplies",
-                      "Applied to future Turns in this Session.",
-                    )
-                  : t(
-                      "composer.model.noEffort",
-                      "This model does not publish adjustable Thinking levels.",
-                    )}
-              </span>
-            </div>
-            <div
-              role="radiogroup"
-              aria-label={t("composer.model.effortLevel", "Thinking effort level")}
+          {effortOptions.length > 1 ? (
+            <section
+              className={styles.effort}
+              aria-label={t("composer.model.effort", "Thinking effort")}
             >
-              {effortOptions.map((effort) => (
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={validReasoningEffort === effort}
-                  key={effort}
-                  onClick={() => setReasoningEffort(effort)}
-                >
-                  {effortText(effort)}
-                </button>
-              ))}
-            </div>
-          </section>
+              <div>
+                <strong>{t("composer.model.thinking", "Thinking")}</strong>
+                <span>
+                  {t(
+                    "composer.model.effortApplies",
+                    "Applied to future Turns in this Session.",
+                  )}
+                </span>
+              </div>
+              <div
+                role="radiogroup"
+                aria-label={t("composer.model.effortLevel", "Thinking effort level")}
+              >
+                {effortOptions.map((effort) => (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={validReasoningEffort === effort}
+                    key={effort}
+                    onClick={() => choose(modelId, effort, contextWindow)}
+                  >
+                    {effortText(effort)}
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : null}
 
-          <section
-            className={styles.context}
-            aria-label={t("composer.model.contextWindow", "Context window")}
-          >
-            <div>
-              <strong>{t("composer.model.context", "Context")}</strong>
-              <span>
-                {t(
-                  "composer.model.contextNote",
-                  "Cap future Turns below the model's published window. Lower caps compact history sooner.",
-                )}
-              </span>
-            </div>
-            <select
-              aria-label={t("composer.model.contextWindowCap", "Context window cap")}
-              value={contextWindow ?? ""}
-              disabled={!selectedModel}
-              onChange={(event) =>
-                setContextWindow(
-                  event.target.value ? Number(event.target.value) : null,
-                )
-              }
+          {selectedModel ? (
+            <section
+              className={styles.context}
+              aria-label={t("composer.model.contextWindow", "Context window")}
             >
-              <option value="">
-                {t("composer.model.automatic", "Automatic")}
-                {selectedModel
-                  ? ` · ${formatTokens(selectedModel.contextWindow)}`
-                  : ""}
-              </option>
-              {contextOptions.map((value) => (
-                <option key={value} value={value}>
-                  {formatTokens(value)}
+              <div>
+                <strong>{t("composer.model.context", "Context")}</strong>
+                <span>
+                  {t(
+                    "composer.model.contextNote",
+                    "Cap future Turns below the model's published window. Lower caps compact history sooner.",
+                  )}
+                </span>
+              </div>
+              <select
+                aria-label={t("composer.model.contextWindowCap", "Context window cap")}
+                value={contextWindow ?? ""}
+                onChange={(event) =>
+                  choose(
+                    modelId,
+                    validReasoningEffort,
+                    event.target.value ? Number(event.target.value) : null,
+                  )
+                }
+              >
+                <option value="">
+                  {t("composer.model.automatic", "Automatic")}
+                  {` · ${formatTokens(selectedModel.contextWindow)}`}
                 </option>
-              ))}
-            </select>
-          </section>
+                {contextOptions.map((value) => (
+                  <option key={value} value={value}>
+                    {formatTokens(value)}
+                  </option>
+                ))}
+              </select>
+            </section>
+          ) : null}
 
           <footer>
-            <input
-              value={manualModel}
-              onChange={(event) => setManualModel(event.target.value)}
-              placeholder={t("composer.model.exactId", "Exact model ID")}
-              aria-label={t("composer.model.exactId", "Exact model ID")}
-            />
             <button
               type="button"
-              onClick={() => {
-                setModelId(manualModel.trim());
-                setReasoningEffort("auto");
-                setContextWindow(null);
-              }}
-              disabled={!selectedConnectionId || !manualModel.trim()}
-            >
-              {t("composer.model.select", "Select")}
-            </button>
-            <button
-              type="button"
-              className={styles.apply}
-              onClick={apply}
-              disabled={!selectedConnectionId || !modelId}
-            >
-              {t("composer.model.apply", "Apply")}
-            </button>
-            <button
-              type="button"
-              className={styles.reset}
               onClick={() => {
                 onChange(null, null, null, null);
-                setOpen(false);
+                close();
               }}
             >
               {t("composer.model.useDefaults", "Use defaults")}
             </button>
           </footer>
+          <button
+            type="button"
+            className={styles.settings}
+            onClick={() => {
+              close();
+              onOpenModelSettings();
+            }}
+          >
+            {t("composer.model.settings", "Manage providers…")}
+          </button>
         </Dialog>
       ) : null}
     </div>

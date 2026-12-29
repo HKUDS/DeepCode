@@ -131,7 +131,7 @@ export function ThreadHeader({
                         title={t("thread.paperTooltip", "Create a Paper2Code Session")}
                       >
                         <ScrollText size={16} />
-                        {t("thread.paper", "Paper")}
+                        {t("thread.paper", "New Paper2Code Session")}
                       </button>
                     ) : null}
                   </>
@@ -161,7 +161,7 @@ export function ThreadHeader({
             <FolderX size={14} />
             {t("thread.folderUnavailable", "Folder unavailable")}
           </span>
-        ) : project?.trustState === "untrusted" ? (
+        ) : thread && project?.trustState === "untrusted" ? (
           <button
             className={styles.attentionAction}
             type="button"

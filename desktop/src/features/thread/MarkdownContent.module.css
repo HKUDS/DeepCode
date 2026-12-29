@@ -83,6 +83,10 @@
   color: var(--text-secondary);
 }
 
+.markdown blockquote > :last-child {
+  margin-bottom: 0;
+}
+
 .markdown a {
   color: var(--signal);
   text-decoration: underline;
@@ -142,6 +146,11 @@
   height: 1px;
   border: 0;
   background: var(--border-subtle);
+}
+
+.markdown li:has(> input[type="checkbox"]) {
+  margin-left: -20px;
+  list-style: none;
 }
 
 .markdown input[type="checkbox"] {

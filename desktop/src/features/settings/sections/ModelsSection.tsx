@@ -8,7 +8,6 @@ import { ConnectionSettings } from "../ConnectionSettings";
 import { useConnectionCatalog } from "../useConnectionCatalog";
 import type { SettingsSectionProps } from "../settingsSections";
 import { AgentModelCard } from "./AgentModelCard";
-import styles from "../../management/ManagementWorkspace.module.css";
 
 export function ModelsSection({
   runtime,
@@ -20,7 +19,7 @@ export function ModelsSection({
 }: SettingsSectionProps) {
   const connections = useConnectionCatalog(runtime, project?.id ?? null);
   return (
-    <div className={styles.settingsGrid}>
+    <>
       <ConnectionSettings controller={connections} busy={busy} scope={scope} />
       <AgentModelCard
         settings={settings}
@@ -29,6 +28,6 @@ export function ModelsSection({
         connections={connections}
         onUpdate={onUpdate}
       />
-    </div>
+    </>
   );
 }

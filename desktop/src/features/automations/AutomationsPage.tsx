@@ -1,22 +1,16 @@
-import {
-  Clock3,
-  History,
-  Pause,
-  Play,
-  Plus,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
+import { ChevronLeft, History, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
+import i18n, { type TFunction } from "i18next";
 
 import type {
   Automation,
+  AutomationRunStatus,
   AutomationScheduleKind,
   Project,
   Thread,
 } from "../../generated/app-server";
+import { Switch } from "../../components/Switch";
 import { confirmAction } from "../../platform/confirmAction";
 import type { ClientRuntime } from "../../rpc/contracts";
 import styles from "../management/ManagementWorkspace.module.css";
@@ -179,6 +173,131 @@ export function AutomationsPage({
     }
   };
 
+  if (draft) {
+    return (
+      <section className={styles.page} aria-labelledby="automations-title">
+        <button type="button" className={styles.back} onClick={() => setDraft(null)}>
+          <ChevronLeft size={15} aria-hidden="true" />
+          {t("automations.title", "Automations")}
+        </button>
+        <header className={styles.pageHeader}>
+          <div>
+            <h1 id="automations-title">
+              {draft.id
+                ? t("automations.form.edit", "Edit automation")
+                : t("automations.newAutomation", "New automation")}
+            </h1>
+            <p>
+              {t(
+                "automations.form.note",
+                "Scheduled runs are coalesced after downtime and never queue behind an already active Goal Turn.",
+              )}
+            </p>
+          </div>
+        </header>
+        <div className={styles.formGrid}>
+          <label className={styles.wideField}>
+            {t("automations.form.name", "Name")}
+            <input
+              autoFocus
+              value={draft.name}
+              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+            />
+          </label>
+          <label className={styles.wideField}>
+            {t("automations.form.prompt", "Goal prompt")}
+            <textarea
+              rows={6}
+              value={draft.prompt}
+              onChange={(event) => setDraft({ ...draft, prompt: event.target.value })}
+              placeholder={t(
+                "automations.form.promptPlaceholder",
+                "Describe the recurring repository task and its verification criteria.",
+              )}
+            />
+          </label>
+          <label>
+            {t("automations.form.schedule", "Schedule")}
+            <select
+              value={draft.scheduleKind}
+              onChange={(event) =>
+                setDraft({
+                  ...draft,
+                  scheduleKind: event.target.value as AutomationScheduleKind,
+                })
+              }
+            >
+              <option value="manual">
+                {t("automations.manualOnly", "Manual only")}
+              </option>
+              <option value="interval">
+                {t("automations.form.interval", "Recurring interval")}
+              </option>
+            </select>
+          </label>
+          {draft.scheduleKind === "interval" ? (
+            <div className={styles.intervalFields}>
+              <label>
+                {t("automations.form.repeatEvery", "Repeat every")}
+                <input
+                  inputMode="numeric"
+                  value={draft.intervalValue}
+                  onChange={(event) =>
+                    setDraft({ ...draft, intervalValue: event.target.value })
+                  }
+                />
+              </label>
+              <label>
+                {t("automations.form.unit", "Unit")}
+                <select
+                  value={draft.intervalUnit}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      intervalUnit: event.target.value as AutomationIntervalUnit,
+                    })
+                  }
+                >
+                  <option value="seconds">
+                    {t("automations.form.seconds", "Seconds")}
+                  </option>
+                  <option value="minutes">
+                    {t("automations.form.minutes", "Minutes")}
+                  </option>
+                  <option value="hours">
+                    {t("automations.form.hours", "Hours")}
+                  </option>
+                </select>
+              </label>
+            </div>
+          ) : null}
+        </div>
+        {(formError ?? automations.error) ? (
+          <p className={styles.errorBanner}>{formError ?? automations.error}</p>
+        ) : null}
+        <footer className={styles.formActions}>
+          <button type="button" onClick={() => setDraft(null)}>
+            {t("automations.form.cancel", "Cancel")}
+          </button>
+          <button
+            className={styles.primaryButton}
+            type="button"
+            disabled={
+              automations.loading ||
+              !canExecute ||
+              !draft.name.trim() ||
+              !draft.prompt.trim()
+            }
+            onClick={() => void save()}
+          >
+            {t("automations.form.save", "Save automation")}
+          </button>
+        </footer>
+      </section>
+    );
+  }
+
+  const list = automations.inventory?.automations ?? [];
   return (
     <section className={styles.page} aria-labelledby="automations-title">
       <header className={styles.pageHeader}>
@@ -188,18 +307,25 @@ export function AutomationsPage({
             {t(
               "automations.description",
               "Each automation owns one Goal Session and submits ordinary agent Turns through the same permissions, approvals, Hooks and Session lifecycle as interactive work.",
-            )}
+            )}{" "}
+            {automations.inventory?.schedulerActive
+              ? t(
+                  "automations.schedulerActive",
+                  "Scheduler active · scheduled work runs while a compatible DeepCode runtime is active",
+                )
+              : null}
           </p>
         </div>
         <div className={styles.headerActions}>
           <button
-            className={styles.secondaryButton}
+            className={styles.iconButton}
             type="button"
             disabled={!project || automations.loading}
             onClick={() => void automations.refresh()}
+            aria-label={t("automations.refresh", "Refresh")}
+            title={t("automations.refresh", "Refresh")}
           >
-            <RefreshCw size={14} />
-            {t("automations.refresh", "Refresh")}
+            <RefreshCw size={15} />
           </button>
           <button
             className={styles.primaryButton}
@@ -210,7 +336,6 @@ export function AutomationsPage({
               setDraft({ ...emptyDraft });
             }}
           >
-            <Plus size={14} />
             {t("automations.newAutomation", "New automation")}
           </button>
         </div>
@@ -233,20 +358,14 @@ export function AutomationsPage({
         </div>
       ) : (
         <>
-          <div className={styles.contextBar}>
-            <strong>{project.displayName}</strong>
-            <span>
-              {automations.inventory?.schedulerActive
-                ? t(
-                    "automations.schedulerActive",
-                    "Scheduler active · scheduled work runs while a compatible DeepCode runtime is active",
-                  )
-                : t(
-                    "automations.schedulerUnavailable",
-                    "Scheduler unavailable · start a scheduler-enabled DeepCode runtime to run scheduled work",
-                  )}
-            </span>
-          </div>
+          {automations.inventory && !automations.inventory.schedulerActive ? (
+            <p className={styles.warningBlock}>
+              {t(
+                "automations.schedulerUnavailable",
+                "Scheduler unavailable · start a scheduler-enabled DeepCode runtime to run scheduled work",
+              )}
+            </p>
+          ) : null}
           {!canExecute ? (
             <p className={styles.warningBlock}>
               {t(
@@ -259,185 +378,149 @@ export function AutomationsPage({
             <p className={styles.errorBanner}>{automations.error}</p>
           ) : null}
 
-          <div className={styles.cardList}>
-            {(automations.inventory?.automations ?? []).map((automation) => {
+          <div className={styles.rows}>
+            {list.map((automation) => {
               const latest = latestRuns.get(automation.id);
               const runPage = automations.runs[automation.id];
               const runHistory = runPage?.runs ?? [];
+              const expanded = expandedRuns === automation.id;
               return (
-                <article className={styles.card} key={automation.id}>
-                  <header>
-                    <div>
-                      <p className={styles.eyebrow}>
-                        {scheduleLabel(automation, t)}
-                      </p>
-                      <h2>{automation.name}</h2>
-                    </div>
-                    <div className={styles.headerActions}>
-                      <span
-                        className={styles.badge}
-                        data-status={automation.status}
+                <article className={styles.row} key={automation.id}>
+                  <div>
+                    <h3>
+                      <button
+                        type="button"
+                        title={t("automations.openThread", "Open Session")}
+                        onClick={() => onOpenThread(automation.threadId)}
                       >
-                        {t("automations.status", "Status: {{status}}", {
-                          status: automation.status,
-                        })}
-                      </span>
-                      {latest ? (
-                        <span
-                          className={styles.badge}
-                          data-status={latest.status}
-                        >
-                          {t("automations.latestRun", "Latest run: {{status}}", {
-                            status: latest.status,
+                        {automation.name}
+                      </button>
+                    </h3>
+                    <p>{automation.prompt}</p>
+                    <p className={styles.facts}>
+                      <span>{scheduleLabel(automation, t)}</span>
+                      {automation.status === "paused" ? (
+                        <span>{t("automations.paused", "Paused")}</span>
+                      ) : automation.nextRunAt ? (
+                        <span>
+                          {t("automations.next", "Next {{time}}", {
+                            time: dateLabel(automation.nextRunAt),
                           })}
                         </span>
                       ) : null}
-                    </div>
-                  </header>
-                  <p>{automation.prompt}</p>
-                  <dl className={styles.metadata}>
-                    <div>
-                      <dt>{t("automations.nextRun", "Next run")}</dt>
-                      <dd>
-                        {dateLabel(
-                          automation.nextRunAt,
-                          t("automations.manualOnly", "Manual only"),
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{t("automations.lastRun", "Last run")}</dt>
-                      <dd>
-                        {dateLabel(
-                          automation.lastRunAt,
-                          t("automations.notRunYet", "Not run yet"),
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{t("automations.goalThread", "Goal Session")}</dt>
-                      <dd>{automation.threadId}</dd>
-                    </div>
-                  </dl>
-                  <footer className={styles.cardActions}>
+                      <span data-status={latest?.status}>
+                        {latest
+                          ? t("automations.latest", "Last run {{status}}, {{time}}", {
+                              status: runStatusLabel(latest.status, t),
+                              time: dateLabel(latest.scheduledFor),
+                            })
+                          : t("automations.notRunYet", "Not run yet")}
+                      </span>
+                    </p>
+                  </div>
+                  <div className={styles.headerActions}>
                     <button
+                      className={styles.secondaryButton}
                       type="button"
                       disabled={automations.loading || !canExecute}
                       onClick={() => void automations.runNow(automation.id)}
                     >
-                      <Play size={14} />
                       {t("automations.runNow", "Run now")}
                     </button>
-                    {automation.scheduleKind === "interval" ? (
-                      <button
-                        type="button"
-                        disabled={automations.loading}
-                        onClick={() =>
-                          void automations.update({
-                            automationId: automation.id,
-                            status:
-                              automation.status === "enabled"
-                                ? "paused"
-                                : "enabled",
-                          })
-                        }
-                      >
-                        {automation.status === "enabled" ? (
-                          <Pause size={14} />
-                        ) : (
-                          <Play size={14} />
-                        )}
-                        {automation.status === "enabled"
-                          ? t("automations.pause", "Pause")
-                          : t("automations.resume", "Resume")}
-                      </button>
-                    ) : null}
-                    <button type="button" onClick={() => edit(automation)}>
-                      {t("automations.edit", "Edit")}
-                    </button>
                     <button
+                      className={styles.iconButton}
                       type="button"
-                      onClick={() => onOpenThread(automation.threadId)}
-                    >
-                      {t("automations.openThread", "Open Session")}
-                    </button>
-                    <button
-                      type="button"
+                      aria-expanded={expanded}
+                      aria-label={t("automations.runs", "Runs")}
+                      title={t("automations.runs", "Runs")}
                       disabled={automations.loadingRunsFor === automation.id}
                       onClick={() => void toggleRuns(automation.id)}
                     >
-                      <History size={14} />
-                      {t("automations.runs", "Runs")}
+                      <History size={15} />
                     </button>
                     <button
+                      className={styles.iconButton}
                       type="button"
+                      aria-label={t("automations.edit", "Edit")}
+                      title={t("automations.edit", "Edit")}
+                      onClick={() => edit(automation)}
+                    >
+                      <Pencil size={15} />
+                    </button>
+                    <button
+                      className={styles.iconButton}
+                      type="button"
+                      aria-label={t("automations.remove", "Remove")}
+                      title={t("automations.remove", "Remove")}
                       disabled={Boolean(latest && !isTerminal(latest.status))}
                       onClick={() => void remove(automation)}
                     >
-                      <Trash2 size={14} />
-                      {t("automations.remove", "Remove")}
+                      <Trash2 size={15} />
                     </button>
-                  </footer>
-                  {expandedRuns === automation.id ? (
-                    <div className={styles.runList}>
-                      {runHistory.length ? (
-                        runHistory.map((run) => (
-                          <div key={run.id} data-status={run.status}>
-                            <Clock3 size={12} />
-                            <span>
-                              <strong>{run.status}</strong>
-                              <small>
-                                {dateLabel(
-                                  run.scheduledFor,
-                                  t("automations.unknownTime", "Unknown time"),
-                                )}
-                                {run.detail ? ` · ${run.detail}` : ""}
-                              </small>
-                            </span>
-                          </div>
-                        ))
-                      ) : (
-                        <p className={styles.emptyCopy}>
-                          {t("automations.noRuns", "No runs recorded yet.")}
-                        </p>
+                    {automation.scheduleKind === "interval" ? (
+                      <Switch
+                        checked={automation.status === "enabled"}
+                        label={t("automations.onSchedule", "Run {{name}} on schedule", {
+                          name: automation.name,
+                        })}
+                        disabled={automations.loading}
+                        onChange={(enabled) =>
+                          void automations.update({
+                            automationId: automation.id,
+                            status: enabled ? "enabled" : "paused",
+                          })
+                        }
+                      />
+                    ) : null}
+                  </div>
+                  {expanded ? (
+                    <ol className={styles.runList}>
+                      {runHistory.map((run) => (
+                        <li key={run.id}>
+                          <span data-status={run.status}>
+                            {runStatusLabel(run.status, t)}
+                          </span>
+                          <time>{dateLabel(run.scheduledFor)}</time>
+                          <span>{run.detail}</span>
+                        </li>
+                      ))}
+                      {runHistory.length ? null : (
+                        <li>{t("automations.noRuns", "No runs recorded yet.")}</li>
                       )}
                       {runPage?.hasMore ? (
-                        <footer className={styles.cardActions}>
+                        <li>
                           <button
+                            className={styles.secondaryButton}
                             type="button"
-                            disabled={
-                              automations.loadingRunsFor === automation.id
-                            }
+                            disabled={automations.loadingRunsFor === automation.id}
                             onClick={() =>
                               void automations.loadMoreRuns(automation.id)
                             }
                           >
                             {t("automations.loadMoreRuns", "Load more runs")}
                           </button>
-                        </footer>
+                        </li>
                       ) : null}
-                    </div>
+                    </ol>
                   ) : null}
                 </article>
               );
             })}
-            {!automations.loading &&
-            !(automations.inventory?.automations.length ?? 0) ? (
-              <p className={styles.emptyCopy}>
-                {t(
-                  "automations.empty",
-                  "No automations exist for this project.",
-                )}
-              </p>
-            ) : null}
           </div>
+          {!automations.loading && !list.length ? (
+            <div className={styles.emptyState}>
+              <p>
+                {t("automations.empty", "No automations exist for this project.")}
+              </p>
+            </div>
+          ) : null}
           {automations.inventory?.hasMore ? (
             <footer className={styles.formActions}>
               <span>
                 {t(
                   "automations.showing",
                   "Showing {{shown}} automations. More are available.",
-                  { shown: automations.inventory.automations.length },
+                  { shown: list.length },
                 )}
               </span>
               <button
@@ -449,156 +532,15 @@ export function AutomationsPage({
               </button>
             </footer>
           ) : null}
-
-          {draft ? (
-            <section
-              className={styles.formCard}
-              aria-label={t("automations.form.label", "Automation editor")}
-            >
-              <header>
-                <div>
-                  <p className={styles.eyebrow}>
-                    {draft.id
-                      ? t("automations.form.edit", "Edit automation")
-                      : t("automations.newAutomation", "New automation")}
-                  </p>
-                  <h2>{t("automations.form.title", "Goal and schedule")}</h2>
-                </div>
-                <button type="button" onClick={() => setDraft(null)}>
-                  {t("automations.form.cancel", "Cancel")}
-                </button>
-              </header>
-              <div className={styles.formGrid}>
-                <label>
-                  {t("automations.form.name", "Name")}
-                  <input
-                    value={draft.name}
-                    onChange={(event) =>
-                      setDraft({ ...draft, name: event.target.value })
-                    }
-                  />
-                </label>
-                <label>
-                  {t("automations.form.schedule", "Schedule")}
-                  <select
-                    value={draft.scheduleKind}
-                    onChange={(event) =>
-                      setDraft({
-                        ...draft,
-                        scheduleKind: event.target
-                          .value as AutomationScheduleKind,
-                      })
-                    }
-                  >
-                    <option value="manual">
-                      {t("automations.manualOnly", "Manual only")}
-                    </option>
-                    <option value="interval">
-                      {t("automations.form.interval", "Recurring interval")}
-                    </option>
-                  </select>
-                </label>
-                {draft.scheduleKind === "interval" ? (
-                  <>
-                    <label>
-                      {t("automations.form.repeatEvery", "Repeat every")}
-                      <input
-                        inputMode="numeric"
-                        value={draft.intervalValue}
-                        onChange={(event) =>
-                          setDraft({
-                            ...draft,
-                            intervalValue: event.target.value,
-                          })
-                        }
-                      />
-                    </label>
-                    <label>
-                      {t("automations.form.unit", "Unit")}
-                      <select
-                        value={draft.intervalUnit}
-                        onChange={(event) =>
-                          setDraft({
-                            ...draft,
-                            intervalUnit: event.target
-                              .value as AutomationIntervalUnit,
-                          })
-                        }
-                      >
-                        <option value="seconds">
-                          {t("automations.form.seconds", "Seconds")}
-                        </option>
-                        <option value="minutes">
-                          {t("automations.form.minutes", "Minutes")}
-                        </option>
-                        <option value="hours">
-                          {t("automations.form.hours", "Hours")}
-                        </option>
-                      </select>
-                    </label>
-                    <label className={styles.checkboxField}>
-                      <input
-                        type="checkbox"
-                        checked={draft.enabled}
-                        onChange={(event) =>
-                          setDraft({
-                            ...draft,
-                            enabled: event.target.checked,
-                          })
-                        }
-                      />
-                      {t("automations.form.enable", "Enable recurring runs")}
-                    </label>
-                  </>
-                ) : null}
-                <label className={styles.wideField}>
-                  {t("automations.form.prompt", "Goal prompt")}
-                  <textarea
-                    rows={7}
-                    value={draft.prompt}
-                    onChange={(event) =>
-                      setDraft({ ...draft, prompt: event.target.value })
-                    }
-                    placeholder={t(
-                      "automations.form.promptPlaceholder",
-                      "Describe the recurring repository task and its verification criteria.",
-                    )}
-                  />
-                </label>
-              </div>
-              {formError ? (
-                <p className={styles.errorBanner}>{formError}</p>
-              ) : null}
-              <footer className={styles.formActions}>
-                <span>
-                  {t(
-                    "automations.form.note",
-                    "Scheduled runs are coalesced after downtime and never queue behind an already active Goal Turn.",
-                  )}
-                </span>
-                <button type="button" onClick={() => setDraft(null)}>
-                  {t("automations.form.cancel", "Cancel")}
-                </button>
-                <button
-                  className={styles.primaryButton}
-                  type="button"
-                  disabled={
-                    automations.loading ||
-                    !canExecute ||
-                    !draft.name.trim() ||
-                    !draft.prompt.trim()
-                  }
-                  onClick={() => void save()}
-                >
-                  {t("automations.form.save", "Save automation")}
-                </button>
-              </footer>
-            </section>
-          ) : null}
         </>
       )}
     </section>
   );
+}
+
+/** A run's state in words. */
+function runStatusLabel(status: AutomationRunStatus, t: TFunction): string {
+  return t(`automations.run.${status}`, status);
 }
 
 function scheduleLabel(automation: Automation, t: TFunction): string {
@@ -613,10 +555,13 @@ function scheduleLabel(automation: Automation, t: TFunction): string {
   );
 }
 
-function dateLabel(value: string | null, fallback: string): string {
-  if (!value) return fallback;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? fallback : date.toLocaleString();
+function dateLabel(value: string): string {
+  return new Date(value).toLocaleString(i18n.language, {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function isTerminal(status: string): boolean {

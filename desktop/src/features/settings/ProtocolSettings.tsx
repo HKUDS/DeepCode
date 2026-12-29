@@ -15,7 +15,7 @@ export function ProtocolSettings({
 }) {
   const { t } = useTranslation();
   return (
-    <div className={styles.wide}>
+    <div className={`${styles.pair} ${styles.wide}`}>
       <label>
         {t("provider.protocol", "API protocol")}
         <select

@@ -20,6 +20,9 @@ const CSS = readFileSync(resolve("src/styles/tokens.css"), "utf8").replace(
   "",
 );
 
+/** Where the light palette and the shared variables are declared. */
+const BASE = ':root,\n[data-theme-sample="light"] {';
+
 /** Declarations inside the first `{ … }` that follows `selector`. */
 function declarationsAfter(selector: string): Map<string, string> {
   const start = CSS.indexOf(selector);
@@ -112,7 +115,7 @@ describe("optional palettes", () => {
 });
 
 describe("imported palette contract", () => {
-  const rootDeclarations = declarationsAfter(":root {");
+  const rootDeclarations = declarationsAfter(BASE);
   const darkDeclarations = declarationsAfter(':root[data-theme="dark"]');
   const reference = [...darkDeclarations.keys()].filter((name) =>
     name.startsWith("--"),
@@ -146,7 +149,7 @@ describe("terminal palette", () => {
     resolve("src/features/workbench/TerminalPanel.tsx"),
     "utf8",
   );
-  const rootDeclarations = declarationsAfter(":root {");
+  const rootDeclarations = declarationsAfter(BASE);
 
   it.each([
     ["--surface-terminal", "background"],
@@ -169,7 +172,7 @@ describe("theme override selectors", () => {
 });
 
 describe("appearance variables", () => {
-  const rootDeclarations = declarationsAfter(":root {");
+  const rootDeclarations = declarationsAfter(BASE);
 
   // Declared even when they are empty: a preference var that no stack consumes
   // is a setting that silently does nothing, and one that is consumed without

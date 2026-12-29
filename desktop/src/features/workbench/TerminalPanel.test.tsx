@@ -254,7 +254,7 @@ describe("TerminalPanel recovery", () => {
     const fresh = harness(false);
     const view = render(<TerminalPanel {...fresh.props} />);
     expect(await screen.findByText("启动终端")).toBeTruthy();
-    expect(screen.getByText("无会话")).toBeTruthy();
+    expect(screen.getByText("在这个会话的文件夹里开一个终端。")).toBeTruthy();
     view.unmount();
 
     const test = harness();

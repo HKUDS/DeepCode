@@ -15,7 +15,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { useEscapeLayer } from "../../app/escapeLayer";
-import { Dialog } from "../../components/Dialog";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { Thread } from "../../generated/app-server";
 import { sessionTitle } from "../../app/sessionTitle";
 import styles from "./SessionRow.module.css";
@@ -25,6 +25,8 @@ interface SessionRowProps {
   /** A quiet word after the title, such as the project it belongs to. */
   note?: string;
   active: boolean;
+  /** Its work has not begun: another Session holds the folder. */
+  queued?: boolean;
   busy: boolean;
   onSelect(threadId: string): void;
   onRename(threadId: string, title: string): Promise<void>;
@@ -38,6 +40,7 @@ export function SessionRow({
   thread,
   note,
   active,
+  queued = false,
   busy,
   onSelect,
   onRename,
@@ -62,8 +65,7 @@ export function SessionRow({
     });
   }, [mode]);
 
-  // The menu and the inline rename close themselves; the archive and delete
-  // confirmations are dialogs and handle Escape and outside presses there.
+  // The confirmations are dialogs, which see to their own closing.
   useEffect(() => {
     if (mode !== "menu") return;
     const closeOnOutsidePress = (event: PointerEvent) => {
@@ -142,8 +144,12 @@ export function SessionRow({
           >
             <span
               className={styles.beacon}
-              data-status={thread.status}
-              aria-label={t(`session.status.${thread.status}`, thread.status)}
+              data-status={queued ? "queued" : thread.status}
+              aria-label={
+                queued
+                  ? t("turn.run.queued", "Queued")
+                  : t(`session.status.${thread.status}`, thread.status)
+              }
             />
             <span className={styles.copy}>
               <strong>{title}</strong>
@@ -226,78 +232,44 @@ export function SessionRow({
       ) : null}
 
       {mode === "archive" ? (
-        <Dialog
-          className={styles.confirmation}
-          role="alertdialog"
-          label={t("session.archiveTitle", "Archive {{title}}", {
-            title,
-          })}
-          dismissOnPressOutside={rootRef}
+        <ConfirmDialog
+          title={t("session.archiveTitle", "Archive “{{title}}”?", { title })}
+          confirmLabel={t("session.archive", "Archive")}
+          cancelLabel={t("session.cancel", "Cancel")}
+          busy={busy}
           returnFocus={moreRef}
-          onClose={() => setMode("closed")}
+          onCancel={() => setMode("closed")}
+          onConfirm={() => {
+            setMode("closed");
+            void onArchive(thread.id);
+          }}
         >
-          <p>
-            {t("session.archiveConfirm", "Archive this Session?")}
-            <span>
-              {t("session.archiveNote", "Its canonical history is preserved.")}
-            </span>
-          </p>
-          <div>
-            <button type="button" onClick={() => setMode("closed")}>
-              {t("session.cancel", "Cancel")}
-            </button>
-            <button
-              type="button"
-              className={styles.confirmArchive}
-              disabled={busy}
-              onClick={() => {
-                setMode("closed");
-                void onArchive(thread.id);
-              }}
-            >
-              {t("session.archive", "Archive")}
-            </button>
-          </div>
-        </Dialog>
+          {t(
+            "session.archiveNote",
+            "It leaves the list and keeps its whole history. Restore it any time in Settings.",
+          )}
+        </ConfirmDialog>
       ) : null}
 
       {mode === "delete" ? (
-        <Dialog
-          className={styles.confirmation}
-          role="alertdialog"
-          label={t("session.deleteTitle", "Delete {{title}}", {
-            title,
-          })}
-          dismissOnPressOutside={rootRef}
+        <ConfirmDialog
+          title={t("session.deleteTitle", "Delete “{{title}}” permanently?", { title })}
+          confirmLabel={t("session.delete", "Delete permanently")}
+          cancelLabel={t("session.cancel", "Cancel")}
+          tone="danger"
+          busy={busy}
           returnFocus={moreRef}
-          onClose={() => setMode("closed")}
+          onCancel={() => setMode("closed")}
+          onConfirm={() => {
+            setMode("closed");
+            void onDelete(thread.id);
+          }}
         >
-          <p>
-            {t("session.deleteConfirm", "Permanently delete this Session?")}
-            <span>
-              {t(
-                "session.deleteNote",
-                "Conversation and Goal history will be removed. Workspace files stay untouched.",
-              )}
-            </span>
-          </p>
-          <div>
-            <button type="button" onClick={() => setMode("closed")}>
-              {t("session.cancel", "Cancel")}
-            </button>
-            <button
-              type="button"
-              className={styles.confirmDelete}
-              disabled={busy}
-              onClick={() => {
-                setMode("closed");
-                void onDelete(thread.id);
-              }}
-            >
-              {t("session.delete", "Delete permanently")}
-            </button>
-          </div>
-        </Dialog>
+          {t(
+            "session.deleteNote",
+            "Conversation and Goal history will be removed. Workspace files stay untouched.",
+          )}
+        </ConfirmDialog>
       ) : null}
     </div>
   );

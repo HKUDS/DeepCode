@@ -48,7 +48,7 @@ describe("BrowserShell", () => {
 
     act(() => void browser.chooseDirectory?.());
     expect(
-      await screen.findByRole("dialog", { name: "在服务所在机器上打开项目" }),
+      await screen.findByRole("dialog", { name: "打开项目" }),
     ).toBeTruthy();
     expect(screen.getByLabelText("项目文件夹")).toBeTruthy();
     expect(screen.getByRole("button", { name: "打开项目" })).toBeTruthy();

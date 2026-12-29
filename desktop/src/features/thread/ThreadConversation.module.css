@@ -61,6 +61,10 @@
   margin: 0 0 18px;
 }
 
+.timeline > .userMessage {
+  margin-block: 16px;
+}
+
 .userBubble {
   max-width: min(660px, 82%);
   padding: 9px 14px;
@@ -169,11 +173,20 @@
   margin-left: 3px;
   padding: 3px 6px;
   border-radius: var(--radius-xs);
-  color: var(--danger);
-  font-size: var(--text-micro);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 
 .queueState button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.queueState button[data-tone="danger"] {
+  color: var(--danger);
+}
+
+.queueState button[data-tone="danger"]:hover:not(:disabled) {
   background: var(--danger-soft);
 }
 
@@ -217,8 +230,7 @@
   color: var(--attention);
 }
 
-.runStatus[data-status="failed"] > span,
-.runStatus[data-status="interrupted"] > span {
+.runStatus[data-status="failed"] > span {
   color: var(--danger);
 }
 
@@ -645,6 +657,11 @@ div.runStep {
   font-weight: var(--weight-semibold);
   letter-spacing: var(--tracking-tight);
   line-height: 1.25;
+}
+
+.empty p {
+  margin: -6px 0 0;
+  color: var(--text-secondary);
 }
 
 @media (max-width: 680px) {

@@ -244,6 +244,7 @@ test("adds a credential-bound stdio MCP server through the shared RPC", async ()
   );
 
   await screen.findByText("No MCP servers configured");
+  fireEvent.click(screen.getByRole("button", { name: "New server" }));
   fireEvent.change(screen.getByLabelText("Name"), {
     target: { value: "openspace" },
   });
@@ -370,7 +371,7 @@ test("adds a bundled preset disabled, tests it, then enables agent use", async (
     method: "mcp/probe",
     params: { projectId: project.id, name: "context7" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Enable" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Use context7" }));
   await screen.findByText(
     "Enabled context7. The agent can now call its tools when a task needs them.",
   );
@@ -524,7 +525,7 @@ test("says so when the server said something else before the user confirmed", as
     ),
   ).toBeTruthy();
   expect(screen.queryByText(/is compared with what it says now/)).toBeNull();
-  expect((await screen.findByRole("group")).textContent).toContain(
+  expect((await screen.findByRole("group", { name: /says differently/ })).textContent).toContain(
     "Then delete it.",
   );
 });
