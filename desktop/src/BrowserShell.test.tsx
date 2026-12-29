@@ -1,4 +1,5 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { __setLocaleForTests, initI18n } from "./app/i18n";
@@ -7,7 +8,9 @@ const browser = vi.hoisted(() => ({
   chooseDirectory: null as null | (() => Promise<string | null>),
 }));
 
-vi.mock("./App", () => ({ App: () => null }));
+vi.mock("./App", () => ({
+  App: ({ account }: { account: ReactNode }) => account,
+}));
 vi.mock("./rpc/browserRuntime", () => ({
   BrowserRuntime: class {
     constructor(options: { chooseDirectory(): Promise<string | null> }) {

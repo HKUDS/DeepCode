@@ -1,5 +1,5 @@
 import { FolderOpen, Menu, MessageSquarePlus, RotateCw } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { projectCanExecute } from "./app/projectPresentation";
@@ -13,6 +13,7 @@ import { useMediaQuery } from "./app/useMediaQuery";
 import { useNavigationDrawer } from "./app/useNavigationDrawer";
 import { useComposerCommands } from "./app/useComposerCommands";
 import { useWorkspaceController } from "./app/useWorkspaceController";
+import { BrandMark } from "./components/BrandMark";
 import { RuntimeNotice } from "./components/RuntimeNotice";
 import {
   Composer,
@@ -79,7 +80,14 @@ const NAVIGATION_ID = "app-navigation";
 const REVIEW_PANEL_ID = "review-panel";
 const REVIEW_TOGGLE_ID = "review-toggle";
 
-export function App({ runtime }: { runtime: ClientRuntime }) {
+export function App({
+  runtime,
+  account,
+}: {
+  runtime: ClientRuntime;
+  /** What the host adds to the sidebar's foot (the browser's sign-out). */
+  account?: ReactNode;
+}) {
   const { t } = useTranslation();
   const controller = useWorkspaceController(runtime);
   // Mounted for its effect: paints saved appearance preferences at startup.
@@ -153,6 +161,16 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const inspectorVisible = Boolean(
     showingThreads && selectedThread && ui.inspectorOpen,
   );
+  // Nothing said yet: the message box sits in the middle of the page. Only
+  // once the history is in, so opening an older Session does not move it.
+  const freshSession = Boolean(
+    showingThreads &&
+      selectedThread &&
+      selectedThread.mode !== "paper" &&
+      !threadUnreadable &&
+      state.historyLoaded &&
+      !state.turns.some((turn) => turn.threadId === selectedThread.id),
+  );
   // On a narrower window the review panel floats over the page: it holds the
   // keyboard and Escape until it is closed, like a dialog. Its Escape layer
   // exists while the panel is open, so a dialog opened later stays above it
@@ -186,6 +204,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         query={ui.sessionQuery}
         busy={state.busy}
         runtime={state.runtime}
+        account={account}
         destination={ui.destination}
         settingsOpen={ui.settingsOpen}
         onDestination={(destination) => {
@@ -215,16 +234,17 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         onCreateThread={() => {
           closeNavigation();
           void (async () => {
-            if (await ui.confirmDiscardInspectorDraft()) {
+            if (await ui.navigateTo("threads")) {
               await controller.createThread();
             }
           })();
         }}
         onSelectThread={(threadId) => {
           closeNavigation();
-          if (threadId === state.selectedThreadId) return;
+          if (showingThreads && threadId === state.selectedThreadId) return;
           void (async () => {
-            if (await ui.confirmDiscardInspectorDraft()) {
+            if (!(await ui.navigateTo("threads"))) return;
+            if (threadId !== state.selectedThreadId) {
               await controller.selectThread(threadId);
             }
           })();
@@ -257,6 +277,8 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
 
       <section
         className={styles.workspace}
+        data-fresh={freshSession || undefined}
+        data-page={!showingThreads || undefined}
         aria-labelledby="thread-title"
         inert={navigationOpen || reviewFloating}
       >
@@ -284,7 +306,6 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
             <ThreadHeader
               project={selectedProject}
               thread={selectedThread}
-              runtime={state.runtime}
               busy={state.busy}
               inspectorOpen={inspectorVisible}
               hasActiveWork={hasPendingTurn || activeWorkflow}
@@ -305,14 +326,14 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               }}
               onToggleInspector={() => void ui.toggleInspector()}
               reviewButtonId={REVIEW_TOGGLE_ID}
+              transcriptMode={transcript.mode}
+              onTranscriptModeChange={transcript.selectMode}
             />
 
             <section className={styles.threadViewport}>
               {!selectedProject ? (
                 <div className={styles.startState}>
-                  <p className={styles.startEyebrow}>
-                    {t("app.start.eyebrow", "Local coding agent")}
-                  </p>
+                  <BrandMark size={46} />
                   <h2>{t("app.start.title", "Open a folder to begin.")}</h2>
                   <p>
                     {t(
@@ -344,9 +365,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 </div>
               ) : !selectedThread ? (
                 <div className={styles.startState}>
-                  <p className={styles.startEyebrow}>
-                    {selectedProject.displayName}
-                  </p>
+                  <BrandMark size={46} />
                   <h2>{t("app.noSessions.title", "No Sessions here yet.")}</h2>
                   <p>
                     {t(
@@ -375,7 +394,6 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 </div>
               ) : threadUnreadable ? (
                 <div className={styles.startState} role="alert">
-                  <p className={styles.startEyebrow}>{selectedThread.title}</p>
                   <h2>
                     {t(
                       "app.unreadable.title",
@@ -481,8 +499,6 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                       : []
                   }
                   disabledReason={disabledReason}
-                  transcriptMode={transcript.mode}
-                  onTranscriptModeChange={transcript.selectMode}
                   onModelChange={(
                     connectionId,
                     model,
@@ -529,6 +545,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
           >
             <ManagementWorkspace
               destination={ui.destination}
+              onDestination={(destination) => void ui.navigateTo(destination)}
               runtime={runtime}
               project={selectedProject}
               onThreadCreated={controller.registerThread}

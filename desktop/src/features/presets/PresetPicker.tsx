@@ -63,7 +63,7 @@ export function PresetPicker({
 
   const active = selectable.find((entry) => entry.id === current) ?? null;
   const currentLabel =
-    active?.name ?? current ?? t("presets.default", "Default");
+    active?.name ?? current ?? t("presets.trigger", "Agent");
   const pick = (presetId: string | null) => {
     setOpen(false);
     if (presetId !== (current ?? null)) onSelect(presetId);

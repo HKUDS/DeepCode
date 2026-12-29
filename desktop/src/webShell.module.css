@@ -1,28 +1,35 @@
 .shell {
   height: 100dvh;
-  display: grid;
-  grid-template-rows: 32px minmax(0, 1fr);
+  overflow: hidden;
   background: var(--surface-shell);
   color: var(--text-primary);
 }
-.bar {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 0 12px 0 16px;
-  color: var(--text-tertiary);
-  font-size: var(--text-2xs);
-}
-.bar button {
-  margin-left: auto;
-}
-.app {
-  min-height: 0;
-  overflow: hidden;
-}
-.app > main {
+.shell > main {
   height: 100%;
-  min-height: 0;
+}
+.signOut {
+  flex: 0 0 auto;
+  padding: 5px 7px;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.signOut:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.accountNotice {
+  position: absolute;
+  right: 12px;
+  bottom: 54px;
+  left: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
 }
 .backdrop {
   position: fixed;
@@ -30,16 +37,16 @@
   z-index: 1000;
   display: grid;
   place-items: center;
-  background: #0008;
+  background: var(--scrim);
   padding: 24px;
 }
 .dialog {
   width: min(560px, 100%);
   padding: 28px;
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface-raised);
-  box-shadow: 0 20px 80px #0005;
+  box-shadow: var(--shadow-float);
 }
 .dialog h2 {
   margin: 0 0 16px;
@@ -95,16 +102,6 @@
   justify-content: flex-end;
   gap: 12px;
   margin-top: 24px;
-}
-.bar button {
-  padding: 3px 8px;
-  border-radius: var(--radius-xs);
-  color: var(--text-secondary);
-  font-size: var(--text-2xs);
-}
-.bar button:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
 }
 .dialog button {
   padding: 5px 10px;

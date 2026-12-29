@@ -1,48 +1,8 @@
-.emptyRail,
 .rail {
+  position: relative;
   width: var(--conversation-width);
   margin: 0 auto 8px;
   pointer-events: auto;
-}
-
-.emptyRail {
-  display: flex;
-  min-height: 34px;
-  align-items: center;
-  gap: 7px;
-  padding: 0 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface-raised) 84%, transparent);
-  color: var(--text-secondary);
-  backdrop-filter: blur(14px);
-}
-
-.emptyRail:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--surface-raised);
-  color: var(--text-primary);
-}
-
-.emptyRail > svg {
-  color: var(--signal);
-}
-
-.emptyRail span {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-}
-
-.emptyRail small {
-  overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: var(--text-2xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.rail {
-  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   border: 1px solid var(--border-subtle);
@@ -245,19 +205,27 @@
   color: var(--text-tertiary);
 }
 
-.editor {
-  position: absolute;
-  z-index: 3;
-  right: 0;
-  bottom: calc(100% + 8px);
-  left: 0;
+.backdrop {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
   display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--scrim);
+}
+
+.editor {
+  display: grid;
+  width: min(560px, 100%);
+  max-height: 100%;
   gap: 11px;
-  padding: 14px;
-  border: 1px solid var(--border-strong);
+  padding: 16px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   background: var(--surface-raised);
-  box-shadow: var(--shadow-menu);
+  box-shadow: var(--shadow-float);
 }
 
 .editor > header,

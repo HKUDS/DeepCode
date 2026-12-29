@@ -1862,7 +1862,7 @@ describe("desktop command center", () => {
     render(<App runtime={runtime} />);
 
     await screen.findByRole("heading", { name: "Recovered task" });
-    fireEvent.click(screen.getByRole("button", { name: "Skills" }));
+    fireEvent.click(screen.getByRole("button", { name: "Extensions" }));
 
     await screen.findByRole("heading", { name: "Skills" });
     await waitFor(() => {
@@ -1906,12 +1906,23 @@ describe("desktop command center", () => {
     });
   });
 
+  it("returns to the open Session from another page", async () => {
+    render(<App runtime={new TestRuntime([project], [thread], [])} />);
+
+    await screen.findByRole("heading", { name: "Recovered task" });
+    fireEvent.click(screen.getByRole("button", { name: "Extensions" }));
+    await screen.findByRole("heading", { name: "Skills" });
+    expect(screen.queryByLabelText("Task instruction")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open Session Recovered task" }));
+    expect(await screen.findByLabelText("Task instruction")).toBeTruthy();
+  });
+
   it("starts Skill creation through the shared skill-creator Turn", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);
 
     await screen.findByRole("heading", { name: "Recovered task" });
-    fireEvent.click(screen.getByRole("button", { name: "Skills" }));
+    fireEvent.click(screen.getByRole("button", { name: "Extensions" }));
     await screen.findByRole("heading", { name: "Skills" });
     fireEvent.click(await screen.findByRole("button", { name: "Create Skill" }));
 
@@ -1994,7 +2005,10 @@ describe("desktop command center", () => {
     render(<App runtime={runtime} />);
 
     await screen.findByRole("heading", { name: "Recovered task" });
-    fireEvent.click(await screen.findByRole("button", { name: /Set a Goal/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add files, Skills or a Goal" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Set a Goal/ }));
     fireEvent.change(screen.getByLabelText("Outcome"), {
       target: {
         value:
@@ -2086,7 +2100,10 @@ describe("desktop command center", () => {
     render(<App runtime={runtime} />);
 
     await screen.findByRole("heading", { name: "Recovered task" });
-    fireEvent.click(await screen.findByRole("button", { name: /Set a Goal/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add files, Skills or a Goal" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Set a Goal/ }));
     fireEvent.change(screen.getByLabelText("Outcome"), {
       target: { value: "Ship the implementation and verify it." },
     });
@@ -2242,7 +2259,8 @@ describe("desktop command center", () => {
     render(<App runtime={runtime} />);
 
     await screen.findByRole("heading", { name: "Recovered task" });
-    fireEvent.click(screen.getByRole("button", { name: "MCP" }));
+    fireEvent.click(screen.getByRole("button", { name: "Extensions" }));
+    fireEvent.click(await screen.findByRole("button", { name: "MCP" }));
     await screen.findByRole("heading", { name: "MCP Servers" });
     expect(runtime.calls).toContain("mcp/list");
 
@@ -2461,10 +2479,11 @@ describe("desktop command center", () => {
     expect(await screen.findByText("用法：/rename <会话标题>")).toBeTruthy();
     fireEvent.change(composer, { target: { value: "" } });
     expect(
-      await screen.findByRole("heading", { name: "从一个任务开始。" }),
+      await screen.findByRole("heading", { name: "今天做点什么？" }),
     ).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "MCP" }));
+    fireEvent.click(screen.getByRole("button", { name: "扩展" }));
+    fireEvent.click(await screen.findByRole("button", { name: "MCP" }));
     expect(
       await screen.findByRole("heading", { name: "MCP 服务器" }),
     ).toBeTruthy();
@@ -3584,7 +3603,6 @@ describe("desktop command center", () => {
     render(<App runtime={runtime} />);
 
     await screen.findByText("execute_bash");
-    fireEvent.click(screen.getByText("Review arguments"));
     expect(screen.getByText(/pytest -q/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
 
@@ -3615,7 +3633,6 @@ describe("desktop command center", () => {
     fireEvent.keyDown(restoredComposer, { key: "Enter" });
 
     await waitFor(() => expect(secondRuntime.calls).toContain("turn/start"));
-    expect(screen.getByText("Started a new Turn.")).toBeTruthy();
     expect((restoredComposer as HTMLTextAreaElement).value).toBe("");
   });
 
@@ -3705,7 +3722,7 @@ describe("desktop command center", () => {
     const trigger = await screen.findByRole("button", {
       name: "Agent preset",
     });
-    expect(trigger.textContent).toContain("Default");
+    expect(trigger.textContent).toContain("Agent");
     fireEvent.click(trigger);
     expect(
       await screen.findByRole("option", { name: /Code reader/ }),
@@ -3841,6 +3858,9 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(
+      await screen.findByRole("button", { name: "Add files, Skills or a Goal" }),
+    );
+    fireEvent.click(
       screen.getByRole("button", { name: "Attach workspace files" }),
     );
     await screen.findByText("App.tsx");
@@ -3867,6 +3887,9 @@ describe("desktop command center", () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);
 
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add files, Skills or a Goal" }),
+    );
     const skillButton = await screen.findByRole("button", {
       name: "Select Skills for this turn",
     });
@@ -4003,7 +4026,7 @@ describe("a Session whose file can't be read", () => {
   it("stays open, says why, and loads once the file can be read", async () => {
     // Reopening it on launch used to abort before settings loaded, so the
     // composer fell back to another connection, and the empty thread read
-    // "Start with a task."
+    // "What are we working on?"
     const runtime = new TestRuntime([project], [thread], recoveryEvents);
     runtime.unreadable.add(thread.id);
     localStorage.setItem("deepcode.desktop.selectedThread", thread.id);
@@ -4012,7 +4035,7 @@ describe("a Session whose file can't be read", () => {
     await screen.findByRole("heading", {
       name: "This Session can't be read right now.",
     });
-    expect(screen.queryByText("Start with a task.")).toBeNull();
+    expect(screen.queryByText("What are we working on?")).toBeNull();
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: "Session model" }).textContent,

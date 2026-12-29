@@ -17,10 +17,13 @@ import { useTranslation } from "react-i18next";
 import { useEscapeLayer } from "../../app/escapeLayer";
 import { Dialog } from "../../components/Dialog";
 import type { Thread } from "../../generated/app-server";
+import { sessionTitle } from "../../app/sessionTitle";
 import styles from "./SessionRow.module.css";
 
 interface SessionRowProps {
   thread: Thread;
+  /** A quiet word after the title, such as the project it belongs to. */
+  note?: string;
   active: boolean;
   busy: boolean;
   onSelect(threadId: string): void;
@@ -33,6 +36,7 @@ type RowMode = "closed" | "menu" | "rename" | "archive" | "delete";
 
 export function SessionRow({
   thread,
+  note,
   active,
   busy,
   onSelect,
@@ -41,6 +45,7 @@ export function SessionRow({
   onDelete,
 }: SessionRowProps) {
   const { t } = useTranslation();
+  const title = sessionTitle(thread.title, t);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const moreRef = useRef<HTMLButtonElement | null>(null);
@@ -131,9 +136,9 @@ export function SessionRow({
             }}
             disabled={busy}
             aria-label={t("session.open", "Open Session {{title}}", {
-              title: thread.title,
+              title,
             })}
-            title={`${thread.title}\n${thread.workspacePath}`}
+            title={`${title}\n${thread.workspacePath}`}
           >
             <span
               className={styles.beacon}
@@ -141,7 +146,8 @@ export function SessionRow({
               aria-label={t(`session.status.${thread.status}`, thread.status)}
             />
             <span className={styles.copy}>
-              <strong>{thread.title}</strong>
+              <strong>{title}</strong>
+              {note ? <small>{note}</small> : null}
             </span>
           </button>
           <button
@@ -151,7 +157,7 @@ export function SessionRow({
             onClick={() => setMode((current) => (current === "closed" ? "menu" : "closed"))}
             disabled={busy}
             aria-label={t("session.actionsFor", "Session actions for {{title}}", {
-              title: thread.title,
+              title,
             })}
             aria-expanded={mode !== "closed"}
             aria-haspopup="menu"
@@ -166,7 +172,7 @@ export function SessionRow({
           className={styles.menu}
           role="menu"
           aria-label={t("session.actions", "Actions for {{title}}", {
-            title: thread.title,
+            title,
           })}
         >
           <button
@@ -224,7 +230,7 @@ export function SessionRow({
           className={styles.confirmation}
           role="alertdialog"
           label={t("session.archiveTitle", "Archive {{title}}", {
-            title: thread.title,
+            title,
           })}
           dismissOnPressOutside={rootRef}
           returnFocus={moreRef}
@@ -260,7 +266,7 @@ export function SessionRow({
           className={styles.confirmation}
           role="alertdialog"
           label={t("session.deleteTitle", "Delete {{title}}", {
-            title: thread.title,
+            title,
           })}
           dismissOnPressOutside={rootRef}
           returnFocus={moreRef}

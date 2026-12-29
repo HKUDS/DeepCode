@@ -1,10 +1,10 @@
 .picker {
-  position: relative;
+  min-width: 0;
 }
 
 .trigger {
   display: flex;
-  max-width: 260px;
+  max-width: min(260px, 100%);
   height: 30px;
   align-items: center;
   gap: 6px;
@@ -45,16 +45,21 @@
 .menu {
   position: absolute;
   z-index: 42;
-  bottom: calc(100% + 10px);
-  left: -44px;
+  right: 8px;
+  bottom: 46px;
   display: grid;
-  width: min(460px, calc(100vw - 42px));
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--surface-overlay);
+  width: min(440px, calc(100% - 16px));
+  max-height: calc(100dvh - 180px);
+  overflow: hidden auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
   box-shadow: var(--shadow-menu);
-  backdrop-filter: blur(18px);
+}
+
+/* Before the first message the box is mid-page, so there is less room above. */
+:global([data-fresh="true"]) .menu {
+  max-height: 56dvh;
 }
 
 .menu > header {
@@ -366,10 +371,6 @@
     display: none;
   }
 
-  .menu {
-    left: -68px;
-  }
-
   .menu > footer {
     grid-template-columns: 1fr auto;
   }
@@ -379,8 +380,10 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .menu {
-    backdrop-filter: none;
+/* On a phone the model's name alone, cut short when the row is full. */
+@media (max-width: 680px) {
+  .trigger > svg:first-child,
+  .trigger em {
+    display: none;
   }
 }

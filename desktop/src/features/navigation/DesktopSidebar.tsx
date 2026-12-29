@@ -1,20 +1,24 @@
 import {
+  Blocks,
   ChevronRight,
-  Cable,
+  Clock3,
   Folder,
   FolderClock,
   FolderOpen,
-  MessageSquare,
   Plus,
-  Puzzle,
   Search,
   Settings,
   ShieldAlert,
-  Sparkles,
-  WandSparkles,
+  SquarePen,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import {
   isRecoveredHistoryProject,
@@ -22,6 +26,7 @@ import {
 } from "../../app/projectPresentation";
 import type { Project, Thread } from "../../generated/app-server";
 import type { DesktopDestination } from "../../app/useDesktopUi";
+import { BrandMark } from "../../components/BrandMark";
 import type { SidecarStatus } from "../../rpc/contracts";
 import { runtimePhaseLabel } from "./runtimePhaseLabel";
 import { SessionRow } from "./SessionRow";
@@ -46,6 +51,8 @@ interface DesktopSidebarProps {
   query: string;
   busy: boolean;
   runtime: SidecarStatus;
+  /** The host's own control beside Settings (the browser's sign-out). */
+  account?: ReactNode;
   destination: DesktopDestination;
   settingsOpen: boolean;
   onDestination(destination: DesktopDestination): void;
@@ -95,6 +102,7 @@ export function DesktopSidebar({
   query,
   busy,
   runtime,
+  account,
   destination,
   settingsOpen,
   onDestination,
@@ -119,6 +127,25 @@ export function DesktopSidebar({
   const selectedProject =
     projects.find((project) => project.id === selectedProjectId) ?? null;
   const canCreateThread = projectCanExecute(selectedProject);
+  // On another page no Session is the one being looked at.
+  const activeThreadId = destination === "threads" ? selectedThreadId : null;
+  // Sessions stopped on a question, whatever project they are in. They stand
+  // at the top instead of in their project until they are answered.
+  const waitingThreads = useMemo(
+    () =>
+      threads
+        .filter((thread) => thread.status === "waiting")
+        .flatMap((thread) => {
+          const project = projects.find((entry) => entry.id === thread.projectId);
+          return project && matches(project, thread, normalizedQuery)
+            ? [{ thread, project }]
+            : [];
+        })
+        .sort((left, right) =>
+          right.thread.updatedAt.localeCompare(left.thread.updatedAt),
+        ),
+    [normalizedQuery, projects, threads],
+  );
   const projectGroups = useMemo<SidebarProjectGroup[]>(() => {
     const projectById = new Map(projects.map((project) => [project.id, project]));
     const recoveredProjectIds = new Set(
@@ -130,7 +157,10 @@ export function DesktopSidebar({
       .filter((project) => !recoveredProjectIds.has(project.id))
       .map((project) => {
         const projectThreads = threads
-          .filter((thread) => thread.projectId === project.id)
+          .filter(
+            (thread) =>
+              thread.projectId === project.id && thread.status !== "waiting",
+          )
           .filter((thread) => matches(project, thread, normalizedQuery))
           .sort((left, right) =>
             right.updatedAt.localeCompare(left.updatedAt),
@@ -147,7 +177,11 @@ export function DesktopSidebar({
       .filter((group) => !normalizedQuery || group.threads.length > 0);
 
     const recoveredThreads = threads
-      .filter((thread) => recoveredProjectIds.has(thread.projectId))
+      .filter(
+        (thread) =>
+          recoveredProjectIds.has(thread.projectId) &&
+          thread.status !== "waiting",
+      )
       .filter((thread) => {
         const project = projectById.get(thread.projectId);
         return project ? matches(project, thread, normalizedQuery) : false;
@@ -218,20 +252,8 @@ export function DesktopSidebar({
       inert={inert}
     >
       <div className={styles.brandRow}>
-        <span className={styles.brandMark} aria-hidden="true">
-          {/* Three rules stepping inward: nesting, and so depth. The tile takes
-              its fill from --text-primary and the mark from --text-inverse, so
-              the pair swaps itself in the dark theme. */}
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M4.75 7.5h14.5" opacity="1" />
-            <path d="M9 12h10.25" opacity="0.72" />
-            <path d="M13.25 16.5h6" opacity="0.44" />
-          </svg>
-        </span>
-        <span className={styles.brandCopy}>
-          <strong>DeepCode</strong>
-          <small>{t("sidebar.localAgent", "Local agent")}</small>
-        </span>
+        <BrandMark size={20} />
+        <strong>DeepCode</strong>
         {drawer ? (
           // A phone has no Escape key, and the menu button is behind the drawer.
           <button
@@ -245,105 +267,91 @@ export function DesktopSidebar({
         ) : null}
       </div>
 
-      {destination === "threads" ? (
-        <>
+      <div className={styles.destinations}>
+        <button
+          type="button"
+          onClick={onCreateThread}
+          disabled={busy || !canCreateThread}
+        >
+          <SquarePen size={16} />
+          {t("sidebar.newThread", "New Session")}
+          <kbd>⌘N</kbd>
+        </button>
+        <label className={styles.search}>
+          <Search size={16} aria-hidden="true" />
+          <span className={styles.srOnly}>{t("sidebar.searchSessions", "Search Sessions")}</span>
+          <input
+            ref={searchRef}
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                onQueryChange("");
+                event.currentTarget.blur();
+              }
+            }}
+            placeholder={t("sidebar.searchSessions", "Search Sessions")}
+            spellCheck={false}
+          />
+          <kbd>⌘K</kbd>
+        </label>
+        <nav aria-label={t("sidebar.destinations", "DeepCode destinations")}>
           <button
-            className={styles.newThread}
             type="button"
-            onClick={onCreateThread}
-            disabled={busy || !canCreateThread}
+            data-active={destination === "automations"}
+            onClick={() => onDestination("automations")}
           >
-            <Plus size={16} strokeWidth={1.9} />
-            {t("sidebar.newThread", "New Session")}
-            <kbd>⌘N</kbd>
+            <Clock3 size={16} />
+            {t("sidebar.automations", "Automations")}
           </button>
-
-          <label className={styles.search}>
-            <Search size={16} strokeWidth={1.8} aria-hidden="true" />
-            <span className={styles.srOnly}>{t("sidebar.searchSessions", "Search Sessions")}</span>
-            <input
-              ref={searchRef}
-              value={query}
-              onChange={(event) => onQueryChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  onQueryChange("");
-                  event.currentTarget.blur();
-                }
-              }}
-              placeholder={t("sidebar.searchSessions", "Search Sessions")}
-              spellCheck={false}
-            />
-            <kbd>⌘K</kbd>
-          </label>
-        </>
-      ) : null}
-
-      <nav className={styles.destinations} aria-label={t("sidebar.destinations", "DeepCode destinations")}>
-        <button
-          type="button"
-          data-active={destination === "threads"}
-          onClick={() => onDestination("threads")}
-        >
-          <MessageSquare size={16} />
-          {t("sidebar.threads", "Sessions")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "automations"}
-          onClick={() => onDestination("automations")}
-        >
-          <Sparkles size={16} />
-          {t("sidebar.automations", "Automations")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "skills"}
-          onClick={() => onDestination("skills")}
-        >
-          <WandSparkles size={16} />
-          {t("sidebar.skills", "Skills")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "plugins"}
-          onClick={() => onDestination("plugins")}
-        >
-          <Puzzle size={16} />
-          {t("sidebar.plugins", "Plugins")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "mcp"}
-          onClick={() => onDestination("mcp")}
-        >
-          <Cable size={16} />
-          {t("sidebar.mcp", "MCP")}
-        </button>
-        <button
-          type="button"
-          data-active={settingsOpen}
-          onClick={onOpenSettings}
-        >
-          <Settings size={16} />
-          {t("sidebar.settings", "Settings")}
-        </button>
-      </nav>
-
-      <div className={styles.sectionHeading}>
-        <span>{t("sidebar.projects", "Projects")}</span>
-        <button
-          type="button"
-          onClick={onOpenProject}
-          disabled={busy}
-          aria-label={t("sidebar.openProject", "Open project folder")}
-          title={t("sidebar.openProject", "Open project folder")}
-        >
-          <Plus size={16} />
-        </button>
+          <button
+            type="button"
+            data-active={["skills", "plugins", "mcp"].includes(destination)}
+            title={t("sidebar.extensionsHint", "Skills, plugins and MCP servers")}
+            onClick={() => onDestination("skills")}
+          >
+            <Blocks size={16} />
+            {t("sidebar.extensions", "Extensions")}
+          </button>
+        </nav>
       </div>
 
       <nav className={styles.projectList} aria-label={t("sidebar.sessionHistory", "Session history")}>
+        {waitingThreads.length ? (
+          <section
+            className={styles.waiting}
+            aria-label={t("sidebar.waiting", "Waiting for you")}
+          >
+            <div className={styles.sectionHeading}>
+              <span>{t("sidebar.waiting", "Waiting for you")}</span>
+            </div>
+            {waitingThreads.map(({ thread, project }) => (
+              <SessionRow
+                key={thread.id}
+                thread={thread}
+                note={project.displayName}
+                active={thread.id === activeThreadId}
+                busy={busy}
+                onSelect={onSelectThread}
+                onRename={onRenameThread}
+                onArchive={onArchiveThread}
+                onDelete={onDeleteThread}
+              />
+            ))}
+          </section>
+        ) : null}
+        <div className={styles.sectionHeading}>
+          <span>{t("sidebar.projects", "Projects")}</span>
+          <button
+            type="button"
+            onClick={onOpenProject}
+            disabled={busy}
+            aria-label={t("sidebar.openProject", "Open project folder")}
+            title={t("sidebar.openProject", "Open project folder")}
+          >
+            <Plus size={16} />
+          </button>
+        </div>
         {projects.length === 0 ? (
           <button className={styles.emptyProject} type="button" onClick={onOpenProject}>
             <FolderOpen size={18} />
@@ -352,7 +360,7 @@ export function DesktopSidebar({
               <small>{t("sidebar.openFolderHint", "Your CLI Sessions will appear here.")}</small>
             </span>
           </button>
-        ) : normalizedQuery && projectGroups.length === 0 ? (
+        ) : normalizedQuery && projectGroups.length === 0 && waitingThreads.length === 0 ? (
           <div className={styles.noResults}>
             <Search size={16} />
             <strong>{t("sidebar.noResults", "No matching Sessions")}</strong>
@@ -382,11 +390,6 @@ export function DesktopSidebar({
                   }}
                   title={project?.canonicalPath ?? group.description}
                 >
-                  <ChevronRight
-                    size={14}
-                    className={styles.disclosure}
-                    aria-hidden="true"
-                  />
                   {project ? (
                     group.active ? (
                       <FolderOpen size={16} />
@@ -404,13 +407,23 @@ export function DesktopSidebar({
                       aria-label={t("sidebar.projectUntrusted", "Project not trusted")}
                     />
                   ) : null}
+                  <ChevronRight
+                    size={14}
+                    className={styles.disclosure}
+                    aria-hidden="true"
+                  />
                 </button>
 
                 <ProjectSessions
                   id={`project-sessions-${group.key}`}
-                  expanded={expanded}
+                  expanded={
+                    expanded &&
+                    // Its only Sessions stand under "Waiting for you".
+                    (group.threads.length > 0 ||
+                      !waitingThreads.some(({ project }) => project.id === group.key))
+                  }
                   threads={group.threads}
-                  selectedThreadId={selectedThreadId}
+                  selectedThreadId={activeThreadId}
                   searching={Boolean(normalizedQuery)}
                   busy={busy}
                   onSelectThread={(threadId) => {
@@ -428,12 +441,28 @@ export function DesktopSidebar({
       </nav>
 
       <footer className={styles.footer}>
-        <Sparkles size={14} aria-hidden="true" />
-        <span>
-          <strong>{runtimePhaseLabel(runtime.phase, t)}</strong>
-          <small>{t("sidebar.sharedHistory", "Shared Session history")}</small>
+        <button
+          className={styles.settings}
+          type="button"
+          data-active={settingsOpen}
+          onClick={onOpenSettings}
+        >
+          <Settings size={16} />
+          {t("sidebar.settings", "Settings")}
+        </button>
+        {account}
+        {/* Ready is the normal state: a dot, and the words for a screen reader. */}
+        <span
+          className={runtime.phase === "ready" ? styles.srOnly : styles.runtimePhase}
+        >
+          {runtimePhaseLabel(runtime.phase, t)}
         </span>
-        <span className={styles.runtimeDot} data-phase={runtime.phase} aria-hidden="true" />
+        <i
+          className={styles.runtimeDot}
+          data-phase={runtime.phase}
+          title={runtimePhaseLabel(runtime.phase, t)}
+          aria-hidden="true"
+        />
       </footer>
     </aside>
   );

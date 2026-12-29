@@ -34,6 +34,7 @@ import {
   workspaceReducer,
   type WorkspaceState,
 } from "./workspaceState";
+import { UNTITLED_SESSION } from "./sessionTitle";
 
 const PROJECT_KEY = "deepcode.desktop.selectedProject";
 const THREAD_KEY = "deepcode.desktop.selectedThread";
@@ -463,7 +464,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         if (!selectedProject) return;
         const result = await runtime.request("thread/start", {
           projectId: selectedProject.id,
-          title: title ?? (mode === "paper" ? "New Paper2Code run" : "New task"),
+          title: title ?? (mode === "paper" ? "New Paper2Code run" : UNTITLED_SESSION),
           mode,
         });
         dispatch({ type: "thread-upsert", thread: result.thread });
@@ -854,7 +855,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
     ): Promise<InteractiveDelivery | null> => {
       if (!selectedThread) return null;
       const shouldTitleSession =
-        selectedThread.title === "New task" && state.turns.length === 0;
+        selectedThread.title === UNTITLED_SESSION && state.turns.length === 0;
       const active = latestExecutingTurn(state.turns, selectedThread.id);
       const result = await withBusy(() =>
         sendInteractiveTurn(runtime, {

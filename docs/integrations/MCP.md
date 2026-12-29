@@ -35,7 +35,7 @@ The same flow is available in the TUI:
 /mcp enable context7
 ```
 
-In Desktop, open **MCP Servers**, choose **Add server**, then **Test
+In Desktop, open **Extensions → MCP**, choose **Add server**, then **Test
 connection**, and finally **Enable**. The page shows configuration,
 authorization, and runtime state separately. A passing test is one-shot: it
 discovers capabilities and closes. Only an enabled server is connected for an
@@ -146,7 +146,7 @@ whether the server's instructions changed:
   would hide or act on are written out (`\x1b`, `\u200b`). A schema longer
   than 16,000 characters is printed up to there, with a note of how much more
   there is. For a project's or a plugin's server add `--workspace DIR`.
-- `/mcp review <name>` in the TUI and the server's card under **MCP** in
+- `/mcp review <name>` in the TUI and the server's card under **Extensions → MCP** in
   Desktop and Web show the same, with long texts cut.
 
 The tools keep working: this is a notice, not a block, and DeepCode does not

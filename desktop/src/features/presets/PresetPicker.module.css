@@ -1,5 +1,5 @@
 .picker {
-  position: relative;
+  min-width: 0;
 }
 
 .trigger {
@@ -55,16 +55,15 @@
 .menu {
   position: absolute;
   z-index: 42;
-  bottom: calc(100% + 10px);
-  left: -24px;
+  bottom: 46px;
+  left: 8px;
   display: grid;
-  width: min(320px, calc(100vw - 42px));
+  width: min(320px, calc(100% - 16px));
   overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--surface-overlay);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
   box-shadow: var(--shadow-menu);
-  backdrop-filter: blur(18px);
 }
 
 .menu > header {
@@ -143,4 +142,11 @@
 .options > button > svg {
   flex: 0 0 auto;
   color: var(--success);
+}
+
+/* On a phone the row has room for the word only. */
+@media (max-width: 680px) {
+  .robotIcon {
+    display: none;
+  }
 }

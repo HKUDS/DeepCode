@@ -1,11 +1,10 @@
 import {
   AlertTriangle,
   BookOpen,
-  CheckCircle2,
+  Check,
   ChevronDown,
   ChevronRight,
   Clock3,
-  Cpu,
   FilePenLine,
   FlaskConical,
   ListTree,
@@ -18,6 +17,7 @@ import {
   Target,
   TerminalSquare,
   Wrench,
+  X,
 } from "lucide-react";
 import type { TFunction } from "i18next";
 import { Fragment, type ReactNode, useEffect, useId, useState } from "react";
@@ -55,7 +55,7 @@ import {
 } from "./conversationModel";
 import { MarkdownContent } from "./MarkdownContent";
 import { ReasoningBlock } from "./ReasoningBlock";
-import { readableCommand, useSessionFolder } from "./sessionFolder";
+import { pathInFolder, readableCommand, useSessionFolder } from "./sessionFolder";
 import type { TranscriptMode } from "./transcriptMode";
 import styles from "./ThreadConversation.module.css";
 
@@ -231,32 +231,22 @@ function ActivityItem({
     return <ReasoningBlock item={item} mode={transcriptMode} />;
   }
   if (item.kind === "approval_request" && approval) {
-    const pending = approval.status === "pending";
+    if (approval.status === "pending") {
+      return (
+        <ApprovalCard
+          approval={approval}
+          busy={busy}
+          onRespond={onRespondToApproval}
+        />
+      );
+    }
+    const allowed = approval.status.startsWith("approved");
     return (
-      <section
-        className={styles.runApproval}
-        data-pending={pending}
-        data-status={approval.status}
-      >
-        <div className={styles.runApprovalHeading}>
-          {pending ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}
-          <span>
-            <strong>
-              {pending
-                ? t("approval.label", "Approval required")
-                : approvalOutcome(approval.status, t)}
-            </strong>
-            <small>{approvalCategoryLabel(approval.category, t)}</small>
-          </span>
-        </div>
-        {pending ? (
-          <ApprovalCard
-            approval={approval}
-            busy={busy}
-            onRespond={onRespondToApproval}
-          />
-        ) : null}
-      </section>
+      <div className={styles.runApproval} data-allowed={allowed}>
+        {allowed ? <Check size={14} /> : <X size={14} />}
+        <strong>{approvalOutcome(approval.status, t)}</strong>
+        <small>{approvalCategoryLabel(approval.category, t)}</small>
+      </div>
     );
   }
 
@@ -265,7 +255,7 @@ function ActivityItem({
   const warning = isWarning(item);
   const body = presentation.body;
   const hasBody = Boolean(body && body.trim() && body.trim() !== item.summary.trim());
-  const subject = readableCommand(stepSubject(item, t), folder);
+  const subject = pathInFolder(readableCommand(stepSubject(item, t), folder), folder);
   const label = stepLabel(item, t);
   // Commands and paths read as code; a search or a tool's name as words.
   const literal =
@@ -380,11 +370,23 @@ function RunStatus({ group }: { group: ConversationTurn }) {
   const now = useElapsedNow(active);
   const { t } = useTranslation();
   if (!shouldShowRunStatus(group, now)) return null;
+  const profile = group.turn?.executionProfile;
 
   return (
     <div className={styles.runStatus} data-status={group.turn?.status}>
-      <Clock3 size={14} aria-hidden="true" />
       <span>{runLabel(group, now, t)}</span>
+      {profile ? (
+        <small title={`${profile.connectionId} / ${profile.modelId}`}>
+          {profile.modelId}
+          {profile.reasoningEffort ? (
+            <span>
+              {t("turn.thinking", "Thinking {{effort}}", {
+                effort: effortLabel(profile.reasoningEffort, t),
+              })}
+            </span>
+          ) : null}
+        </small>
+      ) : null}
     </div>
   );
 }
@@ -563,7 +565,6 @@ function WorkGroup({
           disclosure.toggle();
         }}
       >
-        <Wrench size={14} aria-hidden="true" />
         <span>
           <strong>{title}</strong>
           <small className={styles.workTallies}>
@@ -584,7 +585,7 @@ function WorkGroup({
             ) : null}
           </small>
         </span>
-        <ChevronDown size={14} aria-hidden="true" />
+        <ChevronRight size={14} aria-hidden="true" />
       </summary>
       {disclosure.open ? (
         <div className={styles.workGroupItems}>
@@ -776,22 +777,6 @@ export function TurnBlock({
           ) : null}
         </article>
       ))}
-      {group.turn?.executionProfile ? (
-        <div className={styles.executionBadge}>
-          <Cpu size={12} />
-          <span>{group.turn.executionProfile.connectionId}</span>
-          <i aria-hidden="true">/</i>
-          <strong>{group.turn.executionProfile.modelId}</strong>
-          {group.turn.executionProfile.reasoningEffort ? (
-            <small>
-              {t("turn.thinking", "Thinking {{effort}}", {
-                effort: effortLabel(group.turn.executionProfile.reasoningEffort, t),
-              })}
-            </small>
-          ) : null}
-        </div>
-      ) : null}
-
       <RunStatus group={group} />
 
       <div className={styles.timeline}>

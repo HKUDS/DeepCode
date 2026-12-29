@@ -2,27 +2,35 @@
   display: grid;
   width: 100vw;
   height: 100vh;
-  grid-template-columns: 264px minmax(0, 1fr);
+  grid-template-columns: 248px minmax(0, 1fr);
   overflow: hidden;
   background: var(--surface-shell);
 }
 
 .shell[data-inspector="true"] {
-  grid-template-columns: 264px minmax(460px, 1fr) minmax(370px, 420px);
+  grid-template-columns: 248px minmax(420px, 1fr) minmax(370px, 34%);
 }
 
 .workspace {
   position: relative;
   display: grid;
   min-width: 0;
-  height: calc(100% - 16px);
+  height: 100%;
+  min-height: 0;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  margin: 8px 8px 8px 4px;
+  grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-soft);
+  background: var(--surface-canvas);
+}
+
+/* A Session with nothing said yet: the heading and the message box meet a
+   little below the middle, with room above for the box's menus. */
+.workspace[data-fresh="true"] {
+  grid-template-rows: auto minmax(0, 1.3fr) auto minmax(0, 1fr);
+}
+
+.workspace[data-page="true"] {
+  grid-template-rows: minmax(0, 1fr);
 }
 
 /* The menu button exists only in the narrow layout, where the sidebar is a
@@ -68,91 +76,71 @@
   border-top: 1px solid var(--border-subtle);
 }
 
+/* Before there is anything to show: the mark, one line, one action. */
 .startState {
   display: grid;
-  width: min(720px, 100%);
+  width: min(560px, 100%);
   min-height: 100%;
   align-content: center;
+  justify-items: center;
   margin: 0 auto;
-  padding: 72px clamp(34px, 6vw, 78px) 128px;
-  text-align: left;
-}
-
-.startEyebrow {
-  width: max-content;
-  margin: 0 0 14px !important;
-  padding: 5px 9px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--surface-code);
-  color: var(--text-secondary) !important;
-  font: var(--weight-semibold) var(--text-xs) var(--font-ui) !important;
-  letter-spacing: var(--tracking-normal);
+  padding: 48px 32px 96px;
+  text-align: center;
 }
 
 .startState h2 {
-  margin: 0;
+  margin: 16px 0 0;
   color: var(--text-primary);
   font-family: var(--font-display);
-  /* Fluid, so it sits outside the discrete scale — but still rem, so it tracks
-     --font-size-base along with everything else. */
-  font-size: clamp(2.15rem, 3.2vw, 2.7rem);
-  font-weight: var(--weight-display);
-  letter-spacing: var(--tracking-display);
-  line-height: 1.08;
+  font-size: 1.857rem;
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-tight);
+  line-height: 1.25;
 }
 
-.startState > p:not(.startEyebrow) {
-  max-width: 540px;
-  margin: 17px 0 28px;
+.startState > p {
+  max-width: 440px;
+  margin: 10px 0 22px;
   color: var(--text-secondary);
-  font-size: var(--text-base);
-  line-height: 1.68;
+  font-size: var(--text-sm);
+  line-height: 1.65;
 }
 
 .startActions {
-  display: flex;
-  align-items: center;
-  gap: 18px;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
 }
 
 .startActions button {
   display: inline-flex;
-  min-height: 44px;
+  min-height: 36px;
   align-items: center;
-  gap: 9px;
-  padding: 0 17px;
-  border-radius: var(--radius-md);
+  gap: 8px;
+  padding: 0 15px;
+  border-radius: var(--radius-sm);
   background: var(--text-primary);
   color: var(--text-inverse);
   font-size: var(--text-sm);
-  font-weight: var(--weight-bold);
-  box-shadow: 0 6px 16px rgb(27 34 30 / 12%);
-  transition:
-    transform 150ms ease,
-    opacity 150ms ease;
+  font-weight: var(--weight-semibold);
 }
 
-.startActions button:hover {
-  transform: translateY(-1px);
-  opacity: 0.9;
+.startActions button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 86%, var(--surface-canvas));
 }
 
 .startActions > span {
   color: var(--text-tertiary);
-  font: var(--text-xs) var(--font-ui);
+  font-size: var(--text-xs);
 }
 
 .reviewPane {
   position: relative;
   min-width: 0;
-  height: calc(100% - 16px);
-  margin: 8px 8px 8px 0;
+  height: 100%;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-soft);
+  border-left: 1px solid var(--border-subtle);
+  background: var(--surface-canvas);
 }
 
 /* The review panel floats over the conversation (data-review, set from
@@ -168,7 +156,8 @@
   right: 8px;
   width: min(430px, calc(100vw - 72px));
   height: calc(100% - 16px);
-  margin: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-float);
 }
 
@@ -176,10 +165,6 @@
   .shell,
   .shell[data-inspector="true"] {
     grid-template-columns: 228px minmax(0, 1fr);
-  }
-
-  .startState {
-    padding-inline: 38px;
   }
 
 }
@@ -196,15 +181,14 @@
   /* Its own stacking context: the runtime notice inside stays under the
      drawer. */
   isolation: isolate;
-  margin: 8px;
-  padding-top: 44px;
 }
 
 .shell[data-layout="narrow"] .navigationButton {
   position: absolute;
-  z-index: 2;
-  top: 6px;
-  left: 8px;
+  /* Over the header it shares a row with (ThreadHeader is at 14). */
+  z-index: 15;
+  top: 7px;
+  left: 9px;
   display: grid;
   width: 34px;
   height: 34px;
@@ -219,10 +203,5 @@
 }
 
 .shell[data-layout="narrow"] .startState {
-  padding: 48px 24px 110px;
-}
-
-.shell[data-layout="narrow"] .startActions {
-  align-items: flex-start;
-  flex-direction: column;
+  padding: 48px 24px 84px;
 }

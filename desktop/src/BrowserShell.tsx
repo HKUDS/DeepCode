@@ -44,32 +44,37 @@ export function BrowserShell() {
     picker?.resolve(value);
     setPicker(null);
   };
+  const account = (
+    <>
+      <button
+        className={styles.signOut}
+        type="button"
+        onClick={() =>
+          void runtime
+            .logout()
+            .then(() =>
+              setNotice(
+                t(
+                  "browser.signedOut",
+                  "Signed out · run deepcode web for a fresh link",
+                ),
+              ),
+            )
+            .catch((error) => setNotice(String(error)))
+        }
+      >
+        {t("browser.signOut", "Sign out")}
+      </button>
+      {notice ? (
+        <span className={styles.accountNotice} role="status">
+          {notice}
+        </span>
+      ) : null}
+    </>
+  );
   return (
     <div className={styles.shell}>
-      <header className={styles.bar}>
-        <span>{t("browser.title", "DeepCode · Local service")}</span>
-        <span>{notice}</span>
-        <button
-          onClick={() =>
-            void runtime
-              .logout()
-              .then(() =>
-                setNotice(
-                  t(
-                    "browser.signedOut",
-                    "Signed out · run deepcode web for a fresh link",
-                  ),
-                ),
-              )
-              .catch((error) => setNotice(String(error)))
-          }
-        >
-          {t("browser.signOut", "Sign out")}
-        </button>
-      </header>
-      <div className={styles.app}>
-        <App runtime={runtime} />
-      </div>
+      <App runtime={runtime} account={account} />
       {picker && (
         <ServerFolderPicker
           listDirectories={(path) =>

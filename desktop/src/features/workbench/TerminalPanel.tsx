@@ -127,10 +127,10 @@ export function TerminalPanel({
         // are the literal values of the --*-terminal tokens in tokens.css;
         // when they disagree, a seam shows between the panel and the terminal.
         theme: {
-          background: "#151816",
-          foreground: "#e6eae7",
-          cursor: "#929cff",
-          selectionBackground: "#4d5bd555",
+          background: "#17191b",
+          foreground: "#e6e9ea",
+          cursor: "#4db8ea",
+          selectionBackground: "#0a78b455",
         },
       });
       const fitAddon = new XTermFitAddon();

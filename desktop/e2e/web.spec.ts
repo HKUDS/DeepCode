@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { resolve, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { crossComponentRules } from "./cssLeaks";
@@ -188,8 +188,8 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
     .getByRole("button", { name: "Trust folder", exact: true })
     .click();
   await expect(
-    page.getByText("Trusted", { exact: true }).first(),
-  ).toBeVisible();
+    page.getByRole("button", { name: "Trust folder", exact: true }),
+  ).toHaveCount(0);
   // Source-controlled labels make this independent of generated CSS names.
   await page
     .getByRole("button", { name: /New (session|task)/i })
@@ -205,6 +205,9 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
     attachment,
     "Browser upload acceptance: preserve the public API.\n",
   );
+  await page
+    .getByRole("button", { name: "Add files, Skills or a Goal" })
+    .click();
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Attach workspace files" }).click();
   await (await chooser).setFiles(attachment);
@@ -232,18 +235,16 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
         });
         if (await approve.count()) {
           const card = approve.first().locator("..").locator("..");
-          await card.getByText("Review arguments", { exact: true }).click();
-          const args = JSON.parse(await card.locator("pre").innerText());
-          const tool = await card.locator("strong").first().innerText();
+          const tool = await card.locator("header small").innerText();
           if (tool === "write") {
             expect([
-              join(workspace, "arithmetic.py"),
-              join(workspace, "test_arithmetic.py"),
-            ]).toContain(resolve(workspace, args.file_path));
+              "Write arithmetic.py?",
+              "Write test_arithmetic.py?",
+            ]).toContain(await card.locator("header strong").innerText());
           } else {
             expect(tool).toBe("bash");
             expect(["python3 -m unittest -v", "pwd", "ls"]).toContain(
-              args.command.trim(),
+              (await card.locator("pre").first().innerText()).trim(),
             );
           }
           await approve.first().click();
@@ -307,9 +308,7 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
   }
 
   await page.reload();
-  await expect(
-    page.getByText("Trusted", { exact: true }).first(),
-  ).toBeVisible();
+  await expect(composer).toBeEnabled();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Service updates" }),
@@ -384,6 +383,9 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
   expect(errors).toEqual([]);
   // No component's styles reach into another's (e2e/cssLeaks.ts).
   expect([...leaks]).toEqual([]);
+  await page
+    .getByRole("button", { name: "Projects and Sessions", exact: true })
+    .click();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page.getByText(/Signed out/).first()).toBeVisible();
 });

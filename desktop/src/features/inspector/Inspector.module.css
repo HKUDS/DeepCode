@@ -6,7 +6,7 @@
      so a fixed height would clip the tabs at the larger end of the slider. */
   grid-template-rows: minmax(54px, auto) minmax(0, 1fr);
   overflow: hidden;
-  background: var(--surface-raised);
+  background: var(--surface-canvas);
 }
 
 .tabs {
@@ -17,7 +17,7 @@
   padding: 7px 10px;
   overflow-x: auto;
   border-bottom: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--surface-sidebar) 68%, var(--surface-raised));
+  background: var(--surface-canvas);
   scrollbar-width: none;
 }
 
@@ -287,7 +287,7 @@
   min-width: max-content;
   grid-template-columns: 27px 27px minmax(260px, 1fr);
   min-height: 20px;
-  font: var(--text-micro)/2.22 var(--font-mono);
+  font: var(--text-2xs)/1.8 var(--font-mono);
 }
 
 .diffLine[data-kind="addition"] {
@@ -309,6 +309,7 @@
 .diffLine code {
   min-width: 0;
   padding: 0 6px;
+  font: inherit;
   white-space: pre;
 }
 

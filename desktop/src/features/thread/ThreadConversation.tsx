@@ -19,6 +19,7 @@ import type {
 } from "../../generated/app-server";
 import type { TurnPlanState } from "../../app/workspaceState";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
+import { BrandMark } from "../../components/BrandMark";
 import { buildConversationTurns, historyBatchStart } from "./conversationModel";
 import { PlanProgress } from "./PlanProgress";
 import styles from "./ThreadConversation.module.css";
@@ -218,19 +219,8 @@ export function ThreadConversation({
       <div className={styles.conversationFrame}>
         <div className={styles.conversationScroller}>
           <div className={styles.empty}>
-            <h2>{t("thread.empty.title", "Start with a task.")}</h2>
-            <p>
-              {t(
-                "thread.empty.body",
-                "Describe the outcome, the constraints, and how DeepCode should verify the result.",
-              )}
-            </p>
-            <small>
-              {t(
-                "thread.empty.note",
-                "Conversation, tools, approvals, and review stay in this Session.",
-              )}
-            </small>
+            <BrandMark size={46} />
+            <h2>{t("thread.empty.title", "What are we working on?")}</h2>
           </div>
         </div>
       </div>

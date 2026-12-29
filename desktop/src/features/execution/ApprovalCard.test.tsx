@@ -47,7 +47,8 @@ describe("ApprovalCard", () => {
     expect(
       screen.getByRole("button", { name: "Always allow `git status …` this Session" }),
     ).toBeTruthy();
-    expect(screen.getByText("Running a command needs your approval.")).toBeTruthy();
+    expect(screen.getByText("Run this command?")).toBeTruthy();
+    expect(screen.getByText("git status")).toBeTruthy();
   });
 
   it("names the scope in Chinese too", () => {
@@ -63,7 +64,7 @@ describe("ApprovalCard", () => {
       />,
     );
     expect(
-      screen.getByRole("button", { name: "本次会话内始终允许 edits in this workspace" }),
+      screen.getByRole("button", { name: "本次会话内始终允许 修改此工作区的文件" }),
     ).toBeTruthy();
     __setLocaleForTests("en");
   });

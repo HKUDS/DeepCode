@@ -22,7 +22,7 @@
 .conversation {
   width: var(--conversation-width);
   margin: 0 auto;
-  padding: 42px 30px calc(var(--composer-clearance, 160px) + 42px);
+  padding: 20px 16px calc(var(--composer-clearance, 160px) + 36px);
 }
 
 /* Quiet controls that reveal more of the transcript. */
@@ -47,7 +47,7 @@
 }
 
 .turnBlock {
-  margin-bottom: 54px;
+  margin-bottom: 36px;
 }
 
 .turnBlock:last-of-type {
@@ -58,15 +58,14 @@
   display: flex;
   align-items: flex-end;
   flex-direction: column;
-  margin: 0 0 26px;
+  margin: 0 0 18px;
 }
 
 .userBubble {
   max-width: min(660px, 82%);
-  padding: 11px 16px;
-  border: 1px solid color-mix(in srgb, var(--border-strong) 72%, transparent);
-  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs)
-    var(--radius-lg);
+  padding: 9px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xl);
   background: var(--surface-user);
   color: var(--text-primary);
   font-size: var(--text-base);
@@ -74,7 +73,8 @@
 }
 
 .userMessage[data-queued="true"] .userBubble {
-  border-style: dashed;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
   color: var(--text-secondary);
 }
 
@@ -147,10 +147,7 @@
   min-height: 23px;
   align-items: center;
   gap: 5px;
-  padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--signal) 18%, var(--border-subtle));
-  border-radius: var(--radius-pill);
-  background: var(--signal-faint);
+  padding: 0 2px;
   color: var(--text-secondary);
   font: var(--text-2xs) var(--font-ui);
 }
@@ -180,65 +177,48 @@
   background: var(--danger-soft);
 }
 
-.executionBadge {
-  display: flex;
-  width: fit-content;
-  max-width: 78%;
-  min-height: 24px;
-  align-items: center;
-  gap: 5px;
-  margin: -19px 0 22px auto;
-  color: var(--text-tertiary);
-  font: var(--text-2xs) var(--font-ui);
-}
-
-.executionBadge span,
-.executionBadge strong,
-.executionBadge small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.executionBadge strong {
-  color: var(--text-secondary);
-  font-weight: var(--weight-medium);
-}
-
-.executionBadge small {
-  padding-left: 5px;
-  border-left: 1px solid var(--border-subtle);
-  color: var(--text-tertiary);
-  font: inherit;
-}
-
-.executionBadge i {
-  color: var(--border-emphasis);
-  font-style: normal;
-}
-
 .runStatus {
   display: flex;
   min-height: 30px;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 2px 10px;
   margin: 0 0 4px;
   color: var(--text-tertiary);
   font-size: var(--text-xs);
 }
 
-.runStatus svg {
+.runStatus small {
+  display: flex;
+  min-width: 0;
+  gap: 10px;
+  color: var(--text-tertiary);
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+/* At work: a small ring turns beside the clock. */
+.runStatus[data-status="running"]::before {
+  width: 11px;
+  height: 11px;
   flex: 0 0 auto;
+  border: 1.5px solid var(--border-strong);
+  border-top-color: var(--signal);
+  border-radius: 50%;
+  animation: status-turn 0.9s linear infinite;
+  content: "";
 }
 
-.runStatus[data-status="running"],
-.runStatus[data-status="waiting_approval"],
-.runStatus[data-status="queued"] {
-  color: var(--signal);
+.runStatus[data-status="running"] > span {
+  color: var(--text-primary);
 }
 
-.runStatus[data-status="failed"],
-.runStatus[data-status="interrupted"] {
+.runStatus[data-status="waiting_approval"] > span {
+  color: var(--attention);
+}
+
+.runStatus[data-status="failed"] > span,
+.runStatus[data-status="interrupted"] > span {
   color: var(--danger);
 }
 
@@ -247,8 +227,14 @@
   gap: 2px;
 }
 
+/* A step on its own lines up with the text around it; its hover reaches out. */
 .activityEntry {
   position: relative;
+  margin-inline: -8px;
+}
+
+.activityEntry > section {
+  margin-inline: 8px;
 }
 
 .runStepChevron {
@@ -405,19 +391,14 @@ div.runStep {
   color: var(--text-primary);
 }
 
-.workGroup {
-  overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-}
-
+/* What the agent did, in one quiet line; the steps are behind it. */
 .workGroup > summary {
-  display: grid;
-  min-height: 38px;
-  grid-template-columns: 16px minmax(0, 1fr) 16px;
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 28px;
   align-items: center;
-  gap: 8px;
-  padding: 0 10px;
+  gap: 5px;
   color: var(--text-tertiary);
   cursor: pointer;
   list-style: none;
@@ -427,9 +408,9 @@ div.runStep {
   display: none;
 }
 
-.workGroup > summary:hover {
-  background: var(--surface-hover);
-  color: var(--text-secondary);
+.workGroup > summary:hover,
+.workGroup > summary:hover strong {
+  color: var(--text-primary);
 }
 
 .workGroup > summary > span {
@@ -437,15 +418,14 @@ div.runStep {
   min-width: 0;
   flex-wrap: wrap;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 2px 12px;
+  gap: 2px 10px;
 }
 
 .workGroup > summary strong {
   overflow: hidden;
   color: var(--text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -461,43 +441,38 @@ div.runStep {
   flex-wrap: wrap;
   gap: 2px 10px;
   color: var(--text-tertiary);
-  font: var(--text-2xs) var(--font-ui);
+  font: var(--text-sm) var(--font-ui);
 }
 
 .workTallies > [data-failed="true"] {
   color: var(--danger);
 }
 
-.workGroup > summary > svg:last-child {
+.workGroup > summary > svg {
+  flex: 0 0 auto;
   transition: transform 150ms ease;
 }
 
-.workGroup[open] > summary > svg:last-child {
-  transform: rotate(180deg);
+.workGroup[open] > summary > svg {
+  transform: rotate(90deg);
 }
 
 .workGroupItems {
   position: relative;
   display: grid;
-  gap: 2px;
-  padding: 5px 9px 8px 32px;
-  border-top: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--surface-canvas) 64%, transparent);
+  gap: 1px;
+  margin: 2px 0 8px 5px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-subtle);
 }
 
 /* A Goal's outcome closes the Turn that decided it. */
 .goalOutcome {
   margin-top: 18px;
-  padding: 14px 16px;
-  border: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--success);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--success-soft) 55%, var(--surface-raised));
-}
-
-.goalOutcome[data-status="blocked"] {
-  border-left-color: var(--attention);
-  background: color-mix(in srgb, var(--attention-soft) 55%, var(--surface-raised));
+  padding: 13px 15px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
 }
 
 .workGroupAll {
@@ -507,97 +482,42 @@ div.runStep {
   border-radius: var(--radius-xs);
 }
 
-.workGroupItems::before {
-  position: absolute;
-  top: 14px;
-  bottom: 14px;
-  left: 19px;
-  width: 1px;
-  background: var(--border-subtle);
-  content: "";
-}
-
-.workGroupItems .runStep::before {
-  left: -16px;
-}
-
 .runApproval {
-  position: relative;
-  margin: 6px 9px 9px 0;
-  padding: 13px 14px;
-  border: 1px solid color-mix(in srgb, var(--attention) 34%, var(--border-subtle));
-  border-radius: var(--radius-sm);
-  background: var(--attention-soft);
-}
-
-.runApproval::before {
-  position: absolute;
-  top: 14px;
-  left: -10px;
-  width: 5px;
-  height: 5px;
-  border: 2px solid var(--surface-canvas);
-  border-radius: 50%;
-  background: var(--attention);
-  content: "";
-}
-
-.runApproval[data-pending="false"] {
-  padding-block: 8px;
-  border-color: var(--border-subtle);
-  background: transparent;
-}
-
-.runApproval[data-pending="false"]::before {
-  background: var(--success);
-}
-
-.runApproval[data-status="denied"]::before,
-.runApproval[data-status="cancelled"]::before {
-  background: var(--danger);
-}
-
-.runApprovalHeading {
   display: flex;
-  align-items: flex-start;
+  min-height: 30px;
+  align-items: center;
   gap: 8px;
-  color: var(--attention);
+  padding: 4px 8px;
+  color: var(--danger);
 }
 
-.runApproval[data-pending="false"] .runApprovalHeading {
+.runApproval[data-allowed="true"] {
   color: var(--success);
 }
 
-.runApprovalHeading > span {
-  display: grid;
-  gap: 2px;
-}
-
-.runApprovalHeading strong {
-  color: var(--text-primary);
-  font-size: var(--text-xs);
-}
-
-.runApprovalHeading small {
+.runApproval strong {
   color: var(--text-secondary);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+}
+
+.runApproval small {
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-ui);
 }
 
 .runError {
-  margin: 7px 7px 7px 0;
-  padding: 1px 0 1px 10px;
-  border-left: 2px solid var(--danger);
+  margin: 7px 0;
   color: var(--danger);
-  font-size: var(--text-xs);
-  line-height: 1.55;
+  font-size: var(--text-sm);
+  line-height: 1.6;
 }
 
 .runActions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  margin: 7px 7px 0 0;
+  gap: 2px;
+  margin: 6px 0 0 -9px;
 }
 
 .runActions button {
@@ -608,7 +528,7 @@ div.runStep {
   padding: 0 9px;
   border-radius: var(--radius-xs);
   color: var(--text-tertiary);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
 }
 
 .runActions button:hover:not(:disabled) {
@@ -640,7 +560,7 @@ div.runStep {
   min-width: 0;
   max-width: 100%;
   color: var(--text-primary);
-  font-size: var(--text-lg);
+  font-size: var(--text-base);
   line-height: 1.72;
   overflow-wrap: anywhere;
 }
@@ -702,44 +622,32 @@ div.runStep {
   border: 0;
 }
 
+/* The greeting shows once App knows the Session is new (data-fresh), not
+   while an older one is still loading. */
 .empty {
+  display: none;
+}
+
+:global([data-fresh="true"]) .empty {
   display: grid;
-  width: min(700px, 100%);
   min-height: 100%;
-  align-content: center;
-  justify-items: start;
-  margin: 0 auto;
-  padding: 72px 38px calc(var(--composer-clearance, 160px) + 42px);
-  text-align: left;
+  align-content: end;
+  justify-items: center;
+  gap: 16px;
+  padding: 24px 24px 26px;
+  text-align: center;
 }
 
 .empty h2 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: var(--text-2xl);
+  font-size: 1.857rem;
   font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-display);
-  line-height: 1.2;
-}
-
-.empty > p {
-  max-width: 520px;
-  margin: 10px 0 8px;
-  color: var(--text-secondary);
-  font-size: var(--text-base);
-  line-height: 1.68;
-}
-
-.empty small {
-  color: var(--text-tertiary);
-  font: var(--text-xs) var(--font-ui);
+  letter-spacing: var(--tracking-tight);
+  line-height: 1.25;
 }
 
 @media (max-width: 680px) {
-  .conversation {
-    padding-inline: 16px;
-  }
-
   .userBubble {
     max-width: 94%;
   }
@@ -755,8 +663,15 @@ div.runStep {
     transition: none;
   }
 
-  .streamingCursor {
+  .streamingCursor,
+  .runStatus[data-status="running"]::before {
     animation: none;
+  }
+}
+
+@keyframes status-turn {
+  to {
+    transform: rotate(1turn);
   }
 }
 

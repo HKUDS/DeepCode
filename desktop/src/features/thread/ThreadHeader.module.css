@@ -1,30 +1,43 @@
 .header {
   position: relative;
+  /* Its menu opens over the conversation. */
+  z-index: 14;
   display: flex;
-  min-height: 58px;
+  min-height: 46px;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 8px 14px 8px 24px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 78%, transparent);
-  background: var(--surface-overlay);
-  backdrop-filter: blur(22px);
+  gap: 12px;
+  padding: 0 10px 0 16px;
+}
+
+/* No Session yet: the page's own heading says it, this one is for a screen
+   reader. */
+.header[data-empty] .identity {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.header[data-empty] .actions {
+  margin-left: auto;
 }
 
 .identity {
-  display: grid;
+  display: flex;
   min-width: 0;
-  gap: 2px;
+  align-items: center;
+  font-size: var(--text-sm);
 }
 
 .breadcrumb {
   display: flex;
   min-width: 0;
+  flex: 0 1 auto;
   align-items: center;
-  gap: 7px;
   overflow: hidden;
   color: var(--text-tertiary);
-  font: var(--text-2xs) var(--font-ui);
   white-space: nowrap;
 }
 
@@ -33,114 +46,144 @@
   text-overflow: ellipsis;
 }
 
-.titleRow {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 10px;
+.breadcrumb i {
+  padding: 0 6px;
+  font-style: normal;
 }
 
-.titleRow h1 {
+.identity h1 {
   min-width: 0;
+  flex: 0 1 auto;
   margin: 0;
   overflow: hidden;
   color: var(--text-primary);
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
+  font-size: inherit;
   font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-display);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.beacon {
-  width: 9px;
-  height: 9px;
+.menuRoot {
+  position: relative;
   flex: 0 0 auto;
-  border: 1.5px solid var(--success);
-  border-radius: 50%;
 }
 
-.beacon[data-status="running"],
-.beacon[data-status="starting"] {
-  border-color: var(--signal);
-  background: var(--signal);
-  box-shadow: 0 0 0 4px var(--signal-soft);
+.menuButton {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  margin-left: 2px;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  color: var(--text-tertiary);
 }
 
-.beacon[data-status="waiting"] {
-  border-color: var(--attention);
-  background: var(--attention);
+.menuButton:hover,
+.menuButton[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
-.beacon[data-status="failed"],
-.beacon[data-status="crashed"],
-.beacon[data-status="stopped"] {
-  border-color: var(--danger);
-  background: var(--danger);
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  display: grid;
+  min-width: 212px;
+  padding: 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-menu);
+}
+
+.menu > button,
+.menu > p {
+  display: flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  padding: 0 9px;
+  border-radius: var(--radius-xs);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  text-align: left;
+}
+
+.menu > button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.menu > button > svg {
+  color: var(--text-secondary);
+}
+
+.menu > p {
+  color: var(--text-tertiary);
 }
 
 .actions {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
-.actions button,
-.trustState,
-.unavailableState {
+.unavailableState,
+.attentionAction {
   display: inline-flex;
-  min-height: 30px;
+  min-height: 28px;
   align-items: center;
   gap: 6px;
-  padding: 0 9px;
+  padding: 0 10px;
   border-radius: var(--radius-xs);
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
 }
 
-.actions button:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-/* A status next to the buttons, set off by a thin rule after it. */
-.trustState {
-  margin-right: 6px;
-  padding-right: 12px;
-  border-right: 1px solid var(--border-subtle);
-  border-radius: 0;
-  color: var(--success);
-}
-
-.unavailableState {
-  color: var(--text-tertiary);
-}
-
-.actions .attentionAction {
+.attentionAction {
   background: var(--attention-soft);
   color: var(--attention);
 }
 
-.actions .reviewAction[data-active="true"] {
-  background: var(--signal-soft);
-  color: var(--signal-strong);
+.attentionAction:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--attention) 16%, var(--attention-soft));
 }
 
-@media (max-width: 820px) {
-  .header {
-    padding-inline: 16px;
-  }
+.reviewAction {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+}
 
-  .actions button:not(.reviewAction),
-  .trustState,
-  .unavailableState {
-    display: none;
-  }
+.reviewAction:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
 
-  .reviewAction {
-    font-size: 0;
+.reviewAction[data-active="true"] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+}
+
+/* The menu button sits over the start of this row. */
+:global([data-layout="narrow"]) .header {
+  padding-left: 50px;
+}
+
+:global([data-layout="narrow"]) .breadcrumb {
+  display: none;
+}
+
+@media (max-width: 480px) {
+  .menu {
+    position: fixed;
+    top: 46px;
+    left: 10px;
   }
 }

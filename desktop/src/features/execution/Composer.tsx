@@ -4,9 +4,10 @@ import {
   ChevronDown,
   Mic,
   Paperclip,
-  ShieldCheck,
+  Plus,
   Sparkles,
   Square,
+  Target,
   X,
 } from "lucide-react";
 import {
@@ -42,11 +43,11 @@ import {
   turnExecutionAccessState,
 } from "../../app/accessPreset";
 import type { ClientRuntime } from "../../rpc/contracts";
-import type { TranscriptMode } from "../thread/transcriptMode";
+import { Dialog } from "../../components/Dialog";
 import { PresetPicker } from "../presets/PresetPicker";
 import { usePresetCatalog } from "../presets/usePresetCatalog";
 import { useSkillCatalog } from "../skills/useSkillCatalog";
-import { GoalRail } from "../goal/GoalRail";
+import { GoalRail, type GoalRailHandle } from "../goal/GoalRail";
 import { skillOriginLabel } from "../extensions/skillPresentation";
 import {
   matchingCommands,
@@ -58,7 +59,6 @@ import { attachmentErrorText } from "./attachmentErrorText";
 import { useDictation } from "./useDictation";
 import { usePromptDraft } from "./usePromptDraft";
 import { ModelPicker } from "./ModelPicker";
-import { TranscriptModePicker } from "./TranscriptModePicker";
 
 interface ComposerProps {
   editable: boolean;
@@ -77,8 +77,6 @@ interface ComposerProps {
   goalReviews?: readonly GoalReview[];
   goalTurns: readonly Turn[];
   disabledReason: string | null;
-  transcriptMode: TranscriptMode;
-  onTranscriptModeChange(mode: TranscriptMode): void;
   onModelChange(
     connectionId: string | null,
     model: string | null,
@@ -128,8 +126,6 @@ export function Composer({
   goalReviews,
   goalTurns,
   disabledReason,
-  transcriptMode,
-  onTranscriptModeChange,
   onModelChange,
   onAccessPresetChange,
   onSetGoal,
@@ -173,6 +169,10 @@ export function Composer({
   const [contextError, setContextError] = useState<string | null>(null);
   const [commandError, setCommandError] = useState<string | null>(null);
   const [skillPickerOpen, setSkillPickerOpen] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addRef = useRef<HTMLDivElement | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement | null>(null);
+  const goalRailRef = useRef<GoalRailHandle | null>(null);
   const [skillQuery, setSkillQuery] = useState("");
   const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>(() =>
     initialLaunch?.skillIds ?? [],
@@ -229,6 +229,12 @@ export function Composer({
     : new Set(queuedAccessStates).size === 1
       ? queuedAccessStates[0]
       : "mixed";
+  // What the work already sent runs with, shown when the next message would
+  // run with something else.
+  const frozenAccessDiffers = [
+    ...(executingTurn ? [executingAccessState] : []),
+    ...queuedAccessStates,
+  ].some((state) => state !== effectiveProductAccess);
 
   useEffect(() => {
     const textarea = textareaRef.current;
@@ -321,12 +327,13 @@ export function Composer({
     );
     const delivery = await onSend(executionPrompt, selectedIds);
     if (!delivery) return;
+    // A Turn that started shows itself in the conversation.
     setDeliveryNotice(
       delivery === "steered"
         ? t("composer.notice.steered", "Update delivered to the active Turn.")
         : delivery === "queued"
           ? t("composer.notice.queued", "Queued for the next Turn.")
-          : t("composer.notice.started", "Started a new Turn."),
+          : null,
     );
     setPrompt("");
     clearAttachments();
@@ -359,6 +366,9 @@ export function Composer({
     setSkillPickerOpen(false);
   };
   const commandSuggestions = matchingCommands(prompt);
+  // Under the box only when there is something to say.
+  const status =
+    commandError ?? contextError ?? dictation.error ?? deliveryNotice;
   const dictationStatus = dictation.recording
     ? t("composer.dictation.recording", "Recording {{seconds}}s · stop to transcribe", {
         seconds: dictation.elapsedSeconds,
@@ -435,6 +445,8 @@ export function Composer({
   return (
     <footer className={styles.region} ref={regionRef}>
       <GoalRail
+        ref={goalRailRef}
+        openerRef={addButtonRef}
         goal={goal}
         outcome={goalOutcome}
         reviews={goalReviews}
@@ -636,7 +648,7 @@ export function Composer({
             ))}
           </div>
         ) : null}
-        {executingTurn || queuedTurns.length ? (
+        {frozenAccessDiffers ? (
           <div
             className={styles.accessStatusRail}
             aria-label={t("composer.access.frozen", "Frozen Turn access")}
@@ -687,94 +699,74 @@ export function Composer({
         ) : null}
         <div className={styles.toolbar}>
           <div className={styles.context}>
-            <button
-              className={styles.attachButton}
-              type="button"
-              onClick={() => void pickContextFiles()}
-              disabled={!editable || busy}
-              aria-label={t("composer.attach", "Attach workspace files")}
-              title={t("composer.attach", "Attach workspace files")}
-            >
-              <Paperclip size={14} />
-            </button>
-            <button
-              className={styles.skillButton}
-              type="button"
-              onClick={() => setSkillPickerOpen((open) => !open)}
-              disabled={
-                !editable || busy || active || !skillCatalog.activeSkills.length
-              }
-              aria-expanded={skillPickerOpen}
-              aria-label={t("composer.skills.open", "Select Skills for this turn")}
-              title={
-                skillCatalog.activeSkills.length
-                  ? t("composer.skills.open", "Select Skills for this turn")
-                  : t("composer.skills.none", "No selectable Skills")
-              }
-            >
-              <Sparkles size={14} />
-              {selectedSkills.length ? <b>{selectedSkills.length}</b> : null}
-            </button>
-            {dictation.available ? (
+            <div className={styles.add} ref={addRef}>
               <button
-                className={styles.dictationButton}
-                data-recording={dictation.recording}
+                ref={addButtonRef}
+                className={styles.iconButton}
                 type="button"
-                onClick={dictation.toggle}
-                disabled={
-                  dictation.transcribing || (!editable && !dictation.recording)
-                }
-                aria-pressed={dictation.recording}
-                aria-label={
-                  dictation.recording
-                    ? t("composer.dictation.stop", "Stop and transcribe")
-                    : t("composer.dictation.start", "Start voice input")
-                }
-                title={
-                  dictation.recording
-                    ? t("composer.dictation.stop", "Stop and transcribe")
-                    : t("composer.dictation.start", "Start voice input")
-                }
+                onClick={() => setAddMenuOpen((open) => !open)}
+                disabled={!editable || busy}
+                aria-expanded={addMenuOpen}
+                aria-haspopup="dialog"
+                aria-label={t("composer.add", "Add files, Skills or a Goal")}
+                title={t("composer.add", "Add files, Skills or a Goal")}
               >
-                {dictation.recording ? <Square size={12} /> : <Mic size={14} />}
+                <Plus size={18} strokeWidth={1.7} />
               </button>
-            ) : null}
-            {dictation.recording ? (
-              <button
-                className={styles.dictationCancel}
-                type="button"
-                onClick={dictation.cancel}
-                aria-label={t("composer.dictation.cancel", "Discard recording")}
-                title={t("composer.dictation.cancel", "Discard recording")}
-              >
-                <X size={12} />
-              </button>
-            ) : null}
-            <span title={thread?.workspacePath ?? project?.canonicalPath}>
-              {thread?.mode === "paper"
-                ? "Paper2Code"
-                : t("composer.local", "Local")}
-            </span>
-            <ModelPicker
-              runtime={runtime}
-              project={project}
-              thread={thread}
-              settings={settings}
-              disabled={busy}
-              onChange={onModelChange}
-            />
-            <PresetPicker
-              entries={presetCatalog.entries}
-              current={presetCatalog.current}
-              locked={conversationStarted}
-              busy={busy || presetCatalog.busy}
-              error={presetCatalog.error}
-              onSelect={(presetId) => void presetCatalog.select(presetId)}
-            />
-            <TranscriptModePicker
-              mode={transcriptMode}
-              onChange={onTranscriptModeChange}
-            />
+              {addMenuOpen ? (
+                <Dialog
+                  className={styles.addMenu}
+                  data-popover=""
+                  label={t("composer.add", "Add files, Skills or a Goal")}
+                  dismissOnPressOutside={addRef}
+                  onClose={() => setAddMenuOpen(false)}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      void pickContextFiles();
+                    }}
+                  >
+                    <Paperclip size={16} />
+                    {t("composer.attach", "Attach workspace files")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      setSkillPickerOpen(true);
+                    }}
+                    disabled={active || !skillCatalog.activeSkills.length}
+                    title={
+                      skillCatalog.activeSkills.length
+                        ? undefined
+                        : t("composer.skills.none", "No selectable Skills")
+                    }
+                  >
+                    <Sparkles size={16} />
+                    {t("composer.skills.open", "Select Skills for this turn")}
+                  </button>
+                  {goal ? null : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        goalRailRef.current?.openEditor();
+                      }}
+                      disabled={!canExecute}
+                      title={t(
+                        "goal.setGoalHint",
+                        "Keep a durable outcome across ordinary Turns",
+                      )}
+                    >
+                      <Target size={16} />
+                      {t("goal.setGoal", "Set a Goal")}
+                    </button>
+                  )}
+                </Dialog>
+              ) : null}
+            </div>
             <label
               className={styles.selector}
               data-access={effectiveProductAccess ?? "inherit"}
@@ -787,7 +779,6 @@ export function Composer({
                   : t("composer.access.newTitle", "Tool access for new submissions")
               }
             >
-              <ShieldCheck size={13} />
               <select
                 aria-label={t("composer.access.newLabel", "New submissions access")}
                 value={accessPresetOverride ?? ""}
@@ -812,7 +803,63 @@ export function Composer({
               </select>
               <ChevronDown size={12} aria-hidden="true" />
             </label>
+            {/* Chosen before the first message and fixed after it; from then on
+                only a Session that is not the default one needs to say so. */}
+            {!conversationStarted || presetCatalog.current ? (
+              <PresetPicker
+                entries={presetCatalog.entries}
+                current={presetCatalog.current}
+                locked={conversationStarted}
+                busy={busy || presetCatalog.busy}
+                error={presetCatalog.error}
+                onSelect={(presetId) => void presetCatalog.select(presetId)}
+              />
+            ) : null}
           </div>
+          <div className={styles.run}>
+            <ModelPicker
+              runtime={runtime}
+              project={project}
+              thread={thread}
+              settings={settings}
+              disabled={busy}
+              onChange={onModelChange}
+            />
+            {dictation.available ? (
+              <button
+                className={styles.dictationButton}
+                data-recording={dictation.recording}
+                type="button"
+                onClick={dictation.toggle}
+                disabled={
+                  dictation.transcribing || (!editable && !dictation.recording)
+                }
+                aria-pressed={dictation.recording}
+                aria-label={
+                  dictation.recording
+                    ? t("composer.dictation.stop", "Stop and transcribe")
+                    : t("composer.dictation.start", "Start voice input")
+                }
+                title={
+                  dictation.recording
+                    ? t("composer.dictation.stop", "Stop and transcribe")
+                    : t("composer.dictation.start", "Start voice input")
+                }
+              >
+                {dictation.recording ? <Square size={12} /> : <Mic size={16} strokeWidth={1.7} />}
+              </button>
+            ) : null}
+            {dictation.recording ? (
+              <button
+                className={styles.dictationCancel}
+                type="button"
+                onClick={dictation.cancel}
+                aria-label={t("composer.dictation.cancel", "Discard recording")}
+                title={t("composer.dictation.cancel", "Discard recording")}
+              >
+                <X size={12} />
+              </button>
+            ) : null}
           {active ? (
             <div className={styles.activeActions}>
               <button
@@ -836,9 +883,9 @@ export function Composer({
                 type="button"
                 onClick={onInterrupt}
                 aria-label={t("composer.stopTurn", "Stop turn")}
+                title={t("composer.stopTurn", "Stop turn")}
               >
-                <Square size={14} fill="currentColor" />
-                {t("composer.stop", "Stop")}
+                <Square size={11} fill="currentColor" />
               </button>
             </div>
           ) : (
@@ -849,31 +896,24 @@ export function Composer({
               disabled={!canExecute || busy || !prompt.trim()}
               aria-label={t("composer.runTurn", "Run turn")}
             >
-              <ArrowUp size={18} strokeWidth={2.2} />
+              <ArrowUp size={17} strokeWidth={2.1} />
             </button>
           )}
+          </div>
         </div>
       </div>
-      <p className={styles.hint}>
-        {commandError ??
-          contextError ??
-          dictation.error ??
-          deliveryNotice ??
-          dictationStatus ??
-          disabledReason ??
-          t(
-            "composer.hint.sensitive",
-            "DeepCode may ask before sensitive tools run.",
-          )}
-        <span>
-          {active
-            ? busyEnter === "queue"
-              ? t("composer.hint.queueSteer", "↵ queue · ⌘↵ steer")
-              : t("composer.hint.steerQueue", "↵ steer · ⌘↵ queue")
-            : t("composer.hint.send", "↵ send")}{" "}
-          · {t("composer.hint.newline", "⇧↵ newline")}
-        </span>
-      </p>
+      {status || dictationStatus || disabledReason || active ? (
+        <p className={styles.hint}>
+          {status ?? dictationStatus ?? disabledReason}
+          {active && prompt ? (
+            <span>
+              {busyEnter === "queue"
+                ? t("composer.hint.queueSteer", "↵ queue · ⌘↵ steer")
+                : t("composer.hint.steerQueue", "↵ steer · ⌘↵ queue")}
+            </span>
+          ) : null}
+        </p>
+      ) : null}
     </footer>
   );
 }

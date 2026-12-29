@@ -1,24 +1,26 @@
 import {
-  Files,
+  ChevronDown,
   FolderX,
   GitFork,
   PanelRight,
-  PanelRightClose,
   ScrollText,
   ShieldCheck,
   ShieldAlert,
 } from "lucide-react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { isRecoveredHistoryProject } from "../../app/projectPresentation";
 import type { Project, Thread } from "../../generated/app-server";
-import type { SidecarStatus } from "../../rpc/contracts";
+import { sessionTitle } from "../../app/sessionTitle";
+import { Dialog } from "../../components/Dialog";
+import { TranscriptModePicker } from "../execution/TranscriptModePicker";
+import type { TranscriptMode } from "./transcriptMode";
 import styles from "./ThreadHeader.module.css";
 
 interface ThreadHeaderProps {
   project: Project | null;
   thread: Thread | null;
-  runtime: SidecarStatus;
   busy: boolean;
   inspectorOpen: boolean;
   hasActiveWork: boolean;
@@ -26,6 +28,8 @@ interface ThreadHeaderProps {
   onForkThread(): void;
   onCreatePaperThread(): void;
   onToggleInspector(): void;
+  transcriptMode: TranscriptMode;
+  onTranscriptModeChange(mode: TranscriptMode): void;
   /** Focus returns here when the floating review panel closes. */
   reviewButtonId?: string;
 }
@@ -41,7 +45,6 @@ function workspaceLabel(thread: Thread | null, project: Project | null, t: (key:
 export function ThreadHeader({
   project,
   thread,
-  runtime,
   busy,
   inspectorOpen,
   hasActiveWork,
@@ -49,17 +52,28 @@ export function ThreadHeader({
   onForkThread,
   onCreatePaperThread,
   onToggleInspector,
+  transcriptMode,
+  onTranscriptModeChange,
   reviewButtonId,
 }: ThreadHeaderProps) {
   const { t } = useTranslation();
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const recoveredHistory = isRecoveredHistoryProject(project);
-  const title = thread?.title ?? t("thread.startThread", "Start a local coding Session");
+  const title = thread
+    ? sessionTitle(thread.title, t)
+    : t("thread.startThread", "Start a local coding Session");
   const root = recoveredHistory
     ? t("thread.previousSessions", "Previous Sessions")
     : (project?.displayName ?? "DeepCode");
   const workspace = thread ? workspaceLabel(thread, project, t) : null;
+  const trusted = project?.trustState === "trusted" && !recoveredHistory;
+  const run = (action: () => void) => () => {
+    setMenuOpen(false);
+    action();
+  };
   return (
-    <header className={styles.header}>
+    <header className={styles.header} data-empty={!thread || undefined}>
       <div className={styles.identity}>
         <div className={styles.breadcrumb}>
           <span>{root}</span>
@@ -69,21 +83,73 @@ export function ThreadHeader({
               step when the Session actually sits somewhere else. */}
           {workspace && workspace !== root ? (
             <>
-              <span aria-hidden="true">/</span>
+              <i aria-hidden="true">/</i>
               <span>{workspace}</span>
             </>
           ) : null}
+          <i aria-hidden="true">/</i>
         </div>
-        <div className={styles.titleRow}>
-          <span
-            className={styles.beacon}
-            data-status={thread?.status ?? runtime.phase}
-            aria-hidden="true"
-          />
-          <h1 id="thread-title" title={title}>
-            {title}
-          </h1>
-        </div>
+        <h1 id="thread-title" title={title}>
+          {title}
+        </h1>
+        {thread ? (
+          <div className={styles.menuRoot} ref={menuRef}>
+            <button
+              type="button"
+              className={styles.menuButton}
+              aria-label={t("thread.options", "Session options")}
+              title={t("thread.options", "Session options")}
+              aria-haspopup="dialog"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((open) => !open)}
+            >
+              <ChevronDown size={14} />
+            </button>
+            {menuOpen ? (
+              <Dialog
+                className={styles.menu}
+                label={t("thread.options", "Session options")}
+                dismissOnPressOutside={menuRef}
+                onClose={() => setMenuOpen(false)}
+              >
+                {trusted ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={run(onForkThread)}
+                      disabled={busy || hasActiveWork}
+                      title={t("thread.forkTooltip", "Fork into an isolated worktree")}
+                    >
+                      <GitFork size={16} />
+                      {t("thread.fork", "Fork")}
+                    </button>
+                    {thread.mode !== "paper" ? (
+                      <button
+                        type="button"
+                        onClick={run(onCreatePaperThread)}
+                        disabled={busy || hasActiveWork}
+                        title={t("thread.paperTooltip", "Create a Paper2Code Session")}
+                      >
+                        <ScrollText size={16} />
+                        {t("thread.paper", "Paper")}
+                      </button>
+                    ) : null}
+                  </>
+                ) : null}
+                <TranscriptModePicker
+                  mode={transcriptMode}
+                  onChange={onTranscriptModeChange}
+                />
+                {trusted ? (
+                  <p title={t("thread.trustedTooltip", "Execution is allowed in this folder")}>
+                    <ShieldCheck size={16} />
+                    {t("thread.trusted", "Trusted")}
+                  </p>
+                ) : null}
+              </Dialog>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className={styles.actions}>
@@ -105,36 +171,6 @@ export function ThreadHeader({
             <ShieldAlert size={16} />
             {t("thread.trustFolder", "Trust folder")}
           </button>
-        ) : project ? (
-          <span className={styles.trustState} title={t("thread.trustedTooltip", "Execution is allowed in this folder")}>
-            <ShieldCheck size={14} />
-            {t("thread.trusted", "Trusted")}
-          </span>
-        ) : null}
-
-        {thread && project?.trustState === "trusted" && !recoveredHistory ? (
-          <>
-            {thread.mode !== "paper" ? (
-              <button
-                type="button"
-                onClick={onCreatePaperThread}
-                disabled={busy || hasActiveWork}
-                title={t("thread.paperTooltip", "Create a Paper2Code Session")}
-              >
-                <ScrollText size={16} />
-                {t("thread.paper", "Paper")}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={onForkThread}
-              disabled={busy || hasActiveWork}
-              title={t("thread.forkTooltip", "Fork into an isolated worktree")}
-            >
-              <GitFork size={16} />
-              {t("thread.fork", "Fork")}
-            </button>
-          </>
         ) : null}
 
         {thread ? (
@@ -145,11 +181,10 @@ export function ThreadHeader({
             data-active={inspectorOpen}
             onClick={onToggleInspector}
             aria-pressed={inspectorOpen}
+            aria-label={t("thread.review", "Review")}
             title={inspectorOpen ? t("thread.closeReview", "Close review panel") : t("thread.openReview", "Open review panel")}
           >
-            <Files size={16} />
-            {t("thread.review", "Review")}
-            {inspectorOpen ? <PanelRightClose size={14} /> : <PanelRight size={14} />}
+            <PanelRight size={17} strokeWidth={1.7} />
           </button>
         ) : null}
       </div>

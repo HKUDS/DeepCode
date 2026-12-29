@@ -9,7 +9,15 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useId, useMemo, useRef, useState } from "react";
+import {
+  useId,
+  useImperativeHandle,
+  useMemo,
+  useState,
+  type Ref,
+  type RefObject,
+} from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { Dialog } from "../../components/Dialog";
@@ -36,7 +44,15 @@ import {
 } from "./GoalChecksView";
 import styles from "./GoalRail.module.css";
 
+/** Lets the message box's menu open the editor for a new Goal. */
+export interface GoalRailHandle {
+  openEditor(): void;
+}
+
 interface GoalRailProps {
+  ref?: Ref<GoalRailHandle>;
+  /** Where focus goes when the editor opened from there closes. */
+  openerRef?: RefObject<HTMLButtonElement | null>;
   goal: Goal | null;
   outcome: GoalOutcome | null;
   /** Completion checks of this Goal, oldest first. */
@@ -58,6 +74,8 @@ interface GoalRailProps {
 const MAX_GOAL_SKILLS = 8;
 
 export function GoalRail({
+  ref,
+  openerRef,
   goal,
   outcome,
   reviews = [],
@@ -76,9 +94,6 @@ export function GoalRail({
 }: GoalRailProps) {
   const [editorOpen, setEditorOpen] = useState(false);
   const editorTitleId = useId();
-  // With no Goal the editor replaces this button, so its opener is gone by
-  // the time it closes; focus goes back to the button drawn in its place.
-  const emptyRailRef = useRef<HTMLButtonElement | null>(null);
   const [resumeAfterSave, setResumeAfterSave] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [objective, setObjective] = useState("");
@@ -117,6 +132,7 @@ export function GoalRail({
     setSkillIds(goal ? [...goal.skillIds] : []);
     setEditorOpen(true);
   };
+  useImperativeHandle(ref, () => ({ openEditor: () => openEditor() }));
 
   const submit = async () => {
     const cleanObjective = objective.trim();
@@ -154,30 +170,14 @@ export function GoalRail({
     setExpanded(false);
   };
 
-  if (!goal && !editorOpen) {
-    return (
-      <button
-        ref={emptyRailRef}
-        className={styles.emptyRail}
-        type="button"
-        onClick={() => openEditor()}
-        disabled={!enabled || busy}
-      >
-        <Target size={14} />
-        <span>{t("goal.setGoal", "Set a Goal")}</span>
-        <small>{t("goal.setGoalHint", "Keep a durable outcome across ordinary Turns")}</small>
-      </button>
-    );
-  }
-
   return (
-    <section
-      className={styles.rail}
-      data-status={presentation?.status ?? "draft"}
-      aria-label={t("goal.sessionGoal", "Session Goal")}
-    >
+    <>
       {goal ? (
-        <>
+        <section
+          className={styles.rail}
+          data-status={presentation?.status}
+          aria-label={t("goal.sessionGoal", "Session Goal")}
+        >
           <button
             className={styles.summary}
             type="button"
@@ -379,16 +379,19 @@ export function GoalRail({
               </button>
             </div>
           ) : null}
-        </>
+        </section>
       ) : null}
 
-      {editorOpen ? (
+      {/* Over the page, not in the message box's own layer. */}
+      {editorOpen ? createPortal(
         <Dialog
+          backdropClassName={styles.backdrop}
           as="form"
           className={styles.editor}
           labelledBy={editorTitleId}
           busy={busy}
-          returnFocus={emptyRailRef}
+          // The menu item that opened a new Goal is gone by now.
+          returnFocus={goal ? undefined : openerRef}
           onClose={() => setEditorOpen(false)}
           onSubmit={(event) => {
             event.preventDefault();
@@ -494,9 +497,10 @@ export function GoalRail({
               {goal ? (resumeAfterSave ? t("goal.saveResume", "Save & resume") : t("goal.saveGoal", "Save Goal")) : t("goal.startGoal", "Start Goal")}
             </button>
           </footer>
-        </Dialog>
+        </Dialog>,
+        document.body,
       ) : null}
-    </section>
+    </>
   );
 }
 

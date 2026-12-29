@@ -30,3 +30,9 @@ export function readableCommand(command: string, folder: string | null): string 
   const rest = command.slice(match[0].length);
   return rest.trim() ? rest : command;
 }
+
+/** A path as people read it: inside the Session's folder, from there on. */
+export function pathInFolder(path: string, folder: string | null): string {
+  const root = folder ? `${withoutTrailingSlash(folder)}/` : null;
+  return root && path.startsWith(root) ? path.slice(root.length) : path;
+}
