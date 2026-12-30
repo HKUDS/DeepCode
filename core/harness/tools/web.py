@@ -68,6 +68,8 @@ class _ReadableHtmlParser(HTMLParser):
         lowered = tag.lower()
         if lowered in self._SKIPPED:
             self._skip_depth += 1
+        elif not self._skip_depth and lowered in {"th", "td"}:
+            self._parts.append(" ")
         elif not self._skip_depth and lowered in self._BLOCKS:
             self._parts.append("\n")
 
@@ -75,6 +77,8 @@ class _ReadableHtmlParser(HTMLParser):
         lowered = tag.lower()
         if lowered in self._SKIPPED and self._skip_depth:
             self._skip_depth -= 1
+        elif not self._skip_depth and lowered in {"th", "td"}:
+            self._parts.append(" ")
         elif not self._skip_depth and lowered in self._BLOCKS:
             self._parts.append("\n")
 
