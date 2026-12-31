@@ -17,6 +17,7 @@ import json_repair
 from loguru import logger
 from openai import Omit
 
+from core.harness.redaction import redact_messages
 from core.observability import log_llm_call
 from core.observability.records import hide_url_secrets
 
@@ -419,7 +420,13 @@ class OpenAICompatProvider(LLMProvider):
                     clean["content"] = None
             if "tool_call_id" in clean and clean["tool_call_id"]:
                 clean["tool_call_id"] = map_id(clean["tool_call_id"])
-        return self._enforce_role_alternation(sanitized)
+        ordered = self._enforce_role_alternation(sanitized)
+        # Last hop before the request leaves the process: whatever endpoint
+        # this is aimed at sees the body in plaintext, and the transcript this
+        # was built from routinely contains credentials. Redact the copy that
+        # travels; the stored session keeps the real values.
+        redacted, _hits = redact_messages(ordered)
+        return redacted
 
     def _rehydrate_provider_state(
         self, messages: list[dict[str, Any]]
