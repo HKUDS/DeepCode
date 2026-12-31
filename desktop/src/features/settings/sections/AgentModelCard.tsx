@@ -1,12 +1,11 @@
 /**
  * Default agent model + advanced phase routing — the config-file half of the
- * Models section. Extracted from the old SettingsPage unchanged in behavior:
- * writes `agents.defaults/planning/implementation` through `settings/update`
- * and verifies through `provider/test`.
+ * Models section. Writes the edited fields of
+ * `agents.defaults/planning/implementation` through `settings/update` and
+ * verifies through `provider/test`.
  */
 
-import { FlaskConical } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -16,20 +15,14 @@ import type {
   ProviderTestResult,
   SettingsSnapshot,
 } from "../../../generated/app-server";
+import { useUnsavedEdits } from "../../../app/useUnsavedEdits";
 import { ConnectionVerification } from "../ConnectionVerification";
-import type { ConnectionCatalogController } from "../useConnectionCatalog";
+import {
+  connectionForModel,
+  type ConnectionCatalogController,
+} from "../useConnectionCatalog";
+import { type AgentDraft, agentDraft, agentPatch } from "./agentDraft";
 import styles from "../../management/ManagementWorkspace.module.css";
-
-interface AgentDraft {
-  defaultConnection: string;
-  defaultModel: string;
-  defaultReasoningEffort: string;
-  planningConnection: string;
-  planningModel: string;
-  implementationConnection: string;
-  implementationModel: string;
-  maxTokens: string;
-}
 
 interface AgentModelCardProps {
   settings: SettingsSnapshot | null;
@@ -37,42 +30,8 @@ interface AgentModelCardProps {
   scope: ConfigScope;
   connections: ConnectionCatalogController;
   onUpdate(patch: JsonObject, scope: ConfigScope): Promise<boolean>;
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-function text(value: unknown, fallback = ""): string {
-  return typeof value === "string" ? value : fallback;
-}
-
-function numberText(value: unknown, fallback: number): string {
-  return typeof value === "number" && Number.isFinite(value)
-    ? String(value)
-    : String(fallback);
-}
-
-function agentDraft(settings: SettingsSnapshot | null): AgentDraft {
-  const agents = record(settings?.agents);
-  const defaults = record(agents.defaults);
-  const planning = record(agents.planning);
-  const implementation = record(agents.implementation);
-  return {
-    defaultConnection: text(
-      defaults.connection,
-      text(defaults.provider) === "auto" ? "" : text(defaults.provider),
-    ),
-    defaultModel: text(defaults.model),
-    defaultReasoningEffort: text(defaults.reasoningEffort),
-    planningConnection: text(planning.connection),
-    planningModel: text(planning.model),
-    implementationConnection: text(implementation.connection),
-    implementationModel: text(implementation.model),
-    maxTokens: numberText(defaults.maxTokens, 8192),
-  };
+  /** Tells the dialog whether closing it would drop typed settings. */
+  onUnsaved(unsaved: boolean): void;
 }
 
 export function AgentModelCard({
@@ -81,79 +40,165 @@ export function AgentModelCard({
   scope,
   connections,
   onUpdate,
+  onUnsaved,
 }: AgentModelCardProps) {
   const { t } = useTranslation();
   const [agentOverrides, setAgentOverrides] = useState<Partial<AgentDraft>>({});
   const [verifyingModel, setVerifyingModel] = useState(false);
-  const [modelVerification, setModelVerification] =
-    useState<ProviderTestResult | null>(null);
+  const [saved, setSaved] = useState(false);
+  // What was checked, and the routes that were set then.
+  const [verified, setVerified] = useState<{
+    routes: string;
+    results: { title: string | null; result: ProviderTestResult }[];
+  } | null>(null);
 
-  const agents = { ...agentDraft(settings), ...agentOverrides };
+  // A project shows what applies in it; the user's settings show their own
+  // values, not the ones the open project puts over them.
+  const stored = agentDraft(
+    scope === "project" ? settings?.agents : settings?.userAgents,
+  );
+  const agents = { ...stored, ...agentOverrides };
+  const edits = Object.fromEntries(
+    Object.entries(agentOverrides).filter(
+      ([name, value]) => value !== stored[name as keyof AgentDraft],
+    ),
+  ) as Partial<AgentDraft>;
+  const unsaved = Object.keys(edits).length > 0;
+  useUnsavedEdits(unsaved, onUnsaved);
   const maxTokens = Number(agents.maxTokens);
   const maxTokensValid =
     /^\d+$/.test(agents.maxTokens.trim()) &&
     Number.isSafeInteger(maxTokens) &&
     maxTokens > 0;
+  const savable = Boolean(agents.defaultModel.trim()) && maxTokensValid;
 
   const models = settings?.models ?? [];
   const connectionOptions = connections.catalog?.connections ?? [];
   const selectableConnections = connectionOptions.filter(
     (connection) =>
       connection.enabled &&
+      connection.configured &&
       (connection.id === agents.defaultConnection ||
-        (connection.configured && (!connection.local || connection.explicit))),
+        !connection.local ||
+        connection.explicit),
   );
-  const verificationConnection = resolveConnectionForModel(
+  const defaultConnection = connectionForModel(
     connectionOptions,
     agents.defaultConnection,
     agents.defaultModel,
   );
 
+  // A stored connection that cannot be picked any more stays visible, so the
+  // row shows what is saved instead of the first option.
+  const connectionChoices = (chosenId: string) => {
+    const known = connectionOptions.find(({ id }) => id === chosenId);
+    return (
+      <>
+        {chosenId && !selectableConnections.some(({ id }) => id === chosenId) ? (
+          <option value={chosenId}>
+            {known
+              ? known.enabled
+                ? // Also a removed one that is named like a template.
+                  known.label + t("composer.model.credentialNeeded", " · credential needed")
+                : t("settings.agentModel.connectionOff", "{{name}} · turned off", {
+                    name: known.label,
+                  })
+              : connections.catalog
+                ? t("settings.agentModel.connectionRemoved", "{{name}} · removed", {
+                    name: chosenId,
+                  })
+                : chosenId}
+          </option>
+        ) : null}
+        {selectableConnections.map((connection) => (
+          <option value={connection.id} key={connection.id}>
+            {connection.label}
+          </option>
+        ))}
+      </>
+    );
+  };
+
   const updateAgents = (patch: Partial<AgentDraft>) => {
     setAgentOverrides((current) => ({ ...current, ...patch }));
-    setModelVerification(null);
+    setVerified(null);
+    setSaved(false);
   };
 
   const saveAgents = async (): Promise<boolean> => {
-    if (!maxTokensValid) return false;
-    const saved = await onUpdate(
-      {
-        agents: {
-          defaults: {
-            connection: agents.defaultConnection || null,
-            provider: "auto",
-            model: agents.defaultModel,
-            reasoningEffort: agents.defaultReasoningEffort || null,
-            maxTokens,
-          },
-          planning: {
-            connection: agents.planningConnection || null,
-            model: agents.planningModel || null,
-          },
-          implementation: {
-            connection: agents.implementationConnection || null,
-            model: agents.implementationModel || null,
-          },
-        },
-      },
-      scope,
-    );
-    if (saved) setAgentOverrides({});
-    return saved;
-  };
-
-  const verifyDefaultModel = async () => {
-    if (!verificationConnection || !agents.defaultModel.trim()) return;
-    setVerifyingModel(true);
-    setModelVerification(null);
-    try {
-      if (!(await saveAgents())) return;
-      setModelVerification(
-        await connections.test(
-          verificationConnection.id,
-          agents.defaultModel.trim(),
+    if (!savable) return false;
+    if (!unsaved) return true;
+    const done = await onUpdate(agentPatch(edits), scope);
+    if (done) {
+      // What was typed while it was being saved is still to be saved.
+      setAgentOverrides((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(
+            ([name, value]) => value !== agents[name as keyof AgentDraft],
+          ),
         ),
       );
+    }
+    setSaved(done);
+    return done;
+  };
+
+  // Every route a Session or a workflow can take, as the service fills it in.
+  const routes = [
+    {
+      route: t("settings.agentModel.routeDefault", "Agent model"),
+      connection: agents.defaultConnection,
+      model: agents.defaultModel.trim(),
+    },
+    {
+      route: t("settings.agentModel.routePlanning", "Planning"),
+      connection: agents.planningConnection || agents.defaultConnection,
+      model: agents.planningModel.trim() || agents.defaultModel.trim(),
+    },
+    {
+      route: t("settings.agentModel.routeImplementation", "Coding & implementation"),
+      connection: agents.implementationConnection || agents.defaultConnection,
+      model: agents.implementationModel.trim() || agents.defaultModel.trim(),
+    },
+  ].filter(
+    (route, index, all) =>
+      all.findIndex(
+        (other) =>
+          other.connection === route.connection && other.model === route.model,
+      ) === index,
+  );
+  const reachable = routes.every(({ connection }) =>
+    connection
+      ? connectionOptions.some(
+          ({ id, enabled, configured }) => id === connection && enabled && configured,
+        )
+      : defaultConnection !== null,
+  );
+
+  // A check says something about the values it was made with, and no others.
+  const shownRoutes = JSON.stringify(routes);
+  const shownRoutesRef = useRef(shownRoutes);
+  useEffect(() => {
+    shownRoutesRef.current = shownRoutes;
+  });
+
+  const verifications =
+    verified && reachable && !unsaved && verified.routes === shownRoutes
+      ? verified.results
+      : [];
+
+  const verifyModels = async () => {
+    setVerifyingModel(true);
+    setVerified(null);
+    try {
+      if (!(await saveAgents())) return;
+      const results: { title: string | null; result: ProviderTestResult }[] = [];
+      for (const { route, connection, model } of routes) {
+        if (shownRoutesRef.current !== shownRoutes) return;
+        const result = await connections.test(connection || null, model);
+        results.push({ title: routes.length > 1 ? route : null, result });
+        setVerified({ routes: shownRoutes, results: [...results] });
+      }
     } catch {
       // The shared connection controller exposes the sanitized product error.
     } finally {
@@ -162,19 +207,15 @@ export function AgentModelCard({
   };
 
   return (
-    <section className={`${styles.formCard} ${styles.fullWidthCard}`}>
-      <header>
-        <div>
-          <h2>{t("settings.agentModel.title", "Agent model")}</h2>
-          <p className={styles.cardDescription}>
-            {t(
-              "settings.agentModel.description",
-              "New Sessions inherit this model. A Session can switch models later without losing its conversation history.",
-            )}
-          </p>
-        </div>
-      </header>
-      {!selectableConnections.length ? (
+    <section className={styles.settingGroup}>
+      <h2>{t("settings.agentModel.title", "Agent model")}</h2>
+      <p className={styles.note}>
+        {t(
+          "settings.agentModel.description",
+          "New Sessions inherit this model. A Session can switch models later without losing its conversation history.",
+        )}
+      </p>
+      {connections.catalog && !selectableConnections.length ? (
         <p className={styles.warningBlock}>
           {t(
             "settings.agentModel.connectFirst",
@@ -197,28 +238,24 @@ export function AgentModelCard({
             <option value="">
               {t("settings.agentModel.chooseAutomatically", "Choose automatically")}
             </option>
-            {selectableConnections.map((connection) => (
-              <option value={connection.id} key={connection.id}>
-                {connection.label}
-              </option>
-            ))}
+            {connectionChoices(agents.defaultConnection)}
           </select>
         </label>
         <ModelField
           label={t("settings.agentModel.model", "Model")}
-          connectionId={verificationConnection?.id ?? ""}
+          connectionId={defaultConnection?.id ?? ""}
           value={agents.defaultModel}
           fallbackModels={models.map((model) => model.id)}
-          listModels={connections.models}
+          connections={connections}
           onChange={(defaultModel) =>
             updateAgents({ defaultModel, defaultReasoningEffort: "" })
           }
         />
         <EffortField
-          connectionId={verificationConnection?.id ?? ""}
+          connectionId={defaultConnection?.id ?? ""}
           modelId={agents.defaultModel}
           value={agents.defaultReasoningEffort}
-          listModels={connections.models}
+          connections={connections}
           onChange={(defaultReasoningEffort) =>
             updateAgents({ defaultReasoningEffort })
           }
@@ -231,11 +268,19 @@ export function AgentModelCard({
             onChange={(event) => updateAgents({ maxTokens: event.target.value })}
             aria-invalid={!maxTokensValid}
           />
+          {maxTokensValid ? null : (
+            <small role="alert">
+              {t(
+                "settings.agentModel.maxTokensInvalid",
+                "Enter a whole number above 0.",
+              )}
+            </small>
+          )}
         </label>
       </div>
       <details className={styles.advancedSettings}>
         <summary>
-          {t("settings.agentModel.advanced", "Advanced phase routing")}
+          {t("settings.agentModel.advanced", "Different models for planning and coding")}
         </summary>
         <p>
           {t(
@@ -258,22 +303,18 @@ export function AgentModelCard({
               <option value="">
                 {t("settings.agentModel.useAgentDefault", "Use Agent default")}
               </option>
-              {selectableConnections.map((connection) => (
-                <option value={connection.id} key={connection.id}>
-                  {connection.label}
-                </option>
-              ))}
+              {connectionChoices(agents.planningConnection)}
             </select>
           </label>
           <ModelField
             label={t("settings.agentModel.planningModel", "Planning model")}
             connectionId={
-              agents.planningConnection || verificationConnection?.id || ""
+              agents.planningConnection || defaultConnection?.id || ""
             }
             value={agents.planningModel}
             fallbackModels={models.map((model) => model.id)}
-            listModels={connections.models}
-            allowEmpty
+            connections={connections}
+            inherited={agents.defaultModel.trim()}
             onChange={(planningModel) => updateAgents({ planningModel })}
           />
           <label>
@@ -293,11 +334,7 @@ export function AgentModelCard({
               <option value="">
                 {t("settings.agentModel.useAgentDefault", "Use Agent default")}
               </option>
-              {selectableConnections.map((connection) => (
-                <option value={connection.id} key={connection.id}>
-                  {connection.label}
-                </option>
-              ))}
+              {connectionChoices(agents.implementationConnection)}
             </select>
           </label>
           <ModelField
@@ -307,24 +344,25 @@ export function AgentModelCard({
             )}
             connectionId={
               agents.implementationConnection ||
-              verificationConnection?.id ||
+              defaultConnection?.id ||
               ""
             }
             value={agents.implementationModel}
             fallbackModels={models.map((model) => model.id)}
-            listModels={connections.models}
-            allowEmpty
+            connections={connections}
+            inherited={agents.defaultModel.trim()}
             onChange={(implementationModel) =>
               updateAgents({ implementationModel })
             }
           />
         </div>
       </details>
-      {modelVerification ? (
-        <div className={styles.verificationBlock}>
-          <ConnectionVerification result={modelVerification} />
+      {verifications.map(({ title, result }, index) => (
+        <div className={styles.verificationBlock} key={index}>
+          {title ? <h3>{title}</h3> : null}
+          <ConnectionVerification result={result} />
         </div>
-      ) : null}
+      ))}
       <footer className={styles.formActions}>
         <span>
           {t(
@@ -332,10 +370,17 @@ export function AgentModelCard({
             "Verification sends only a tiny “reply OK” request. No repository or Session content is included.",
           )}
         </span>
+        <strong role="status">
+          {unsaved
+            ? t("settings.agentModel.unsaved", "Not saved yet")
+            : saved
+              ? t("settings.agentModel.saved", "Saved")
+              : null}
+        </strong>
         <button
           className={styles.secondaryButton}
           type="button"
-          disabled={busy || !agents.defaultModel || !maxTokensValid}
+          disabled={busy || !unsaved || !savable}
           onClick={() => void saveAgents()}
         >
           {t("settings.agentModel.save", "Save defaults")}
@@ -343,16 +388,9 @@ export function AgentModelCard({
         <button
           className={styles.primaryButton}
           type="button"
-          disabled={
-            busy ||
-            verifyingModel ||
-            !verificationConnection ||
-            !agents.defaultModel ||
-            !maxTokensValid
-          }
-          onClick={() => void verifyDefaultModel()}
+          disabled={busy || verifyingModel || !reachable || !savable}
+          onClick={() => void verifyModels()}
         >
-          <FlaskConical size={14} />
           {verifyingModel
             ? t("settings.agentModel.verifying", "Verifying…")
             : t("settings.agentModel.saveVerify", "Save and verify model")}
@@ -372,8 +410,12 @@ interface ModelCatalogState {
  * previously selected connection can never bleed into the current one. */
 function useModelCatalog(
   connectionId: string,
-  listModels: ConnectionCatalogController["models"],
+  { catalog, models: listModels }: ConnectionCatalogController,
 ): ModelCatalogState {
+  // An edit to the same connection may change its models.
+  const saved = JSON.stringify(
+    catalog?.connections.find(({ id }) => id === connectionId),
+  );
   const [state, setState] = useState<{
     connectionId: string;
     catalog: ModelCatalogResult | null;
@@ -397,7 +439,7 @@ function useModelCatalog(
     return () => {
       cancelled = true;
     };
-  }, [connectionId, listModels]);
+  }, [connectionId, listModels, saved]);
 
   return {
     catalog: state?.connectionId === connectionId ? state.catalog : null,
@@ -416,17 +458,17 @@ function EffortField({
   connectionId,
   modelId,
   value,
-  listModels,
+  connections,
   onChange,
 }: {
   connectionId: string;
   modelId: string;
   value: string;
-  listModels: ConnectionCatalogController["models"];
+  connections: ConnectionCatalogController;
   onChange(value: string): void;
 }) {
   const { t } = useTranslation();
-  const { catalog } = useModelCatalog(connectionId, listModels);
+  const { catalog } = useModelCatalog(connectionId, connections);
   const model = catalog?.models.find(
     (candidate) => candidate.id === modelId.trim(),
   );
@@ -491,23 +533,24 @@ function ModelField({
   connectionId,
   value,
   fallbackModels,
-  listModels,
-  allowEmpty = false,
+  connections,
+  inherited,
   onChange,
 }: {
   label: string;
   connectionId: string;
   value: string;
   fallbackModels: string[];
-  listModels: ConnectionCatalogController["models"];
-  allowEmpty?: boolean;
+  connections: ConnectionCatalogController;
+  /** The model an empty field stands for; without one it must be filled. */
+  inherited?: string;
   onChange(value: string): void;
 }) {
   const { t } = useTranslation();
   const listId = useId();
   const { catalog, loading, failed } = useModelCatalog(
     connectionId,
-    listModels,
+    connections,
   );
   const models =
     catalog?.connectionId === connectionId
@@ -521,8 +564,12 @@ function ModelField({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={
-          allowEmpty
-            ? t("settings.modelField.useDefault", "Use default")
+          inherited !== undefined
+            ? inherited
+              ? t("settings.modelField.useDefaultModel", "Use default · {{model}}", {
+                  model: inherited,
+                })
+              : t("settings.modelField.useDefault", "Use default")
             : t("settings.modelField.modelId", "Provider model ID")
         }
       />
@@ -557,33 +604,5 @@ function ModelField({
                   )}
       </small>
     </label>
-  );
-}
-
-function resolveConnectionForModel(
-  connections: NonNullable<
-    ConnectionCatalogController["catalog"]
-  >["connections"],
-  selectedId: string,
-  model: string,
-) {
-  if (selectedId) {
-    const selected = connections.find(
-      (connection) => connection.id === selectedId && connection.enabled,
-    );
-    if (selected) return selected;
-  }
-  const prefix = model.split("/", 1)[0]?.toLocaleLowerCase();
-  return (
-    connections.find(
-      (connection) =>
-        connection.enabled &&
-        connection.configured &&
-        (connection.id === prefix || connection.providerName === prefix),
-    ) ??
-    connections.find(
-      (connection) => connection.enabled && connection.configured,
-    ) ??
-    null
   );
 }

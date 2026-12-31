@@ -42,6 +42,8 @@ interrupt the current turn or `/goal pause` to pause a Goal.
 - [Security and data](security.md) covers project trust, approvals, the
   sandbox and what your model provider receives.
 - [Voice dictation](dictation.md) adds speech input to Web and Desktop.
+- [Companion and windows](make-it-yours.md) covers pets, side-by-side Sessions
+  and the look of the page.
 
 ## Work across sessions
 
@@ -57,7 +59,7 @@ interrupt the current turn or `/goal pause` to pause a Goal.
 
 | Task | Reference |
 |---|---|
-| Add external tools and review server changes | [MCP](../integrations/MCP.md) · [Local plugins](../LOCAL_PLUGINS.md) |
+| Add external tools and review server changes | [MCP](../integrations/MCP.md) · [Plugins](../LOCAL_PLUGINS.md) |
 | Review requests from a phone | [Feishu approvals](../integrations/FEISHU_APPROVALS.md) (community package) |
 | Check status, read logs or stop gracefully | [Background service](../SERVICE_RUNTIME.md) |
 | Upgrade or recover saved work | [Backups and restore](../UPGRADE_AND_RESTORE.md) |

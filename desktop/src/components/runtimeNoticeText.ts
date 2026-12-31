@@ -1,5 +1,16 @@
 import type { TFunction } from "i18next";
 
+import type { BridgeError, SidecarStatus } from "../rpc/contracts";
+
+/** Whether this browser has no access: signed out, or its link was used up. */
+export function needsAccess(
+  runtime: SidecarStatus,
+  error: BridgeError | null,
+  browserHost: boolean,
+): boolean {
+  return browserHost && (runtime.errorCode ?? error?.code) === "AUTH_REQUIRED";
+}
+
 /**
  * What the browser's own connection reports, by the codes it raises itself
  * (src/rpc/browserRuntime.ts): a title and a text in the user's language.
@@ -15,7 +26,7 @@ function browserReport(
     case "AUTH_REQUIRED":
       return [
         t("runtime.browserAuthRequired", "Browser access required"),
-        t("runtime.browserAuthHelp", "Run deepcode web in your terminal to open a new browser access link. No DeepCode account is needed."),
+        t("runtime.browserAuthHelp", "On the computer that runs DeepCode, type this in a terminal and open the link it gives you. No account is needed."),
       ];
     case "CONNECTION_LOST":
       return [
@@ -59,6 +70,31 @@ function browserReport(
   return null;
 }
 
+/** What became of a Session or a request in it, in the same words on every host. */
+function sessionReport(
+  code: string | null | undefined,
+  t: TFunction,
+): [title: string, message: string] | null {
+  switch (code) {
+    case "THREAD_NOT_FOUND":
+      return [
+        t("runtime.sessionGone", "This Session no longer exists"),
+        t("runtime.sessionGoneHelp", "It was deleted, so it cannot be opened or written to any more."),
+      ];
+    case "APPROVAL_EXPIRED":
+      return [
+        t("runtime.answerLate", "Your answer came too late"),
+        t("runtime.answerLateHelp", "The request was already answered in another window, or its Turn was stopped. The conversation shows what came of it."),
+      ];
+    case "FORK_SHARES_FOLDER":
+      return [
+        t("runtime.forkShares", "The fork works in the same folder"),
+        t("runtime.forkSharesHelp", "A fork gets its own copy of the folder only when the project folder is the top of a Git repository with at least one commit. What the fork changes here, the original Session sees too."),
+      ];
+  }
+  return null;
+}
+
 /** The title and text of the runtime banner. */
 export function runtimeNoticeText(
   code: string | null | undefined,
@@ -66,7 +102,9 @@ export function runtimeNoticeText(
   { serviceOffline, browser }: { serviceOffline: boolean; browser: boolean },
   t: TFunction,
 ): [title: string, message: string] {
-  const report = browser ? browserReport(code, serviceOffline, t) : null;
+  const report =
+    (serviceOffline ? null : sessionReport(code, t)) ??
+    (browser ? browserReport(code, serviceOffline, t) : null);
   return (
     report ?? [
       serviceOffline

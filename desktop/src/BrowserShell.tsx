@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { App } from "./App";
 import { ConfirmHost } from "./components/ConfirmHost";
 import { BrowserRuntime } from "./rpc/browserRuntime";
@@ -9,11 +8,9 @@ import styles from "./webShell.module.css";
 declare const __WEB_BUILD_ID__: string;
 
 export function BrowserShell() {
-  const { t } = useTranslation();
   const [picker, setPicker] = useState<{
     resolve(value: string | null): void;
   } | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [runtime] = useState(
     () =>
       new BrowserRuntime({
@@ -46,30 +43,7 @@ export function BrowserShell() {
   };
   return (
     <div className={styles.shell}>
-      <header className={styles.bar}>
-        <span>{t("browser.title", "DeepCode · Local service")}</span>
-        <span>{notice}</span>
-        <button
-          onClick={() =>
-            void runtime
-              .logout()
-              .then(() =>
-                setNotice(
-                  t(
-                    "browser.signedOut",
-                    "Signed out · run deepcode web for a fresh link",
-                  ),
-                ),
-              )
-              .catch((error) => setNotice(String(error)))
-          }
-        >
-          {t("browser.signOut", "Sign out")}
-        </button>
-      </header>
-      <div className={styles.app}>
-        <App runtime={runtime} />
-      </div>
+      <App runtime={runtime} />
       {picker && (
         <ServerFolderPicker
           listDirectories={(path) =>

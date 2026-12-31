@@ -11,6 +11,10 @@
       "revision": "f17010c9bb483898c1d9c9f42dde2b3a98889434",
       "path": "skills/mcp-builder"
     },
+    "pet-maker": {
+      "repository": "https://github.com/HKUDS/DeepCode",
+      "path": "core/skills/builtin/pet-maker"
+    },
     "review-agent": {
       "repository": "https://github.com/openai/codex",
       "revision": "4ef836f883c38ba6d39e6920f335ce6452b7de33",

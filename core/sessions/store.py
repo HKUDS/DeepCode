@@ -6,6 +6,7 @@ The store directory layout is::
       index.db          # derived SQLite index (disposable; rebuilt from JSONL)
       <session_id>/
         session.jsonl   # first line = metadata, subsequent lines = messages
+                        # (and where the conversation was taken back)
         tasks.jsonl     # one line per attached SessionTask
         settings.json   # optional, per-session preferences
 
@@ -274,14 +275,23 @@ class SessionStore:
                 return ""
         return text[:256]
 
-    def acquire_activity_lease(self, session_id: str) -> FileLease | None:
-        """Keep a Session alive while a CLI or workspace resource owns it."""
+    def acquire_activity_lease(
+        self, session_id: str, *, blocking: bool = True
+    ) -> FileLease | None:
+        """Keep a Session alive while a CLI or workspace resource owns it.
+
+        ``None`` when there is no such Session or, without ``blocking``, while
+        it or its worktree is being removed.
+        """
 
         safe_id = self._validated_session_id(session_id)
         if self.get_session(safe_id) is None:
             return None
-        lease = FileLease.acquire(self._activity_lock(safe_id), shared=True)
-        assert lease is not None  # blocking acquisition
+        lease = FileLease.acquire(
+            self._activity_lock(safe_id), shared=True, blocking=blocking
+        )
+        if lease is None:
+            return None
         if self.get_session(safe_id) is None:
             lease.close()
             return None
@@ -630,6 +640,37 @@ class SessionStore:
                     metadata=msg.metadata,
                 )
             return self.get_session(forked.session_id)
+
+    def rewind_session(self, session_id: str, rewind_id: str, *, keep: int) -> bool:
+        """Take the conversation back to its first ``keep`` messages.
+
+        The file loses nothing: a line says what no longer counts, and until
+        something new is said :meth:`undo_rewind` brings it back. Both are
+        for a caller that holds :meth:`session_guard`.
+        """
+        return self._append_rewind(session_id, {"id": rewind_id, "keep": keep})
+
+    def undo_rewind(self, session_id: str, rewind_id: str) -> bool:
+        """False when it is not the latest, or something was said since."""
+        return self._append_rewind(session_id, {"undo": rewind_id})
+
+    def _append_rewind(self, session_id: str, line: dict) -> bool:
+        current = self.get_session(session_id)
+        if current is None:
+            return False
+        if "undo" in line and line["undo"] != current.rewound:
+            return False
+        self._append_jsonl(
+            self._session_jsonl(session_id),
+            {"_type": "rewind", **line, "timestamp": _utcnow_iso()},
+        )
+        self._cache.pop(session_id, None)
+        self._cache_signatures.pop(session_id, None)
+        session = self.get_session(session_id)
+        if session is None:
+            return False
+        self._index_session(session)
+        return True
 
     def delete_session(self, session_id: str) -> bool:
         """Remove a session directory recursively. Returns True on success."""
@@ -1087,12 +1128,21 @@ class SessionStore:
             return 0
         return count
 
+    def read_file(self, session_id: str) -> Session | None:
+        """The Session as its file is now. Takes no lock, so a caller inside a
+        database transaction may use it: the store's locks come before that."""
+
+        return self._load(session_id)
+
     def _load(self, session_id: str) -> Session | None:
         sess_path = self._session_jsonl(session_id)
         if not sess_path.exists():
             return None
         metadata: dict | None = None
         messages: list[SessionMessage] = []
+        # What each rewind took back, until something new is said.
+        taken_back: list[tuple[str, list[SessionMessage]]] = []
+        rewound_at = ""
         try:
             # A line a crash cut short may end inside a character; reading
             # must not fail on it, it is skipped like any unreadable line.
@@ -1111,11 +1161,19 @@ class SessionStore:
                         metadata = parsed
                     elif parsed.get("_type") == "message":
                         messages.append(SessionMessage.from_dict(parsed))
+                        taken_back.clear()
+                    elif parsed.get("_type") == "rewind":
+                        rewound_at = str(parsed.get("timestamp") or "")
+                        if isinstance(keep := parsed.get("keep"), int):
+                            taken_back.append((str(parsed.get("id")), messages[keep:]))
+                            del messages[keep:]
+                        elif taken_back and taken_back[-1][0] == parsed.get("undo"):
+                            messages.extend(taken_back.pop()[1])
         except OSError:
             return None
         if metadata is None:
             return None
-        updated_at = str(metadata.get("updated_at") or _utcnow_iso())
+        updated_at = max(str(metadata.get("updated_at") or _utcnow_iso()), rewound_at)
         if messages:
             # Appending a message leaves the header alone, so the newest
             # message can be later than the header's own time.
@@ -1147,6 +1205,8 @@ class SessionStore:
             messages=messages,
             tasks=tasks,
             metadata=dict(metadata.get("metadata") or {}),
+            rewound=taken_back[-1][0] if taken_back else None,
+            went_back=bool(rewound_at),
         )
         return session
 

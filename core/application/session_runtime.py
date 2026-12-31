@@ -48,6 +48,7 @@ from core.file_lock import FileLease
 from core.harness.hooks.trust import declaration_digest
 from core.sessions import Session, SessionStore
 from core.sessions.transcript import (
+    COMPACTION_META,
     new_records_from_history,
     visible_kernel_history,
 )
@@ -106,7 +107,8 @@ class LiveSessionRuntime:
     agent: AgentSessionPort
     approvals: ApprovalRouter
     history: HistoryRouter
-    canonical_message_count: int
+    # The state of the canonical Session the agent's history is in step with.
+    canonical_mark: tuple[int, str] | None
     runtime_key: object
     inputs: TurnInputMailbox
     inputs_enabled: bool
@@ -226,11 +228,8 @@ class SessionRuntimeRegistry:
                 runtime_key=runtime_key,
                 project_hook_approval=project_hook_approval,
             )
-        elif runtime.canonical_message_count != len(canonical.messages):
-            # Another DeepCode process appended to the shared Session. Visible
-            # JSONL history wins; reloading is safer than silently forking.
-            runtime.agent.load_history(self._visible_history(canonical))
-            runtime.canonical_message_count = len(canonical.messages)
+        else:
+            self._catch_up(runtime, canonical)
 
         # Cross-process gate (the dsh rule, enforced): one live writer per
         # Session. Taken only around an execution window, so another process
@@ -375,29 +374,55 @@ class SessionRuntimeRegistry:
         runtime = self._runtimes.get(session_id)
         canonical = self.store.get_session(session_id)
         if runtime is not None and canonical is not None:
-            runtime.canonical_message_count = len(canonical.messages)
+            runtime.canonical_mark = _mark(canonical)
 
     def mark_stale(self, session_id: str) -> None:
         """Rebuild the resident history from the canonical Session next time."""
 
         runtime = self._runtimes.get(session_id)
         if runtime is not None:
-            # No Session has this many messages, so the next acquire reloads.
-            runtime.canonical_message_count = -1
+            runtime.canonical_mark = None
+
+    def _catch_up(self, runtime: LiveSessionRuntime, canonical: Session) -> None:
+        """Reload an agent whose history is not the canonical Session's.
+
+        Another DeepCode process appended to the shared Session, or the
+        conversation was taken back. Visible JSONL history wins; reloading is
+        safer than silently forking.
+        """
+
+        if runtime.canonical_mark != (mark := _mark(canonical)):
+            runtime.agent.load_history(self._visible_history(canonical))
+            runtime.canonical_mark = mark
 
     def clear_live_history(self, session_id: str) -> None:
-        """Clear only the resident model context, preserving canonical history."""
+        """Start the model's context afresh, preserving canonical history.
+
+        A checkpoint with nothing in it goes into the canonical file, so the
+        context stays cleared when the agent is rebuilt from there: for
+        another model, after an eviction, or after a restart.
+        """
 
         runtime = self._runtimes.get(session_id)
-        if runtime is None:
-            return
-        if runtime.active:
+        if runtime is not None and runtime.active:
             raise ConflictError(f"session runtime is active: {session_id}")
         canonical = self.store.get_session(session_id)
         if canonical is None:
             raise ThreadNotFoundError(f"session not found: {session_id}")
-        runtime.agent.load_history([])
-        runtime.canonical_message_count = len(canonical.messages)
+        if canonical.messages:
+            run_lease = self._run_lease(session_id)
+            try:
+                self.store.append_message(
+                    session_id,
+                    "user",
+                    "",
+                    metadata={COMPACTION_META: {"reset": True, "retain": 0}},
+                )
+            finally:
+                run_lease.close()
+        if runtime is not None:
+            runtime.agent.load_history([])
+            self.mark_persisted(session_id)
 
     async def compact_live_history(
         self,
@@ -419,7 +444,11 @@ class SessionRuntimeRegistry:
         if runtime is None:
             raise ConflictError(
                 "No resident context to compact — this Session's context is "
-                "rebuilt fresh on its next Turn."
+                "rebuilt fresh on its next Turn.",
+                user_message=(
+                    "DeepCode has not loaded this Session since it started. Send "
+                    "a message first; after that it can be compacted."
+                ),
             )
         if runtime.active:
             raise ConflictError(f"session runtime is active: {session_id}")
@@ -427,14 +456,15 @@ class SessionRuntimeRegistry:
         # that would execute on it meanwhile (here or in another process);
         # ``active`` keeps eviction, deletion and /clear away from an agent
         # that is mid-summary; ``compacting`` makes a new Turn wait.
-        run_lease = self.store.acquire_run_lease(session_id, holder=self.holder_label)
-        if run_lease is None:
-            holder = self.store.run_holder(session_id) or "another process"
-            raise ConflictError(f"session is being run by {holder}: {session_id}")
+        run_lease = self._run_lease(session_id)
         runtime.active = runtime.compacting = True
         try:
             if execution_profile is not None:
                 runtime = await self._refresh_idle_runtime(runtime, execution_profile)
+            canonical = self.store.get_session(session_id)
+            if canonical is None:
+                raise ThreadNotFoundError(f"session not found: {session_id}")
+            self._catch_up(runtime, canonical)
             compact = getattr(runtime.agent, "compact", None)
             if not callable(compact):
                 raise ConflictError(
@@ -443,15 +473,26 @@ class SessionRuntimeRegistry:
             try:
                 report = await compact()
             except RuntimeError as exc:
-                # The agent refuses with a stable reason ("No compactable
-                # history yet.", "would not shrink", a failed summary). As a
+                # The agent refuses with a stable reason ("still too short to
+                # compact", "would not shrink", a failed summary). As a
                 # bare RuntimeError the service reported it as "internal error".
                 raise ConflictError(str(exc)) from exc
             self.persist_kernel_history(session_id, runtime.agent.history)
+            # A message that waited meanwhile and was stopped is only in the file.
+            self.mark_stale(session_id)
             return report
         finally:
             runtime.active = runtime.compacting = False
             run_lease.close()
+
+    def _run_lease(self, session_id: str) -> FileLease:
+        """The Session, held the way a Turn holds it; refused while one runs."""
+
+        run_lease = self.store.acquire_run_lease(session_id, holder=self.holder_label)
+        if run_lease is None:
+            holder = self.store.run_holder(session_id) or "another process"
+            raise ConflictError(f"session is being run by {holder}: {session_id}")
+        return run_lease
 
     async def _wait_for_compaction(self, session_id: str) -> None:
         """Let an in-flight `/compact` finish before a Turn takes the agent."""
@@ -583,7 +624,7 @@ class SessionRuntimeRegistry:
             agent=agent,
             approvals=approvals,
             history=history,
-            canonical_message_count=len(canonical.messages),
+            canonical_mark=_mark(canonical),
             runtime_key=runtime_key,
             inputs=inputs,
             inputs_enabled=inputs_enabled,
@@ -875,6 +916,14 @@ class SessionRuntimeRegistry:
     @staticmethod
     def _visible_history(session: Session) -> list[dict[str, Any]]:
         return visible_kernel_history(session.messages)
+
+
+def _mark(session: Session) -> tuple[int, str]:
+    """Tells one state of a conversation from another. Its length alone does
+    not: a Session taken back can have grown to the same length again."""
+
+    messages = session.messages
+    return len(messages), messages[-1].timestamp if messages else ""
 
 
 def _accepts_keyword(callable_object, name: str) -> bool:

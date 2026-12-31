@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../../app/i18n";
-import type { GoalOutcome, Item, Turn } from "../../generated/app-server";
+import type { GoalOutcome, Item, Thread, Turn } from "../../generated/app-server";
 import { buildConversationTurns } from "./conversationModel";
 import type { TranscriptMode } from "./transcriptMode";
 import { TurnBlock } from "./TurnBlock";
@@ -51,7 +51,10 @@ interface TurnView {
   stopReason?: string;
   selectedItemId?: string | null;
   following?: boolean;
+  canRetry?: boolean;
   goalOutcome?: GoalOutcome | null;
+  heldBy?: Thread | null;
+  onOpenThread?: (threadId: string) => void;
   onSelectItem?: (itemId: string) => void;
   onOpenInspector?: (tab?: string) => void;
 }
@@ -78,11 +81,17 @@ function turnBlock(items: Item[], view: TurnView = {}) {
       following={view.following ?? true}
       goalOutcome={view.goalOutcome ?? null}
       busy={false}
+      canRetry={view.canRetry ?? true}
+      noRewind={null}
+      heldBy={view.heldBy ?? null}
+      onOpenThread={view.onOpenThread ?? vi.fn()}
       onSelectItem={view.onSelectItem ?? vi.fn()}
       onOpenInspector={view.onOpenInspector ?? vi.fn()}
       onRespondToApproval={vi.fn()}
       onRetryTurn={vi.fn()}
+      onOpenModelSettings={vi.fn()}
       onCancelQueuedTurn={vi.fn()}
+      onRewind={vi.fn()}
     />
   );
 }
@@ -98,6 +107,91 @@ function renderTurn(items: Item[], view: TurnView = {}) {
 
 describe("TurnBlock", () => {
   afterEach(cleanup);
+
+  it("gives a failure's own reason once, and offers no changes where none were made", () => {
+    renderTurn([item("error", 1, "error", "401 Unauthorized", { message: "401 Unauthorized" })], {
+      status: "failed",
+      errorCode: "AGENT_TURN_FAILED",
+      stopReason: "error",
+    });
+    expect(screen.getAllByText("401 Unauthorized")).toHaveLength(1);
+    expect(screen.queryByText("The agent stopped because of an error.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Model settings" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Review changes/ })).toBeNull();
+  });
+
+  it("does not show an error as an answer too", () => {
+    renderTurn(
+      [
+        item("answer", 1, "assistant_message", "401 Unauthorized", {
+          text: "401 Unauthorized",
+        }),
+        item("error", 2, "error", "401 Unauthorized", { message: "401 Unauthorized" }),
+      ],
+      {
+        status: "failed",
+        errorCode: "AGENT_TURN_FAILED",
+        errorMessage: "401 Unauthorized",
+        stopReason: "error",
+      },
+    );
+    expect(screen.getAllByText("401 Unauthorized")).toHaveLength(1);
+  });
+
+  it("shows a message exactly as the user typed it, and copies it so", () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const typed = "why does __init__ run\n  twice?  <b>*</b>";
+    renderTurn([item("user", 1, "user_message", typed, { text: typed })]);
+    const shown = screen.getByText(/__init__/);
+    expect(shown.textContent).toBe(typed);
+    expect(shown.querySelector("strong, b")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy message" }));
+    expect(writeText).toHaveBeenCalledWith(typed);
+    vi.unstubAllGlobals();
+  });
+
+  it("offers no changes when the only edit was declined", () => {
+    renderTurn([
+      { ...item("edit", 1, "file_change", "Edited app.py", {}), status: "declined" },
+      item("reply", 2, "assistant_message", "Not done.", {
+        text: "Not done.",
+        phase: "final_answer",
+      }),
+    ]);
+    expect(screen.queryByRole("button", { name: /Review changes/ })).toBeNull();
+  });
+
+  it("says DeepCode closed, not that the user stopped the Turn", () => {
+    renderTurn([], { status: "interrupted", stopReason: "application_closed" });
+    expect(
+      screen.getByText("The previous process stopped. Retry from the same prompt."),
+    ).toBeTruthy();
+  });
+
+  it("keeps Retry off while it would be refused", () => {
+    renderTurn([], { status: "failed", errorMessage: "No answer", canRetry: false });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Retry" }).disabled).toBe(
+      true,
+    );
+  });
+
+  it("says what a queued Turn waits for, and leads to a question", () => {
+    const onOpenThread = vi.fn();
+    const view: TurnView = { status: "queued", onOpenThread };
+    const { update } = renderTurn([], view);
+    expect(screen.getByText(/starts when the work ahead is done/)).toBeTruthy();
+
+    update([], {
+      ...view,
+      heldBy: { id: "thread-2", title: "Clean the build" } as Thread,
+    });
+    expect(screen.getByText(/behind “Clean the build”/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Go to it" }));
+    expect(onOpenThread).toHaveBeenCalledWith("thread-2");
+  });
 
   it("renders commentary, tools, and the final answer in ordinal order", () => {
     const items = [
@@ -347,13 +441,13 @@ describe("TurnBlock", () => {
   it("ends the deciding Turn with the Goal's outcome and its related activity", () => {
     const onSelectItem = vi.fn();
     const onOpenInspector = vi.fn();
-    renderTurn([run("test", 1, "npm test")], {
+    renderTurn([item("edit", 1, "file_change", "Edited parse.py", {}), run("test", 2, "npm test")], {
       onSelectItem,
       onOpenInspector,
       goalOutcome: blocked,
     });
 
-    const card = screen.getByRole("region", { name: "Goal blocked" });
+    const card = screen.getByRole("region", { name: "Goal stopped" });
     expect(card.textContent).toContain("Decided by DeepCode");
     expect(card.textContent).toContain("The API key is missing.");
     // It closes the Turn, after its actions.
@@ -374,7 +468,7 @@ describe("TurnBlock", () => {
     });
 
     expect(screen.getAllByText("The API key is missing.")).toHaveLength(1);
-    expect(screen.getByRole("region", { name: "Goal blocked" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Goal stopped" })).toBeTruthy();
   });
 
   it("says why the agent stopped instead of its raw stop reason", () => {
@@ -418,7 +512,18 @@ describe("TurnBlock", () => {
 
   it("waits for the deciding Turn to finish before showing the outcome", () => {
     renderTurn([run("test", 1, "npm test")], { status: "running", goalOutcome: blocked });
-    expect(screen.queryByRole("region", { name: "Goal blocked" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Goal stopped" })).toBeNull();
+  });
+
+  it("says a step the user stopped was stopped, not that it failed", () => {
+    renderTurn([
+      {
+        ...item("tool", 1, "command_execution", "Ran tests", { interrupted: true }),
+        status: "failed",
+      },
+    ]);
+    expect(screen.getByText("Run stopped")).toBeTruthy();
+    expect(screen.queryByText("failed")).toBeNull();
   });
 
   const instruction = "Continue working toward the active Thread Goal.";

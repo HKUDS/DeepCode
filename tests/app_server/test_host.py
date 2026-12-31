@@ -147,6 +147,72 @@ def test_one_config_watcher_is_shared_and_survives_client_disconnect(
     assert watchers[0].stopped
 
 
+def test_every_client_hears_of_projects_and_deleted_sessions(tmp_path):
+    app = DeepCodeApplication.open(tmp_path / "state.sqlite3")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    with ServiceHost(app) as host:
+        first = Client(host, "first")
+        second = Client(host, "second")
+        first.peer.receive(request(2, "project/add", path=str(workspace)))
+        project = first.result(2)["project"]
+        assert second.notification("projects.changed") == {}
+        first.peer.receive(
+            request(3, "project/update", projectId=project["id"], trustState="trusted")
+        )
+        first.result(3)
+        assert second.notification("projects.changed") == {}
+
+        # A project's own settings file is not watched, so saving says so.
+        first.peer.receive(
+            request(
+                9,
+                "settings/update",
+                scope="project",
+                projectId=project["id"],
+                patch={"security": {"accessPreset": "read_only"}},
+            )
+        )
+        first.result(9)
+        assert second.notification("settings.changed")["configRevision"]
+
+        thread = app.threads.start(project["id"], title="Shared")
+        first.peer.receive(request(4, "thread/delete", threadId=thread.id))
+        first.result(4)
+        assert second.notification("thread.deleted") == {"threadId": thread.id}
+
+        # A client that missed the news learns it when it writes there.
+        second.peer.receive(
+            request(
+                5,
+                "turn/start",
+                threadId=thread.id,
+                prompt="hello",
+                messageId="to-a-deleted-session",
+            )
+        )
+        while (reply := second.messages.get(timeout=5)).get("id") != 5:
+            pass
+        assert reply["error"]["data"]["code"] == "THREAD_NOT_FOUND"
+
+
+def test_a_deleted_session_is_the_last_that_is_heard_of_it(tmp_path):
+    app = DeepCodeApplication.open(tmp_path / "state.sqlite3")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    project = app.projects.add(str(workspace), trust_state=TrustState.TRUSTED)
+    with ServiceHost(app) as host:
+        client = Client(host, "slow")
+        # Both wait for a window that is busy with something else.
+        with client.peer._delivery_lock:
+            thread = app.threads.start(project.id, title="Short-lived")
+            app.deletions.delete(thread.id)
+        heard = []
+        while "thread.deleted" not in heard:
+            heard.append(client.messages.get(timeout=5).get("method"))
+        assert "thread.updated" in heard
+
+
 def test_failed_writer_disconnects_only_its_peer(tmp_path):
     app = DeepCodeApplication.open(tmp_path / "state.sqlite3")
     with ServiceHost(app) as host:

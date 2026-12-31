@@ -116,7 +116,9 @@ you want to carry into later work.
 
 ## Plugins — add a collection of Skills
 
-A local Plugin can package several Skills and MCP server definitions together.
-To add one from a folder you trust, use `deepcode plugin add /path/to/plugin`.
-Its Skills appear in the same catalog. See [Local Plugins](../LOCAL_PLUGINS.md)
-for the supported layout and MCP setup.
+A Plugin packages several Skills and MCP servers together. Open **Extensions →
+Plugins** to search the Claude Code and Codex catalogs or paste a GitHub address,
+and see what a Plugin adds and runs before you install it. On the command line,
+use `deepcode plugin search` and `deepcode plugin install`. For a folder of your
+own, use `deepcode plugin add /path/to/plugin`. The Skills appear in the same
+catalog. See [Plugins](../LOCAL_PLUGINS.md).

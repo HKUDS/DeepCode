@@ -99,12 +99,17 @@ export async function availableFontCandidates(): Promise<FontCandidate[]> {
     .map((verdict) => verdict.candidate);
 }
 
-/** Append `family` to a comma-separated list, ignoring duplicates. */
-export function appendFamily(current: string, family: string): string {
-  const families = current
-    .split(",")
+/** The names in a list as people type it, with a comma of either script. */
+export function familyNames(list: string): string[] {
+  return list
+    .split(/[,，、]/)
     .map((entry) => entry.trim())
     .filter(Boolean);
+}
+
+/** Append `family` to a comma-separated list, ignoring duplicates. */
+export function appendFamily(current: string, family: string): string {
+  const families = familyNames(current);
   if (families.some((entry) => entry.toLowerCase() === family.toLowerCase())) {
     return current;
   }

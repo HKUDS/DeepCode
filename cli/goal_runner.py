@@ -14,6 +14,7 @@ import time
 from cli.rpc_models import from_view
 from cli.service_thread_client import ServiceThreadClient
 from core.application.errors import GoalNotFoundError, InvalidArgumentError
+from core.domain.approval import Approval, ApprovalStatus
 from core.domain.execution_security import ExecutionAccessPreset
 from core.domain.message_provenance import ClientSurface
 from core.domain.thread_goal import (
@@ -67,33 +68,44 @@ class GoalRunResult:
 
 ProgressHook = Callable[[ThreadGoal], None]
 EventHook = Callable[[Event], None]
+ApprovalHook = Callable[[Approval], ApprovalStatus]
 
 
 async def run_goal(
-    options: GoalRunOptions, *, on_progress=None, on_event=None
+    options: GoalRunOptions,
+    *,
+    on_progress=None,
+    on_event=None,
+    decide_approval: ApprovalHook | None = None,
 ) -> GoalRunResult:
-    return await _run_attached(options, on_progress=on_progress, on_event=on_event)
+    return await _run_attached(options, on_progress, on_event, decide_approval)
 
 
 async def resume_goal(
-    options: GoalResumeOptions, *, on_progress=None, on_event=None
+    options: GoalResumeOptions,
+    *,
+    on_progress=None,
+    on_event=None,
+    decide_approval: ApprovalHook | None = None,
 ) -> GoalRunResult:
     if not options.session_id.strip():
         raise InvalidArgumentError("Session ID must not be empty")
-    return await _run_attached(options, on_progress=on_progress, on_event=on_event)
+    return await _run_attached(options, on_progress, on_event, decide_approval)
 
 
-async def _run_attached(options, *, on_progress, on_event):
+async def _run_attached(options, on_progress, on_event, decide_approval):
     detached = threading.Event()
     try:
         return await asyncio.to_thread(
-            _execute, options, on_progress, on_event, detached
+            _execute, options, on_progress, on_event, decide_approval, detached
         )
     finally:
         detached.set()
 
 
-def _execute(options, on_progress, on_event, detached) -> GoalRunResult:
+def _execute(
+    options, on_progress, on_event, decide_approval, detached
+) -> GoalRunResult:
     resuming = isinstance(options, GoalResumeOptions)
     objective = (
         None
@@ -200,6 +212,9 @@ def _execute(options, on_progress, on_event, detached) -> GoalRunResult:
                     if state["outcome"]
                     else None,
                 )
+            # Without a decider, the approval waits for another client.
+            if decide_approval and (approval := client.pending_approval()):
+                client.respond_to_approval(approval.id, decide_approval(approval))
             time.sleep(0.05)
         raise InterruptedError("Client detached; the Goal continues in the service")
     finally:

@@ -26,6 +26,7 @@ READ_METHODS = frozenset(
         "thread/list",
         "thread/read",
         "thread/execution/read",
+        "thread/rewind/preview",
         "turn/list",
         "model/reasoning",
         "thread/goal/get",

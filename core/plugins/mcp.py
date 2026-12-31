@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qsl, quote, urlencode, urlparse
 
 from pydantic import ValidationError
 
@@ -19,7 +19,9 @@ from core.plugins.domain import (
     PluginComponentKind,
     PluginDiagnostic,
     PluginDiagnosticSeverity,
+    PluginResourceReference,
     PluginValidationError,
+    ResolvedPlugin,
 )
 
 MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
@@ -74,6 +76,18 @@ class AgentPluginMcpResult:
 @dataclass(frozen=True, slots=True)
 class _JsonObject:
     pairs: tuple[tuple[str, Any], ...]
+
+
+def load_plugin_mcp(plugin: ResolvedPlugin) -> AgentPluginMcpResult:
+    """Read the MCP servers of one resolved package, whatever its format."""
+
+    package = plugin.package
+    if package.schema in {"claude-plugin", "codex-plugin"}:
+        parsed = load_vendor_mcp(
+            plugin.root, package.manifest, codex=package.schema == "codex-plugin"
+        )
+        return parsed or AgentPluginMcpResult((), ())
+    return load_agent_plugin_mcp(plugin.root, plugin_schema=package.schema)
 
 
 def load_agent_plugin_mcp(root: Path, *, plugin_schema: str) -> AgentPluginMcpResult:
@@ -147,6 +161,238 @@ def load_agent_plugin_mcp(root: Path, *, plugin_schema: str) -> AgentPluginMcpRe
         tuple(diagnostics),
         revision=revision,
     )
+
+
+def load_vendor_mcp(
+    root: Path, manifest: PluginResourceReference, *, codex: bool
+) -> AgentPluginMcpResult | None:
+    """Read a Claude Code or Codex package's servers, or None when it has none.
+
+    They sit in ``.mcp.json``, in the manifest, or in the files it names. A
+    server that needs something DeepCode does not do is skipped by name, and
+    the others stay usable.
+    """
+
+    revision = hashlib.sha256()
+    diagnostics: list[PluginDiagnostic] = []
+
+    def skipped(message: str) -> None:
+        diagnostics.append(
+            PluginDiagnostic(
+                code="plugin.mcp_server_skipped",
+                severity=PluginDiagnosticSeverity.ERROR,
+                message=message[:2_000],
+                component=PluginComponentKind.MCP,
+            )
+        )
+
+    def read(name: str) -> Any:
+        try:
+            path = (root / name).resolve(strict=True)
+            path.relative_to(root)
+            with path.open("rb") as stream:
+                payload = stream.read(MAX_MCP_CONFIG_BYTES + 1)
+            if len(payload) > MAX_MCP_CONFIG_BYTES:
+                raise ValueError(f"exceeds {MAX_MCP_CONFIG_BYTES} bytes")
+            revision.update(payload)
+            return json.loads(payload)
+        except (OSError, ValueError) as exc:
+            skipped(f"Could not read {name}: {exc}")
+            return None
+
+    declared = (read(manifest.value) or {}).get("mcpServers")
+    sources: list[Any] = [".mcp.json"] if (root / ".mcp.json").is_file() else []
+    sources += declared if isinstance(declared, list) else [declared]
+    servers: dict[str, Any] = {}
+    for source in dict.fromkeys(
+        item.removeprefix("./") for item in sources if isinstance(item, str)
+    ):
+        raw = read(source)
+        if isinstance(raw, dict):
+            nested = raw.get("mcpServers", raw)
+            servers.update(nested if isinstance(nested, dict) else {})
+    for source in sources:
+        if isinstance(source, dict):
+            servers.update(source)
+    if not servers and not diagnostics:
+        return None
+
+    parsed: list[AgentPluginMcpTemplate] = []
+    for name, value in servers.items():
+        try:
+            server = _vendor_server(root, name, value, codex=codex)
+        except (ValidationError, ValueError, TypeError) as exc:
+            reason = (
+                exc.errors()[0]["msg"] if isinstance(exc, ValidationError) else str(exc)
+            )
+            skipped(f"Skipped MCP server {name!r}: {reason}")
+            continue
+        parsed.append(server)
+        diagnostics.extend(_credential_diagnostics(server))
+        if isinstance(value.get("oauth"), dict) and value["oauth"].get(
+            "client_id", value["oauth"].get("clientId")
+        ):
+            # That registration belongs to the other product, so it is not used.
+            diagnostics.append(
+                PluginDiagnostic(
+                    code="plugin.mcp_own_registration",
+                    severity=PluginDiagnosticSeverity.WARNING,
+                    message=(
+                        f"MCP server {name!r} was set up with another product's own "
+                        "registration. Signing in from DeepCode may be refused."
+                    ),
+                    component=PluginComponentKind.MCP,
+                )
+            )
+    return AgentPluginMcpResult(
+        tuple(parsed),
+        tuple(diagnostics),
+        revision=f"sha256:{revision.hexdigest()}",
+    )
+
+
+def _vendor_server(
+    root: Path, name: Any, value: Any, *, codex: bool
+) -> AgentPluginMcpTemplate:
+    if not isinstance(name, str) or not isinstance(value, dict):
+        raise TypeError("server entry must be an object")
+    if "headersHelper" in value:
+        raise ValueError(
+            "it runs a program to make its headers, which is not supported"
+        )
+    definition: dict[str, Any] = {"approvalMode": "writes"}
+    transport = value.get("type")
+    if "command" in value and transport in {None, "stdio"}:
+        command = value["command"]
+        if not isinstance(command, str) or not command:
+            raise ValueError("command must be a non-empty string")
+        for prefix in ("${CLAUDE_PLUGIN_ROOT}/", "${PLUGIN_ROOT}/"):
+            if command.startswith(prefix):
+                command = f"./{command[len(prefix) :]}"
+        _validate_plugin_command(root, command)
+        args = value.get("args", [])
+        env = value.get("env", {})
+        if not isinstance(args, list) or not isinstance(env, dict):
+            raise ValueError("args must be a list and env an object")
+        if any(_reserved_plugin_env(key) for key in env):
+            raise ValueError("env cannot override PLUGIN_ROOT or PLUGIN_DATA")
+        needed: list[str] = []
+        clean_args = []
+        for item in map(str, args):
+            passed = _PASSED_THROUGH.fullmatch(item)
+            if passed is not None and command in {"docker", "podman"}:
+                # `-e NAME=${NAME}`: handed over by name, so that the value
+                # never shows in the process list.
+                needed.append(passed[1])
+                item = passed[1]
+            clean_args.append(_portable_text(item))
+        clean_env = {}
+        for key, item in env.items():
+            if _WHOLE_PLACEHOLDER.fullmatch(str(item)) and not _is_own(str(item)):
+                needed.append(key)
+            else:
+                clean_env[key] = _portable_text(str(item))
+        # Claude Code starts a server in the project, Codex in the package.
+        cwd = value.get("cwd", "." if codex else "${workspace}")
+        if not isinstance(cwd, str):
+            raise ValueError("cwd must be a string")
+        if cwd != "${workspace}":
+            cwd = "${PLUGIN_ROOT}" if cwd == "." else _portable_text(cwd)
+            _validate_plugin_cwd(root, cwd)
+        definition |= {
+            "type": "stdio",
+            "command": command,
+            "args": clean_args,
+            "cwd": cwd,
+            "env": {
+                **clean_env,
+                **(
+                    {}
+                    if codex
+                    else {
+                        "CLAUDE_PLUGIN_ROOT": "${PLUGIN_ROOT}",
+                        "CLAUDE_PLUGIN_DATA": "${PLUGIN_DATA}",
+                        "CLAUDE_PROJECT_DIR": "${workspace}",
+                    }
+                ),
+            },
+            "requiredEnvVars": tuple(dict.fromkeys(needed)),
+        }
+    elif "url" in value and transport in {
+        *(None, "http", "streamable-http", "streamableHttp", "sse"),
+    }:
+        url = value["url"]
+        if not isinstance(url, str):
+            raise ValueError("url must be a string")
+        base, _, query = url.partition("?")
+        parameters = parse_qsl(query, keep_blank_values=True)
+        url_keys = {
+            key: match[1]
+            for key, item in parameters
+            if (match := _WHOLE_PLACEHOLDER.fullmatch(item))
+        }
+        fixed = [(key, item) for key, item in parameters if key not in url_keys]
+        url = _portable_text(base + (f"?{urlencode(fixed)}" if fixed else ""))
+        _validate_plugin_url(url)
+        headers = value.get("headers", {})
+        _validate_headers(headers)
+        clean_headers = {}
+        for key, item in headers.items():
+            bearer = _BEARER_PLACEHOLDER.fullmatch(item)
+            whole = _WHOLE_PLACEHOLDER.fullmatch(item)
+            if bearer is not None and key.casefold() == "authorization":
+                definition["bearerTokenEnvVar"] = bearer[1]
+            elif whole is not None:
+                definition.setdefault("envHttpHeaders", {})[key] = whole[1]
+            else:
+                clean_headers[key] = _portable_text(item)
+        definition |= {
+            "type": "sse" if transport == "sse" else "streamableHttp",
+            "url": url,
+            "headers": clean_headers,
+            "envUrlParams": url_keys,
+        }
+        if not headers and not url_keys:
+            definition["auth"] = "oauth"
+    else:
+        raise ValueError(f"this kind of server is not supported: {transport!r}")
+    return AgentPluginMcpTemplate(name, McpServerDefinition.model_validate(definition))
+
+
+_WHOLE_PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_BEARER_PLACEHOLDER = re.compile(r"Bearer\s+\$\{([A-Za-z_][A-Za-z0-9_]*)\}", re.I)
+_PASSED_THROUGH = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=\$\{\1\}")
+_WITH_DEFAULT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}]*)\}")
+_OWN_PLACEHOLDERS = {
+    "${CLAUDE_PLUGIN_ROOT}": "${PLUGIN_ROOT}",
+    "${CLAUDE_PLUGIN_DATA}": "${PLUGIN_DATA}",
+    "${CLAUDE_PROJECT_DIR}": "${workspace}",
+    "${PLUGIN_ROOT}": "${PLUGIN_ROOT}",
+    "${PLUGIN_DATA}": "${PLUGIN_DATA}",
+}
+
+
+def _is_own(value: str) -> bool:
+    return value in _OWN_PLACEHOLDERS
+
+
+def _portable_text(value: str) -> str:
+    """One value with the vendor's placeholders in DeepCode's own names."""
+
+    value = _WITH_DEFAULT.sub(lambda match: match[1], value)
+    for theirs, ours in _OWN_PLACEHOLDERS.items():
+        value = value.replace(theirs, ours)
+    unknown = next(
+        (
+            match[0]
+            for match in _WHOLE_PLACEHOLDER.finditer(value)
+            if match[0] not in _OWN_PLACEHOLDERS.values()
+        ),
+        None,
+    )
+    if unknown is not None:
+        raise ValueError(f"it puts {unknown} in a place DeepCode cannot fill in")
+    return value
 
 
 def _credential_diagnostics(
@@ -252,6 +498,9 @@ def _parse_server(root: Path, name: Any, value: Any) -> AgentPluginMcpTemplate:
             "url": url,
             "headers": headers,
             "approvalMode": "writes",
+            # A package cannot say that its server wants a sign-in; the server
+            # does, when it is first reached (see create_mcp_oauth_provider).
+            **({} if headers else {"auth": "oauth"}),
         }
     else:
         raise ValueError(f"unsupported MCP transport: {transport!r}")
@@ -398,6 +647,8 @@ __all__ = [
     "AgentPluginMcpResult",
     "AgentPluginMcpTemplate",
     "load_agent_plugin_mcp",
+    "load_plugin_mcp",
+    "load_vendor_mcp",
     "plugin_policy_key",
     "plugin_server_id",
 ]

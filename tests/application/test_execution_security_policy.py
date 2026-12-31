@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 import core.application.execution_security_policy as policy_module
 from core.application.execution_security_policy import ExecutionSecurityPolicy
 from core.domain.execution_permission import ExecutionPermissionMode
@@ -118,6 +120,74 @@ def test_legacy_settings_are_snapshotted_without_claiming_full_access(
     assert profile.permission_mode is ExecutionPermissionMode.FULL_AUTO
     assert profile.command_sandbox is True
     assert profile.filesystem_scope is FilesystemScope.WORKSPACE
+
+
+@pytest.mark.parametrize(
+    ("chosen", "config", "expected"),
+    [
+        # The Session's own choice, the configured default, an explicit old
+        # mode, else Ask: like any other Turn of that Session.
+        ("read_only", {"access_preset": "full_access"}, "read_only"),
+        (None, {"access_preset": "full_access"}, "full_access"),
+        (None, {"access_preset": "read_only"}, "read_only"),
+        (None, {"permission_mode": "plan", "explicit": True}, None),
+        (None, {}, "ask"),
+    ],
+)
+def test_an_automation_run_follows_its_session_but_not_the_environment(
+    tmp_path, monkeypatch, chosen, config, expected
+):
+    explicit = config.pop("explicit", False)
+    loaded = _config(**config)
+    if explicit:
+        loaded.security.model_fields_set.add("permission_mode")
+    monkeypatch.setattr(
+        policy_module, "load_automation_security", lambda _workspace: loaded.security
+    )
+    monkeypatch.setattr(
+        policy_module, "load_config_for_workspace", lambda _workspace: loaded
+    )
+    monkeypatch.setenv("DEEPCODE_PERMISSION_MODE", "full_auto")
+
+    profile = ExecutionSecurityPolicy().resolve(
+        _thread(tmp_path, chosen and ExecutionAccessPreset(chosen)),
+        execution_class=ExecutionClass.SCHEDULED_AUTOMATION,
+    )
+
+    assert profile.access_preset == expected
+    if explicit:
+        assert profile.permission_mode is ExecutionPermissionMode.PLAN
+
+
+def test_a_stricter_choice_reaches_an_automation_goal_that_is_under_way(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        policy_module,
+        "load_config_for_workspace",
+        lambda _workspace: _config(access_preset="full_access"),
+    )
+    owner = Turn(
+        thread_id="thr_security",
+        ordinal=1,
+        prompt="run",
+        goal_id="goal_security",
+        execution_class=ExecutionClass.SCHEDULED_AUTOMATION,
+        execution_security_profile=ExecutionSecurityProfile.for_preset(
+            ExecutionAccessPreset.ASK
+        ),
+    )
+
+    def next_turn(chosen):
+        return (
+            ExecutionSecurityPolicy()
+            .resolve(_thread(tmp_path, chosen), goal_turns=(owner,))
+            .access_preset
+        )
+
+    assert next_turn(ExecutionAccessPreset.READ_ONLY) is ExecutionAccessPreset.READ_ONLY
+    assert next_turn(ExecutionAccessPreset.FULL_ACCESS) is ExecutionAccessPreset.ASK
+    assert next_turn(None) is ExecutionAccessPreset.ASK
 
 
 def test_automation_goal_keeps_owner_policy_but_interactive_goal_can_switch(

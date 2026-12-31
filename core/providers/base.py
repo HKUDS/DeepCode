@@ -433,7 +433,26 @@ class LLMProvider(ABC):
         if kind in cls._TRANSIENT_ERROR_KINDS:
             return True
 
-        return cls._is_transient_error(response.content)
+        return any(
+            cls._is_transient_error(text)
+            for text in (response.content, response.error_type, response.error_code)
+        )
+
+    @staticmethod
+    def _error_body_text(body: Any) -> str:
+        """What a provider's error body says, for people to read.
+
+        A router names the provider behind it and quotes that one's own answer
+        in ``metadata.raw``; without it the message says next to nothing.
+        """
+        if isinstance(body, dict):
+            error = body.get("error") or body
+            detail = error if isinstance(error, dict) else {"message": error}
+            message, metadata = detail.get("message"), detail.get("metadata")
+            if isinstance(message, str) and message.strip():
+                raw = metadata.get("raw") if isinstance(metadata, dict) else None
+                return f"{message.strip()}: {raw}" if raw else message.strip()
+        return "" if body is None else str(body).strip()
 
     @staticmethod
     def _normalize_error_token(value: Any) -> str | None:
@@ -493,6 +512,17 @@ class LLMProvider(ABC):
         return True
 
     @staticmethod
+    def _content_blocks(content: Any) -> list[Any]:
+        """``content`` as a list of content blocks, for merging two messages."""
+        if isinstance(content, list):
+            return list(content)
+        if isinstance(content, str):
+            return [{"type": "text", "text": content}] if content else []
+        if isinstance(content, dict):
+            return [content]
+        return [{"type": "text", "text": str(content)}] if content else []
+
+    @staticmethod
     def _enforce_role_alternation(
         messages: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
@@ -523,7 +553,12 @@ class LLMProvider(ABC):
                 if isinstance(prev_content, str) and isinstance(curr_content, str):
                     prev["content"] = (prev_content + "\n\n" + curr_content).strip()
                 else:
-                    merged[-1] = dict(msg)
+                    # Block-list content (multimodal input, or a text block
+                    # carrying a cache_control marker) is merged block by
+                    # block. Replacing ``prev`` would silently drop it.
+                    prev["content"] = LLMProvider._content_blocks(
+                        prev_content
+                    ) + LLMProvider._content_blocks(curr_content)
             else:
                 merged.append(dict(msg))
 

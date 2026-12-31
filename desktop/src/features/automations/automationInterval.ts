@@ -42,7 +42,7 @@ export function automationIntervalSeconds(
   input: AutomationIntervalInput,
 ): AutomationIntervalResult {
   const value = input.value.trim();
-  if (!/^\d+$/.test(value)) {
+  if (!/^\d+$/.test(value) || Number(value) < 1) {
     return {
       intervalSeconds: null,
       error: "Interval value must be a positive whole number.",
@@ -53,7 +53,6 @@ export function automationIntervalSeconds(
   const multiplier = UNIT_SECONDS[input.unit];
   if (
     !Number.isSafeInteger(amount) ||
-    amount < 1 ||
     amount > Math.floor(Number.MAX_SAFE_INTEGER / multiplier)
   ) {
     return {

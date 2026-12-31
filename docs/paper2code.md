@@ -14,11 +14,20 @@ The method is described in the paper
 Paper2Code runs in the Desktop and Web clients:
 
 1. Start `deepcode desktop` or `deepcode web` and open a trusted project.
-2. Click **Paper** in the Session header, or type `/paper` in the composer, to
-   create a Paper2Code Session.
-3. Add the sources: a document, a URL, a repository, or written requirements.
-4. Review the plan when the workflow asks for it, then follow stage progress.
-   Generated files and artifacts appear in the Inspector.
+2. Open the menu next to the Session title and choose **New Paper2Code
+   Session**, or type `/paper` in the message box.
+3. Give it a file, a link, a repository or a written description, and choose
+   **Start**.
+4. Read the plan when it asks you to, then follow the stages. Generated files
+   appear in the review panel.
+
+A run writes files and runs commands in the project without asking each time,
+so it does not start while the Session's access is **Read only**.
+
+**Study the code it cites** also needs two MCP servers that DeepCode does not
+bring, `fetch` and `filesystem`, for a file or a link. If they are missing,
+**Start** shows the entries to add under `tools.mcpServers` in
+`~/.deepcode/deepcode_config.json`.
 
 The CLI command `deepcode test` that ran an old Paper2Code script has been
 removed. The workflow's runtime design is in

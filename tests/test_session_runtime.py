@@ -351,3 +351,44 @@ def test_compaction_is_refused_while_a_turn_runs(tmp_path) -> None:
         await registry.close_all()
 
     asyncio.run(exercise())
+
+
+def test_an_agent_forgets_what_was_taken_back(tmp_path) -> None:
+    """Also when as much was said since, and when `/compact` comes first."""
+
+    store = SessionStore(tmp_path / "sessions")
+    session = store.create_session(metadata={"workspace": str(tmp_path)})
+    session_id = session.session_id
+    registry = SessionRuntimeRegistry(store, _CompactingFactory())
+
+    async def acquire():
+        agent = await registry.acquire(
+            session_id,
+            workspace=str(tmp_path),
+            model=None,
+            approval_callback=lambda *_args: False,
+        )
+        registry.release(session_id)
+        return agent
+
+    async def exercise() -> None:
+        store.append_message(session_id, "user", "one")
+        store.append_message(session_id, "user", "secret")
+        agent = await acquire()
+        store.rewind_session(session_id, "rewind_1", keep=1)
+        store.append_message(session_id, "user", "instead")
+        assert await acquire() is agent
+        assert [m["content"] for m in agent.history] == ["one", "instead"]
+
+        store.rewind_session(session_id, "rewind_2", keep=1)
+        compaction = asyncio.create_task(registry.compact_live_history(session_id))
+        await asyncio.to_thread(agent.compact_started.wait, 5)
+        assert [m["content"] for m in agent.history] == ["one"]
+        # Said and stopped meanwhile: the agent has not seen it.
+        store.append_message(session_id, "user", "use tabs")
+        agent.finish_compact.set()
+        await compaction
+        assert "use tabs" in [m["content"] for m in (await acquire()).history]
+        await registry.close_all()
+
+    asyncio.run(exercise())

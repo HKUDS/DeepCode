@@ -12,6 +12,8 @@ import styles from "./ReasoningBlock.module.css";
 interface ReasoningBlockProps {
   item: Item;
   mode: TranscriptMode;
+  /** Whether the conversation view follows its end (see ThreadConversation). */
+  following: boolean;
 }
 
 interface DisclosureOverride {
@@ -44,7 +46,7 @@ function useReasoningDuration(item: Item, active: boolean): number | null {
     : null;
 }
 
-export function ReasoningBlock({ item, mode }: ReasoningBlockProps) {
+export function ReasoningBlock({ item, mode, following }: ReasoningBlockProps) {
   const { t } = useTranslation();
   const active = item.status === "in_progress";
   const payload = decodeReasoningPayload(item.payload);
@@ -56,10 +58,19 @@ export function ReasoningBlock({ item, mode }: ReasoningBlockProps) {
   const disclosureKey = `${item.id}:${item.status}:${mode}`;
   const [manualOverride, setManualOverride] =
     useState<DisclosureOverride | null>(null);
+  // Ended while the reader is away from the end: it stays open for them until
+  // they come back, as a run of steps does (useRunDisclosure).
+  const [held, setHeld] = useState(false);
+  const [wasActive, setWasActive] = useState(active);
+  if (wasActive !== active) {
+    setWasActive(active);
+    setHeld(!active && !following);
+  }
+  if (held && following) setHeld(false);
   const open =
     manualOverride?.key === disclosureKey
       ? manualOverride.open
-      : active || mode === "verbose";
+      : active || held || mode === "verbose";
 
   const durationLabel = duration === null ? null : formatDuration(duration);
   const title = active

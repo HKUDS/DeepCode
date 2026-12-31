@@ -44,7 +44,7 @@ def _lines(output) -> list[str]:
 
 
 def _reasoning_done():
-    # The kernel completes reasoning only after the whole response streamed.
+    # Its completion can come as late as the end of the whole response.
     return AgentReasoningCompleted(
         "r1",
         summary_text="",

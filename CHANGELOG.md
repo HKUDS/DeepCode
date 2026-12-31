@@ -5,6 +5,166 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-31 · Go back to before a message, side-by-side Sessions and a companion
+
+- **Go back to before a message, with the files.** In Desktop and the browser,
+  choose **↶** beside a message you sent, or enter `/rewind` for the last one.
+  The message and everything after it are put away, the files changed since then
+  change back, whether DeepCode edited them or a command did, and the text
+  returns to the message box. You see the files first and choose. Those that you
+  or another program changed later are marked and are not chosen for you. Until
+  you send anything else, **Undo** reverses this. The TUI has `/rewind` and
+  `/rewind undo`. See
+  [Sessions](docs/guide/sessions.md#go-back-to-before-a-message) for what cannot
+  come back.
+- **Several Sessions at once.** Each Session has its own address. In the
+  browser, drag one to the right half of the page to see it beside the open one,
+  or open it in a new window. A dot marks a Session that finished while you were
+  elsewhere, and in the browser a system notice can tell you when one needs you.
+  The service runs eight Turns at once instead of two. Sessions in the same
+  folder still take turns.
+- **A companion.** A lanternfish shows whether your Sessions are busy, waiting,
+  finished or stopped on an error, and lets you answer an approval from the page
+  you are on. The new `pet-maker` Skill draws one of your own, and pets made for
+  Codex work too. Choose **None** in **Settings → Companion** to hide it. See
+  [Companion and windows](docs/guide/make-it-yours.md).
+- **Every page and button gone over.** In a project that is a folder inside a
+  larger repository, the review panel now shows, opens and discards the right
+  files. A large change no longer empties the whole list. With its default
+  options, Paper2Code starts without a `tools` section in the settings file. When
+  the browser loses the connection and cannot confirm a message you sent, the
+  page says that it may have arrived.
+- **Before you update.** The database moves to version 20, and an older DeepCode
+  can no longer open it. Automations, also the ones you already have, now follow
+  the access of their own Session or your default. With **Full access** they no
+  longer ask, so choose **Ask** in the automation's Session if you want it to.
+
+## 2026-12-30 · Plugins made for Claude Code and Codex
+
+- **Install plugins from GitHub.** In **Extensions → Plugins**, search the
+  catalogs of Claude Code and Codex, or paste a GitHub address. The command line
+  has `deepcode plugin search`, `install` and `update`. A plugin never updates by
+  itself.
+- **See what is inside first.** Before anything is installed, DeepCode lists the
+  Skills, the command or address of each MCP server, the keys it needs, and the
+  repository and commit it came from.
+- **What DeepCode uses.** Skills and MCP servers work. Commands, agents, hooks,
+  language servers and ChatGPT apps are never run, and the plugin's page lists
+  them. See [Plugins](docs/LOCAL_PLUGINS.md).
+- **Type MCP keys on the page.** DeepCode keeps a key in a private file, gives it
+  only to that server and never shows it again. In Desktop and the browser, a
+  server is tested as soon as you add it, or once you have typed its key or signed
+  in, and turned on if the test passes.
+
+## 2026-12-29 · A new look for Desktop and Web
+
+- **A quieter page.** Light and dark themes are neutral, with one blue taken from
+  the logo. Each step, result and answered approval takes one line. Code colours
+  follow the theme you chose, not the one of the system.
+- **Approvals you can read.** The card asks a plain question and shows the change
+  or the command itself, which used to be folded away under the arguments.
+- **Less to look for.** Skills, plugins and MCP share the **Extensions** page.
+  Sessions that wait for an answer come first in the sidebar. Files, Skills and a
+  Goal are behind **+** in the message box, and you can type `/goal` there.
+- **Narrow windows.** The header takes one line and the message box fits the
+  window.
+- **Forks keep a tighter access.** A fork of a Session set to **Ask** or **Read
+  only** stays that way when your default is looser.
+- **No more Sign out button.** The browser stays connected while a page is open,
+  and for up to 12 hours after the last one is closed.
+
+## 2026-12-28 · Scripted Goals no longer wait forever
+
+- **Without a terminal, `loop` denies the approval and goes on.** In Ask mode a
+  scripted `deepcode loop` stopped at the first tool call that needed approval
+  and waited forever. It now denies the call and says so on stderr, like
+  `deepcode exec`. In a terminal nothing changes. (#445)
+
+## 2026-12-27 · The context window your vLLM server really has
+
+- **The size a vLLM server reports is used.** vLLM's model list gives the
+  context window only as `max_model_len`, which DeepCode did not read. It
+  guessed 128,000 tokens or more instead, so a long Session could outgrow a
+  server started with 16,384 before DeepCode compacted it. This applies when
+  DeepCode reads the model list from the server. (#446)
+
+## 2026-12-26 · Edits keep a file's line endings
+
+- **Lines outside the edit stay as they are.** `edit` read a file with its line
+  endings converted and wrote it back with the system's own. On macOS and Linux
+  a file with Windows line endings (CRLF) lost them on every line, and on
+  Windows a file with LF gained CRLF, so a one-line change showed up as a change
+  to the whole file. New lines now follow a file that uses CRLF throughout, and
+  a file with mixed endings keeps them outside the edit. (#442)
+- **The Windows permission check recognizes the mark it has just written.** The
+  file's time could be a few milliseconds ahead of the clock, so the mark was
+  ignored. This made DeepCode's own Windows tests fail now and then.
+
+## 2026-12-25 · No guessing which line to edit
+
+- **Text that appears more than once is refused.** When the same text was in a
+  file twice at different indentation, such as two `return None` lines, the
+  loose matching took the more indented one as the only match, changed it and
+  dropped its indentation. DeepCode now asks for more surrounding text, unless
+  the model chose to replace every match. (#441)
+
+## 2026-12-24 · Claude works on a fresh install again
+
+- **An API key works with version 2 of the `anthropic` package.** A fresh
+  install gets version 2, which refuses the two credentials DeepCode passed, so
+  every request with an Anthropic API key failed before it was sent. DeepCode
+  now passes only the key. It still sends it as `x-api-key`, which gateways may
+  read, and keeps the API version that accepts a `temperature`. (#443)
+
+## 2026-12-23 · Skills and context reach Claude through gateways
+
+- **Messages are joined, not replaced.** DeepCode puts a selected Skill or the
+  environment details in a message right before yours, and joins the two for
+  services that want alternating roles. With a Claude model on OpenRouter,
+  Requesty or Opper, the first of the two is marked for prompt caching, and
+  your message replaced it. Both are now sent, and the cache mark stays.
+  Messages that contain images are joined the same way. (#415)
+
+## 2026-12-22 · Edits that do not swallow a line
+
+- **A two-line edit no longer matches three lines.** When the text to replace
+  was two lines ending with a line break, and the file had one more line
+  between them, the loose matching replaced all three and the middle line was
+  lost. DeepCode now reports that the text was not found. (#407)
+
+## 2026-12-21 · Tool calls that keep their streamed arguments
+
+- **Streamed arguments reach the right tool call.** The OpenAI Responses API
+  names a call by its item id while its arguments stream in. DeepCode looked
+  only for the call id and dropped them, so with a service that does not
+  repeat the arguments at the end, the tool ran with none. Both ids now work,
+  also when several tools are called at once. (#406)
+
+## 2026-12-20 · Resumed Sessions without internal notes
+
+- **Internal notes are not shown as your messages.** DeepCode adds notes to a
+  Session for the model, such as a reminder that it is repeating itself. A
+  note saved from the model's history was not recognized when the Session was
+  resumed, so it appeared among the messages you had sent. It is now left
+  out, and the model still sees it. (#418)
+
+## 2026-12-19 · Search that stays fast around locked folders
+
+- **`grep` keeps ripgrep's results when some paths cannot be opened.** One
+  folder without read permission sent the whole search to a slower Python
+  scan, which also ignored `.gitignore`. DeepCode now uses what ripgrep found
+  in the folders it could read. (#419)
+- **The Python scan has limits.** It stops after 50,000 files, 30 seconds or
+  1,000 matching files, and the result says so. `grep` and `glob` calls also
+  have a two-minute deadline. (#419)
+
+## 2026-12-18 · Claude's encrypted reasoning is sent back
+
+- **Encrypted reasoning is replayed.** Claude can return part of its reasoning
+  encrypted, as a `redacted_thinking` block. DeepCode dropped that block, and
+  with thinking on, the request after a tool call could fail with a 400
+  error. The block now goes back unchanged and in order. (#413)
+
 ## 2026-12-16 · Website and documentation
 
 - **English and Chinese homepages.** The [website](website/README.md) includes

@@ -36,8 +36,33 @@ export function popDialog(panel: HTMLElement): void {
   if (index >= 0) openDialogs.splice(index, 1);
 }
 
+export function isDialogOpen(): boolean {
+  return openDialogs.length > 0;
+}
+
 export function isTopDialog(panel: HTMLElement): boolean {
   return openDialogs[openDialogs.length - 1] === panel;
+}
+
+/** Whether the focus is on nothing. */
+export function focusLost(): boolean {
+  const active = document.activeElement;
+  return !active || active === document.body;
+}
+
+/**
+ * Whether the user is at something that work done meanwhile must not take the
+ * focus from: an open dialog, or a text field. A frame may hold one.
+ */
+export function keyboardInUse(): boolean {
+  return (
+    isDialogOpen() ||
+    Boolean(
+      document.activeElement?.matches(
+        "input, textarea, select, iframe, [contenteditable='true']",
+      ),
+    )
+  );
 }
 
 /**
@@ -52,10 +77,6 @@ export function restoreFocus(target: HTMLElement | null): void {
   const focusUnderlyingDialog = () => {
     const panel = openDialogs[openDialogs.length - 1];
     if (panel) (focusableWithin(panel)[0] ?? panel).focus();
-  };
-  const focusLost = () => {
-    const active = document.activeElement;
-    return !active || active === document.body;
   };
   if (!target?.isConnected) {
     focusUnderlyingDialog();

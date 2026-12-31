@@ -701,6 +701,7 @@ def test_goal_without_budget_stops_after_20_unattended_continuations(
     assert outcome is not None
     assert outcome.source is GoalDecisionSource.RUNTIME
     assert "20 automatic continuations" in outcome.reason
+    assert outcome.reason_code == "no_decision"
     assert goals.execution_settled(current, outcome)
 
     # Resuming is the user's decision to go on, so the count starts over.
@@ -730,16 +731,20 @@ FAILED_RUN_BESIDE_SUCCESS = (
 
 
 @pytest.mark.parametrize(
-    ("work", "reason"),
+    ("work", "reason", "code"),
     [
-        ((NO_WORK,) * 3, "did no work"),
-        ((FAILED_RUN,) * 3, "had no step that succeeded"),
-        ((NO_WORK, FAILED_RUN, NO_WORK), "had no step that succeeded"),
+        ((NO_WORK,) * 3, "did no work", "no_work"),
+        ((FAILED_RUN,) * 3, "had no step that succeeded", "no_step_succeeded"),
+        (
+            (NO_WORK, FAILED_RUN, NO_WORK),
+            "had no step that succeeded",
+            "no_step_succeeded",
+        ),
     ],
 )
 @pytest.mark.parametrize("budget", [None, 1_000_000])
 def test_three_stuck_automatic_turns_block_the_goal(
-    tmp_path, work, reason, budget
+    tmp_path, work, reason, code, budget
 ) -> None:
     goals, turns, session_id = _recorded_extension(tmp_path)
     goals.create(
@@ -761,6 +766,7 @@ def test_three_stuck_automatic_turns_block_the_goal(
     assert outcome is not None
     assert outcome.source is GoalDecisionSource.RUNTIME
     assert reason in outcome.reason
+    assert outcome.reason_code == code
 
 
 @pytest.mark.parametrize(

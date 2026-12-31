@@ -869,12 +869,11 @@ class EventRenderer:
     def _settle_reasoning(self) -> None:
         """Show the live reasoning block once the model moves on.
 
-        The kernel completes a reasoning block only when the whole response
-        has ended, after its answer streamed. Waiting for that put the
-        "Thought for" card below the answer and kept the status line on
-        "Thinking" while the answer arrived. The model stopped thinking when
-        it began to answer or called a tool, so the card is printed then,
-        timed to that moment; the late completion only updates the record.
+        The kernel completes a thought when the answer begins, but one that
+        leads to a tool call only when the whole response has ended. The
+        model stopped thinking when it called the tool, so the card is
+        printed then, timed to that moment; a late completion only updates
+        the record.
         """
         reasoning_id = self._active_reasoning_id
         if reasoning_id is None:

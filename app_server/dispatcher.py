@@ -11,9 +11,10 @@ from app_server.errors import (
     MethodNotFound,
     NotInitialized,
     ProtocolMismatch,
+    RpcError,
 )
 from app_server.protocol import methods as rpc_methods
-from app_server.protocol.codec import DEFAULT_MAX_MESSAGE_BYTES
+from app_server.protocol.codec import DEFAULT_MAX_MESSAGE_BYTES, encode_message
 from app_server.protocol.models import Request
 from app_server.protocol.retry import retry_capabilities
 from app_server.protocol.timeouts import timeout_capabilities
@@ -25,6 +26,7 @@ from core.application.errors import (
     ThreadNotFoundError,
     TurnNotSteerableError,
 )
+from core.application.rewind_service import rewind_offer_view, rewind_view
 from core.application.views import (
     agent_preset_view,
     approval_view,
@@ -46,6 +48,9 @@ from core.application.views import (
     mcp_probe_view,
     plugin_diagnostic_view,
     plugin_info_view,
+    pet_view,
+    plugin_market_view,
+    plugin_preview_view,
     project_view,
     skill_detail_view,
     skill_info_view,
@@ -251,6 +256,15 @@ class Dispatcher:
             rpc_methods.PLUGINS_ADD: self._plugins_add,
             rpc_methods.PLUGINS_SET_ENABLED: self._plugins_set_enabled,
             rpc_methods.PLUGINS_REMOVE: self._plugins_remove,
+            rpc_methods.PLUGINS_CATALOG: self._plugins_catalog,
+            rpc_methods.PLUGINS_CATALOG_REMOVE: self._plugins_catalog_remove,
+            rpc_methods.PLUGINS_PREVIEW: self._plugins_preview,
+            rpc_methods.PLUGINS_INSTALL: self._plugins_install,
+            rpc_methods.PETS_LIST: self._pets_list,
+            rpc_methods.PETS_READ: self._pets_read,
+            rpc_methods.PETS_UPLOAD: self._pets_upload,
+            rpc_methods.PETS_SAVE: self._pets_save,
+            rpc_methods.PETS_REMOVE: self._pets_remove,
             rpc_methods.HOOKS_LIST: self._hooks_list,
             rpc_methods.HOOKS_APPROVE: self._hooks_approve,
             rpc_methods.MCP_LIST: self._mcp_list,
@@ -260,6 +274,7 @@ class Dispatcher:
             rpc_methods.MCP_PRESET_ADD: self._mcp_preset_add,
             rpc_methods.MCP_SET_ENABLED: self._mcp_set_enabled,
             rpc_methods.MCP_PROBE: self._mcp_probe,
+            rpc_methods.MCP_KEYS_SET: self._mcp_keys_set,
             rpc_methods.MCP_TOOL_CHANGES_ACCEPT: self._mcp_tool_changes_accept,
             rpc_methods.MCP_OAUTH_START: self._mcp_oauth_start,
             rpc_methods.MCP_OAUTH_CANCEL: self._mcp_oauth_cancel,
@@ -288,6 +303,9 @@ class Dispatcher:
             rpc_methods.THREAD_ARCHIVE: self._thread_archive,
             rpc_methods.THREAD_DELETE: self._thread_delete,
             rpc_methods.THREAD_FORK: self._thread_fork,
+            rpc_methods.THREAD_REWIND_PREVIEW: self._thread_rewind_preview,
+            rpc_methods.THREAD_REWIND: self._thread_rewind,
+            rpc_methods.THREAD_REWIND_UNDO: self._thread_rewind_undo,
             rpc_methods.THREAD_GOAL_GET: self._thread_goal_get,
             rpc_methods.THREAD_GOAL_SET: self._thread_goal_set,
             rpc_methods.THREAD_GOAL_PAUSE: self._thread_goal_pause,
@@ -311,6 +329,7 @@ class Dispatcher:
             rpc_methods.WORKFLOW_RESPOND: self._workflow_respond,
             rpc_methods.ARTIFACT_LIST: self._artifact_list,
             rpc_methods.ARTIFACT_READ: self._artifact_read,
+            rpc_methods.APPROVAL_LIST: self._approval_list,
             rpc_methods.APPROVAL_RESPOND: self._approval_respond,
             rpc_methods.EVENT_REPLAY: self._event_replay,
             rpc_methods.FILE_LIST: self._file_list,
@@ -532,7 +551,7 @@ class Dispatcher:
     def _provider_test(self, params: Params) -> dict[str, Any]:
         params.only("connectionId", "projectId", "model", "connection", "mode")
         return self.application.llm.test(
-            str(params.string("connectionId")),
+            params.string("connectionId", required=False),
             project_id=params.string("projectId", required=False),
             model_id=params.string("model", required=False),
             draft=params.object("connection", required=False),
@@ -691,6 +710,77 @@ class Dispatcher:
         removed = self.application.plugins.remove(str(params.string("pluginId")))
         return {"removed": True, "plugin": plugin_info_view(removed)}
 
+    def _plugins_catalog(self, params: Params) -> dict[str, Any]:
+        params.only("refresh")
+        return plugin_market_view(
+            self.application.plugins.market(refresh=params.boolean("refresh"))
+        )
+
+    def _plugins_catalog_remove(self, params: Params) -> dict[str, Any]:
+        params.only("catalogId")
+        return plugin_market_view(
+            self.application.plugins.remove_catalog(str(params.string("catalogId")))
+        )
+
+    def _pets_list(self, params: Params) -> dict[str, Any]:
+        params.only()
+        return {"pets": [pet_view(pet) for pet in self.application.pets.list()]}
+
+    def _pets_read(self, params: Params) -> dict[str, Any]:
+        params.only("petId", "offset")
+        return self.application.pets.read(
+            str(params.string("petId")),
+            params.integer("offset", default=0, maximum=None),
+        )
+
+    def _pets_upload(self, params: Params) -> dict[str, Any]:
+        params.only("data", "uploadId")
+        return {
+            "uploadId": self.application.pets.upload(
+                str(params.string("data")), params.string("uploadId", required=False)
+            )
+        }
+
+    def _pets_save(self, params: Params) -> dict[str, Any]:
+        params.only("petId", "name", "description", "uploadId")
+        return {
+            "pet": pet_view(
+                self.application.pets.save(
+                    params.string("name", required=False, allow_empty=True) or "",
+                    params.string("description", required=False, allow_empty=True)
+                    or "",
+                    params.string("uploadId", required=False),
+                    pet_id=params.string("petId", required=False),
+                )
+            )
+        }
+
+    def _pets_remove(self, params: Params) -> dict[str, Any]:
+        params.only("petId")
+        self.application.pets.remove(str(params.string("petId")))
+        return self._pets_list(Params({}))
+
+    def _plugins_preview(self, params: Params) -> dict[str, Any]:
+        """Download a plugin to look at: an address, a catalog's, or an update."""
+
+        params.only("source", "catalogId", "name", "pluginId")
+        plugins = self.application.plugins
+        if "pluginId" in params.values:
+            found = plugins.look_for_update(str(params.string("pluginId")))
+        elif "catalogId" in params.values:
+            found = plugins.look_at_entry(
+                str(params.string("catalogId")), str(params.string("name"))
+            )
+        else:
+            found = plugins.look(str(params.string("source")))
+        return plugin_preview_view(found)
+
+    def _plugins_install(self, params: Params) -> dict[str, Any]:
+        params.only("previewId")
+        return self._plugin_discovery_view(
+            self.application.plugins.install(str(params.string("previewId")))
+        )
+
     @staticmethod
     def _plugin_discovery_view(discovery) -> dict[str, Any]:
         return {
@@ -785,6 +875,19 @@ class Dispatcher:
         return mcp_probe_view(
             self.application.mcp.probe(
                 str(params.string("name")),
+                project_id=params.string("projectId", required=False),
+            )
+        )
+
+    def _mcp_keys_set(self, params: Params) -> dict[str, Any]:
+        params.only("projectId", "name", "keys")
+        keys = params.object("keys") or {}
+        if not all(value is None or isinstance(value, str) for value in keys.values()):
+            raise InvalidParams("keys must hold text, or null to forget a key")
+        return mcp_inventory_view(
+            self.application.mcp.set_keys(
+                str(params.string("name")),
+                keys,
                 project_id=params.string("projectId", required=False),
             )
         )
@@ -1242,13 +1345,19 @@ class Dispatcher:
         return {"thread": thread_view(thread)}
 
     def _thread_archive(self, params: Params) -> dict[str, Any]:
-        params.only("threadId")
-        thread = self.application.threads.archive(str(params.string("threadId")))
+        params.only("threadId", "archived")
+        thread = self.application.threads.archive(
+            str(params.string("threadId")),
+            archived=params.boolean("archived", default=True),
+        )
         return {"thread": thread_view(thread)}
 
     def _thread_delete(self, params: Params) -> dict[str, Any]:
-        params.only("threadId")
-        result = self.application.deletions.delete(str(params.string("threadId")))
+        params.only("threadId", "removeWorktree")
+        result = self.application.deletions.delete(
+            str(params.string("threadId")),
+            remove_worktree=params.boolean("removeWorktree"),
+        )
         return {
             "threadId": result.thread_id,
             "cleanupPending": result.cleanup_pending,
@@ -1261,6 +1370,36 @@ class Dispatcher:
             title=params.string("title", required=False),
         )
         return {"thread": thread_view(thread)}
+
+    def _thread_rewind_preview(self, params: Params) -> dict[str, Any]:
+        params.only("threadId", "turnId")
+        return rewind_offer_view(
+            self.application.rewinds.offer(
+                str(params.string("threadId")), str(params.string("turnId"))
+            )
+        )
+
+    def _thread_rewind(self, params: Params) -> dict[str, Any]:
+        params.only("threadId", "turnId", "lastTurnId", "files")
+        files = params.object("files") or {}
+        if any(not isinstance(revision, str) for revision in files.values()):
+            raise InvalidParams("files must name a revision for each file")
+        return rewind_view(
+            self.application.rewinds.rewind(
+                str(params.string("threadId")),
+                str(params.string("turnId")),
+                last_turn_id=str(params.string("lastTurnId")),
+                files=files,
+            )
+        )
+
+    def _thread_rewind_undo(self, params: Params) -> dict[str, Any]:
+        params.only("threadId", "rewindId")
+        return rewind_view(
+            self.application.rewinds.undo(
+                str(params.string("threadId")), str(params.string("rewindId"))
+            )
+        )
 
     def _thread_goal_get(self, params: Params) -> dict[str, Any]:
         params.only("threadId")
@@ -1464,6 +1603,18 @@ class Dispatcher:
             "outcome": (goal_outcome_view(outcome) if outcome is not None else None),
         }
 
+    def _prompt(self, params: Params) -> str:
+        """The prompt, refused before any work starts if its reply cannot be sent:
+        the reply holds it twice, in the Turn and in the message."""
+        prompt = str(params.string("prompt", allow_empty=True))
+        if len(encode_message({"prompt": prompt})) * 3 > self.max_message_bytes:
+            raise RpcError(
+                -32004,
+                "The message is too long. Send less at once, or attach it as a file.",
+                stable_code="REQUEST_TOO_LARGE",
+            )
+        return prompt
+
     def _turn_start(self, params: Params) -> dict[str, Any]:
         params.only(
             "threadId",
@@ -1476,7 +1627,7 @@ class Dispatcher:
         )
         snapshot = self.application.turns.start(
             str(params.string("threadId")),
-            prompt=str(params.string("prompt", allow_empty=True)),
+            prompt=self._prompt(params),
             message_id=str(params.string("messageId", allow_empty=True)),
             skill_ids=params.string_array(
                 "skills",
@@ -1501,7 +1652,7 @@ class Dispatcher:
         )
         snapshot = self.application.turns.enqueue(
             str(params.string("threadId")),
-            prompt=str(params.string("prompt", allow_empty=True)),
+            prompt=self._prompt(params),
             message_id=str(params.string("messageId", allow_empty=True)),
             skill_ids=params.string_array(
                 "skills",
@@ -1643,6 +1794,17 @@ class Dispatcher:
             "directory": content.directory,
         }
 
+    def _approval_list(self, params: Params) -> dict[str, Any]:
+        """What waits for an answer, in every Session."""
+
+        params.only()
+        return {
+            "approvals": [
+                approval_view(approval)
+                for approval in self.application.approvals.pending()
+            ]
+        }
+
     def _approval_respond(self, params: Params) -> dict[str, Any]:
         params.only("approvalId", "decision", "message")
         raw_decision = str(params.string("decision"))
@@ -1685,12 +1847,13 @@ class Dispatcher:
         }
 
     def _file_list(self, params: Params) -> dict[str, Any]:
-        params.only("threadId", "path", "depth", "limit")
+        params.only("threadId", "path", "depth", "limit", "query")
         entries, truncated = self.application.files.list(
             str(params.string("threadId")),
             path=str(params.string("path", required=False, allow_empty=True) or ""),
             depth=params.integer("depth", default=2, minimum=1, maximum=8),
             limit=params.integer("limit", default=750, minimum=1, maximum=750),
+            query=str(params.string("query", required=False, allow_empty=True) or ""),
         )
         return {
             "entries": [file_entry_view(entry) for entry in entries],

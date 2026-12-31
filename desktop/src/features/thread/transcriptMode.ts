@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect } from "react";
+
+import { storedState } from "../../app/storedState";
 
 export type TranscriptMode = "normal" | "verbose" | "summary";
 
@@ -8,20 +10,10 @@ export const transcriptModes: readonly TranscriptMode[] = [
   "summary",
 ];
 
-const STORAGE_KEY = "deepcode.desktop.transcriptMode";
-
-function isTranscriptMode(value: string | null): value is TranscriptMode {
-  return transcriptModes.some((mode) => mode === value);
-}
-
-function initialMode(): TranscriptMode {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    return isTranscriptMode(stored) ? stored : "normal";
-  } catch {
-    return "normal";
-  }
-}
+const store = storedState<TranscriptMode>(
+  "deepcode.desktop.transcriptMode",
+  (value) => transcriptModes.find((mode) => mode === value) ?? "normal",
+);
 
 export function nextTranscriptMode(mode: TranscriptMode): TranscriptMode {
   const index = transcriptModes.indexOf(mode);
@@ -29,16 +21,7 @@ export function nextTranscriptMode(mode: TranscriptMode): TranscriptMode {
 }
 
 export function useTranscriptMode() {
-  const [mode, setMode] = useState<TranscriptMode>(initialMode);
-
-  const selectMode = useCallback((next: TranscriptMode) => {
-    setMode(next);
-    try {
-      localStorage.setItem(STORAGE_KEY, next);
-    } catch {
-      // Private storage modes may reject writes; the in-memory choice remains.
-    }
-  }, []);
+  const mode = store.use();
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -50,20 +33,12 @@ export function useTranscriptMode() {
         event.key.toLowerCase() === "o"
       ) {
         event.preventDefault();
-        setMode((current) => {
-          const next = nextTranscriptMode(current);
-          try {
-            localStorage.setItem(STORAGE_KEY, next);
-          } catch {
-            // Keep the active UI responsive even when storage is unavailable.
-          }
-          return next;
-        });
+        store.set(nextTranscriptMode(store.get()));
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  return { mode, selectMode };
+  return { mode, selectMode: store.set };
 }

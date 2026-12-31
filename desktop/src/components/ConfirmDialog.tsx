@@ -1,4 +1,4 @@
-import { useId, useRef, type ReactNode } from "react";
+import { useId, useRef, type ReactNode, type RefObject } from "react";
 
 import { Dialog } from "./Dialog";
 import styles from "./ConfirmDialog.module.css";
@@ -12,6 +12,10 @@ export interface ConfirmDialogProps {
   /** ``danger`` colours the confirm button for destructive actions. */
   tone?: "default" | "danger";
   busy?: boolean;
+  /** There is nothing to confirm yet, or it is not possible. */
+  confirmDisabled?: boolean;
+  /** Where focus goes when the control that asked is gone by then. */
+  returnFocus?: RefObject<HTMLElement | null>;
   onConfirm(): void;
   onCancel(): void;
 }
@@ -28,6 +32,8 @@ export function ConfirmDialog({
   cancelLabel,
   tone = "default",
   busy = false,
+  confirmDisabled = false,
+  returnFocus,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -43,6 +49,7 @@ export function ConfirmDialog({
       labelledBy={titleId}
       aria-describedby={bodyId}
       initialFocus={cancelRef}
+      returnFocus={returnFocus}
       busy={busy}
       onClose={onCancel}
     >
@@ -59,7 +66,7 @@ export function ConfirmDialog({
           className={styles.confirm}
           data-tone={tone}
           onClick={onConfirm}
-          disabled={busy}
+          disabled={busy || confirmDisabled}
         >
           {confirmLabel}
         </button>

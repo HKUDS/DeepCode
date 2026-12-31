@@ -25,23 +25,9 @@ export function mcpTransportLabel(transport: string, t: TFunction): string {
   }
 }
 
-/** A server's configuration state, in words. */
-export function mcpConfigurationLabel(
-  state: McpServerInfo["configurationState"],
-  t: TFunction,
-): string {
-  switch (state) {
-    case "configured":
-      return t("mcp.configuration.configured", "Ready");
-    case "invalid":
-      return t("mcp.configuration.invalid", "Invalid");
-    case "disabled":
-      return t("mcp.configuration.disabled", "Disabled");
-    case "blocked":
-      return t("mcp.configuration.blocked", "Waiting for project trust");
-    case "missing_credentials":
-      return t("mcp.configuration.missingCredentials", "Missing credentials");
-  }
+/** An address as it can be shown: a key in it is named, not spelled out. */
+export function withoutKeys(url: string | null): string | null {
+  return url?.replace(/([?&][^=&#]*=)[^&#]*/g, "$1••••••").replace(/\/\/[^/?#@]*@/, "//••••••@") ?? null;
 }
 
 /**
@@ -100,9 +86,14 @@ export function mcpApprovalLabel(
   }
 }
 
-/** The state shown on a server's badge: its runtime state, or disabled. */
+/**
+ * The state shown on a server's badge: its runtime state, or disabled. One
+ * that is off can still be connecting, while it is tested.
+ */
 export function mcpStatus(server: McpServerInfo): string {
-  return server.enabled ? server.runtimeState : "disabled";
+  return server.enabled || server.runtimeState === "connecting"
+    ? server.runtimeState
+    : "disabled";
 }
 
 /**
@@ -111,8 +102,9 @@ export function mcpStatus(server: McpServerInfo): string {
  * as it comes rather than as nothing.
  */
 export function mcpStatusLabel(server: McpServerInfo, t: TFunction): string {
-  if (!server.enabled) return t("mcp.status.disabled", "Disabled");
-  switch (server.runtimeState) {
+  switch (mcpStatus(server)) {
+    case "disabled":
+      return t("mcp.status.disabled", "Disabled");
     case "stopped":
       return t("mcp.status.stopped", "Not connected");
     case "connecting":
@@ -182,26 +174,16 @@ export function mcpToolChangeLabel(
   });
 }
 
-/** A template's category, in words; a category DeepCode does not know keeps its name. */
-export function mcpCategoryLabel(category: string, t: TFunction): string {
-  switch (category) {
-    case "browser":
-      return t("mcp.category.browser", "Browser");
-    case "docs":
-      return t("mcp.category.docs", "Documentation");
-    case "web":
-      return t("mcp.category.web", "Web");
-    case "api":
-      return t("mcp.category.api", "API");
-    case "design":
-      return t("mcp.category.design", "Design");
-    case "productivity":
-      return t("mcp.category.productivity", "Productivity");
-    case "code":
-      return t("mcp.category.code", "Code");
-    case "database":
-      return t("mcp.category.database", "Database");
-    default:
-      return category;
-  }
+/** How much a server offers, in words. */
+export function capabilitySummary(
+  t: TFunction,
+  toolCount: number,
+  resourceCount: number,
+  promptCount: number,
+): string {
+  return t(
+    "mcp.capabilitySummary",
+    "{{tools}} tools · {{resources}} resources · {{prompts}} prompts",
+    { tools: toolCount, resources: resourceCount, prompts: promptCount },
+  );
 }

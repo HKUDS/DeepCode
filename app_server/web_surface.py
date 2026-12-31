@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import json
 import os
@@ -21,7 +22,12 @@ from core.version import __version__
 
 ASSET_DIRECTORY = Path(__file__).with_name("web_assets")
 MAX_UPLOAD = 10 * 1024 * 1024
+MAX_UPLOADS = 64 * 1024 * 1024
 MAX_DOWNLOAD = 32 * 1024 * 1024
+# Inside the workspace, where the tools can read them, but apart from the
+# project's own files.
+UPLOAD_FOLDER = (".deepcode", "uploads")
+UPLOAD_NAME = re.compile(r"deepcode-upload-[0-9a-f]{24}-")
 
 
 def read_web_build(assets: Path = ASSET_DIRECTORY) -> dict | None:
@@ -46,6 +52,47 @@ async def _file_io(function, *args):
         raise
 
 
+def _open_uploads(root: Path) -> tuple[Path, int | None]:
+    """The upload folder, and a descriptor of it where the system has those.
+
+    A repository can ship either part as a link, and files would then be
+    written and deleted wherever it points, so a link is refused.
+    """
+    folder = root.joinpath(*UPLOAD_FOLDER)
+    directory = None
+    try:
+        if os.open in os.supports_dir_fd:
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            directory = os.open(root, flags)
+            for name in UPLOAD_FOLDER:
+                parent = directory
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(name, dir_fd=parent)
+                directory = os.open(name, flags, dir_fd=parent)
+                os.close(parent)
+        else:
+            folder.mkdir(parents=True, exist_ok=True)
+            if folder.resolve() != folder:
+                raise NotADirectoryError(folder)
+        # It leaves out itself too, so Git shows nothing of this folder.
+        with contextlib.suppress(FileExistsError):
+            ignore = os.open(
+                ".gitignore" if directory is not None else folder / ".gitignore",
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o644,
+                dir_fd=directory,
+            )
+            with os.fdopen(ignore, "w") as stream:
+                stream.write("*\n")
+    except OSError as exc:
+        if directory is not None:
+            os.close(directory)
+        raise web.HTTPConflict(
+            text=f"Files cannot be saved in {folder}: {exc.strerror or exc}"
+        ) from exc
+    return folder, directory
+
+
 class WebSurface:
     def __init__(
         self, application, auth: BrowserAuth, phase, *, assets: Path = ASSET_DIRECTORY
@@ -68,6 +115,7 @@ class WebSurface:
             web.get("/assets/{path:.*}", self.asset),
             web.get("/api/session", self.session),
             web.post("/api/uploads", self.upload),
+            web.delete("/api/uploads", self.remove_upload),
             web.get("/api/download", self.download),
         ]
 
@@ -126,26 +174,21 @@ class WebSurface:
             )
         except ApplicationError as exc:
             raise web.HTTPForbidden(text=exc.user_message) from exc
-        # A new root-level file avoids following user-controlled subdirectories
-        # or accepting a browser-local path as a server filesystem path.
+        # Only the name counts: a browser-local path is never a path here.
         name = (
-            re.sub(
-                r"[^\w.\-]", "_", Path(request.query.get("name", "attachment")).name
-            )[:100]
+            re.sub(r"[^\w.\-]", "_", Path(request.query.get("name", "attachment")).name)
             or "attachment"
         )
+        # A file system takes 255 bytes. The ending stays: it tells the kind.
+        ending = Path(name).suffix[:20].encode()
+        if len(name.encode()) > 200:
+            name = (name.encode()[: 200 - len(ending)] + ending).decode(errors="ignore")
         filename = f"deepcode-upload-{secrets.token_hex(12)}-{name}"
         async with self._uploads, self._upload_lock:
-            directory = (
-                os.open(context.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-                if os.open in os.supports_dir_fd
-                else None
-            )
+            folder, directory = _open_uploads(context.root)
             staging_name = f".{filename}.part"
-            target = (
-                staging_name if directory is not None else context.root / staging_name
-            )
-            destination = filename if directory is not None else context.root / filename
+            target = staging_name if directory is not None else folder / staging_name
+            destination = filename if directory is not None else folder / filename
             descriptor = None
             completed = False
             try:
@@ -153,16 +196,17 @@ class WebSurface:
                     lambda: sum(
                         path.stat().st_size
                         for path in itertools.chain(
-                            context.root.glob("deepcode-upload-*"),
-                            context.root.glob(".deepcode-upload-*.part"),
+                            folder.glob("deepcode-upload-*"),
+                            folder.glob(".deepcode-upload-*.part"),
                         )
                         if path.is_file() and not path.is_symlink()
                     )
                 )
-                if existing >= 64 * 1024 * 1024:
-                    raise web.HTTPConflict(
-                        text="Remove unused uploaded files before adding more (64 MiB workspace upload budget)"
-                    )
+                no_room = web.HTTPConflict(
+                    text=f"Remove files you no longer need from {folder} before adding more (64 MiB in all)"
+                )
+                if existing >= MAX_UPLOADS:
+                    raise no_room
                 descriptor = os.open(
                     target,
                     os.O_WRONLY
@@ -174,14 +218,16 @@ class WebSurface:
                     dir_fd=directory,
                 )
                 if os.name == "nt":
-                    await _file_io(ensure_private_file, context.root / staging_name)
+                    await _file_io(ensure_private_file, folder / staging_name)
                 count = 0
                 async for chunk in request.content.iter_chunked(64 * 1024):
                     count += len(chunk)
-                    if count > MAX_UPLOAD or existing + count > 64 * 1024 * 1024:
+                    if count > MAX_UPLOAD:
                         raise web.HTTPRequestEntityTooLarge(
                             max_size=MAX_UPLOAD, actual_size=count
                         )
+                    if existing + count > MAX_UPLOADS:
+                        raise no_room
 
                     # os.write may be partial even for a regular file.
                     def write_all(data=chunk):
@@ -211,7 +257,7 @@ class WebSurface:
                     await _file_io(os.fsync, directory)
                 completed = True
                 return web.json_response(
-                    {"path": str(context.root / filename), "name": name, "size": count}
+                    {"path": str(folder / filename), "name": name, "size": count}
                 )
             finally:
                 if descriptor is not None:
@@ -223,6 +269,46 @@ class WebSurface:
                         pass
                 if directory is not None:
                     os.close(directory)
+
+    async def remove_upload(self, request):
+        """Delete the copy of a file that was taken off its message again."""
+        self.auth.require(request)
+        name = Path(request.query.get("path", "")).name
+        upload = UPLOAD_NAME.match(name)
+        if upload is None:
+            raise web.HTTPBadRequest(text="Only an uploaded copy can be removed")
+
+        def remove():
+            context = self.application.workspaces.resolve(
+                request.query.get("threadId", ""), require_trusted=True
+            )
+            # Another window may have sent it, and the answer still needs it.
+            with self.application.database.read() as connection:
+                sent = connection.execute(
+                    "SELECT 1 FROM turns WHERE thread_id = :thread"
+                    " AND instr(prompt, :upload) UNION ALL"
+                    " SELECT 1 FROM items WHERE thread_id = :thread"
+                    " AND kind = 'user_message' AND instr(payload_json, :upload)",
+                    {"thread": context.thread.id, "upload": upload[0]},
+                ).fetchone()
+            if sent:
+                return
+            folder, directory = _open_uploads(context.root)
+            try:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(
+                        name if directory is not None else folder / name,
+                        dir_fd=directory,
+                    )
+            finally:
+                if directory is not None:
+                    os.close(directory)
+
+        try:
+            await asyncio.to_thread(remove)
+        except ApplicationError as exc:
+            raise web.HTTPForbidden(text=exc.user_message) from exc
+        return web.json_response({})
 
     async def download(self, request):
         self.auth.require(request)

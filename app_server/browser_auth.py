@@ -85,8 +85,11 @@ class BrowserAuth:
             raise web.HTTPUnauthorized(text="Browser session expired; open a new link")
         return session
 
-    def revoke(self, session: str) -> None:
-        self._sessions.pop(session, None)
+    def renew(self, session: str) -> None:
+        """Count the lifetime from now: a page in use is never cut off."""
+
+        if self.remaining(session):
+            self._sessions[session] = self._clock() + self.SESSION_TTL
 
     def _prune(self, entries: dict[str, float]) -> None:
         now = self._clock()

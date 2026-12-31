@@ -485,7 +485,7 @@ async def test_probe_lets_a_caller_cancellation_through(tmp_path, monkeypatch) -
 
     started = asyncio.Event()
 
-    async def hang(self):
+    async def hang(self, *, timeout_seconds):
         started.set()
         await asyncio.Event().wait()
 
@@ -508,7 +508,7 @@ async def test_probe_reports_a_server_side_cancellation_as_a_failure(
 
     from core.mcp import probe
 
-    async def cancelled(self):
+    async def cancelled(self, *, timeout_seconds):
         raise asyncio.CancelledError()
 
     monkeypatch.setattr(probe.McpConnection, "start", cancelled)
@@ -553,3 +553,16 @@ async def test_two_servers_exposing_the_same_tools_report_a_binding_overlap(
         await runtime.aclose()
         await registry.aclose()
     assert not registry.tool_names
+
+
+@pytest.mark.asyncio
+async def test_probe_says_what_a_command_printed_before_it_stopped(
+    tmp_path, monkeypatch
+) -> None:
+    from core.mcp.probe import probe_mcp_server
+
+    monkeypatch.setenv("DEEPCODE_HOME", str(tmp_path))
+    stops = _server(tmp_path, args=["-c", "raise SystemExit('the port is taken')"])
+    result = await probe_mcp_server(stops)
+    assert result.ok is False
+    assert (result.error or "").endswith("\nthe port is taken")

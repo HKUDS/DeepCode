@@ -42,6 +42,40 @@
 
 ## 📰 新闻
 
+- **2026-12-31** ⏪ **能退回、能并排，还多了一只宠物**
+  - **退回到这句话之前。** 点你发过的话旁边的 **↶**，或输入 `/rewind`，对话和之后改过的文件会一起退回，那句话也会放回输入框，改一改就能重发。退回前先选文件；退错了，在发出新内容之前都能撤销。([用法](docs/guide/zh.md#退回到某句话之前))
+  - **两个会话并排看。** 在浏览器里把会话拖到页面右半边就能并排，也可以单独开一个窗口。你不在时做完的会话会标上圆点。
+  - **会帮忙的宠物。** 一只灯笼鱼会告诉你各个会话的进展，点开它就能处理审批，不用打开那个会话。可以让 DeepCode 给你画一只，也可以用给 Codex 做的宠物。([宠物与多窗口](docs/guide/zh.md#宠物与多窗口))
+
+- **2026-12-30** 🧩 **能装 Claude Code 和 Codex 的插件** — 在**扩展 → 插件**里搜索两家的插件目录，或直接粘贴 GitHub 地址。安装前会列出里面的技能，以及插件的 MCP 服务器会运行的每条命令。MCP 密钥现在可以直接在页面上填，保存后马上自动测试。插件里能用的是技能和 MCP 服务器，命令、子智能体和钩子不会用到。([插件](docs/LOCAL_PLUGINS.md))
+
+- **2026-12-29** 🎨 **桌面端和网页端换新界面** — 浅色和深色两套主题都更素净，配一种取自标志的蓝色。审批时直接问你要不要做，并摆出具体改动或命令。每个步骤只占一行，技能、插件和 MCP 合到一页，窄窗口里也放得下。
+
+<details>
+<summary>更早的新闻</summary>
+
+- **2026-12-28** ⏳ **脚本里运行不再卡住** — 在 Ask 模式下，用脚本运行 `deepcode loop` 时，遇到第一个需要你批准的步骤就会停下，一直等下去。现在会拒绝这一步并告诉你，然后继续完成目标。([#445](https://github.com/HKUDS/DeepCode/pull/445))
+
+- **2026-12-27** 📏 **按 vLLM 服务的实际上下文长度来用** — DeepCode 以前不读 vLLM 报告的上下文长度，会按大得多的数来估计，长会话可能因此超出上限。现在从服务读取模型列表时，会直接使用其中给出的长度。([#446](https://github.com/HKUDS/DeepCode/pull/446))
+
+- **2026-12-26** 📄 **改一行就只动一行** — 在 macOS 和 Linux 上修改使用 Windows 换行符的文件时，哪怕只改一行，其他行的换行符也会被一起改掉，对比时整个文件都显示有改动。现在只有要改的那几行会变。([#442](https://github.com/HKUDS/DeepCode/pull/442))
+
+- **2026-12-25** 🎯 **不再猜该改哪一行** — 要替换的内容在文件里出现两次时，DeepCode 可能会自己挑一处来改，还会弄丢那一行的缩进。现在会让模型多给一些上下文，改到正确的位置。([#441](https://github.com/HKUDS/DeepCode/pull/441))
+
+- **2026-12-24** 🔑 **新安装也能正常使用 Claude** — 新安装会装上 2.x 版的 `anthropic` 包，它不接受 DeepCode 传入 API 密钥的方式，每次请求 Claude 都还没发出就失败了。现在 DeepCode 只传密钥本身，请求和以前一样发出。([#443](https://github.com/HKUDS/DeepCode/pull/443))
+
+- **2026-12-23** 🧩 **OpenRouter 上的 Claude 也能收到 Skill** — 通过 OpenRouter、Requesty 或 Opper 使用 Claude 时，你选的 Skill 可能没有随请求发出。现在它会和你的消息一起发给模型。([#415](https://github.com/HKUDS/DeepCode/pull/415))
+
+- **2026-12-22** ✂️ **改代码不再误删中间的行** — 模型要替换的两行之间如果还隔着一行，DeepCode 可能会把那一行悄悄删掉。现在会拒绝这次修改，让模型重新核对文件。([#407](https://github.com/HKUDS/DeepCode/pull/407))
+
+- **2026-12-21** 🔧 **工具调用不再丢参数** — 有些使用 OpenAI Responses 接口的服务只在流式输出中发送工具参数。DeepCode 现在能把参数对应到正确的工具调用，工具不会再收到空参数。([#406](https://github.com/HKUDS/DeepCode/pull/406))
+
+- **2026-12-20** 🧹 **恢复会话更干净** — 恢复会话时，DeepCode 的内部提醒不再显示成你发过的消息。([#418](https://github.com/HKUDS/DeepCode/pull/418))
+
+- **2026-12-19** 🔎 **遇到打不开的文件夹，搜索依然很快** — 有文件夹打不开时，`grep` 继续使用 ripgrep，不再退回会忽略 `.gitignore` 的慢速扫描。([#419](https://github.com/HKUDS/DeepCode/pull/419))
+
+- **2026-12-18** 🧠 **Claude 的思考内容跨工具调用保留** — DeepCode 现在会把 Claude 加密的思考内容随下一次请求发回。以前漏发时，工具调用后的下一次请求可能报 400 错误。([#413](https://github.com/HKUDS/DeepCode/pull/413))
+
 - **2026-12-17** 🎬 **[DeepCode 2.5 发布短片上线](https://youtu.be/TQ77G5EGuGs)** — 从提出需求到实际操作，看 DeepCode 如何搭建三维古堡漫游应用、从开普勒数据中找出系外行星的信号，再让模拟绘图机画出手绘曲线。
 
 - **2026-12-16** 🧭 **官网与文档改版** — [DeepCode 官网](https://hkuds.github.io/DeepCode/)新增中文首页。[中文指南](docs/guide/zh.md)和[英文教程](docs/guide/getting-started.md)带你安装 DeepCode、连接模型并完成第一个编程任务。
@@ -49,9 +83,6 @@
 - **2026-12-15** 📬 **DeepCode v2.5.0 发布 · 飞书审批与工具权限**
   - **手机审批** — [社区集成](docs/integrations/FEISHU_APPROVALS.md)会把工具调用请求发送到飞书，你可以直接在卡片上审批。
   - **工具权限** — [智能体预设](docs/guide/configuration.md#agent-presets)禁用 `bash` 时，也会禁用 `code`、`bash_output` 和 `bash_kill`。
-
-<details>
-<summary>更早的新闻</summary>
 
 - **2026-12-14** 🗃️ **记忆分类与工作流预览** — 可以给记忆笔记分类，开启分步提示，还能[预览工作流的执行顺序](docs/guide/goals-and-headless.md#preview-workflow-files)，预览时不会运行任何步骤。
 
@@ -252,7 +283,7 @@ deepcode --trust --connection my-openrouter --model MODEL_ID
 
 - **长任务**　在终端用 `/goal`，或在桌面端和网页端使用 Goal 面板。[设置验收条件](docs/guide/zh.md#任务验收)、[定时运行](docs/guide/goals-and-headless.md#persistent-interval-automations)，或[恢复会话和压缩上下文](docs/guide/sessions.md)。
 - **项目知识**　在 `AGENTS.md` 或 `CLAUDE.md` 中写下项目规范，用[技能和记忆](docs/guide/skills-and-memory.md)复用经验。内置 8 个技能，包括技能创建器。
-- **工具和智能体**　接入 [MCP 服务器](docs/integrations/MCP.md)、安装[本地插件](docs/LOCAL_PLUGINS.md)，用[智能体预设](docs/guide/configuration.md#agent-presets)限制工具。子代理可在独立的 Git 工作树中工作。
+- **工具和智能体**　接入 [MCP 服务器](docs/integrations/MCP.md)、安装[插件](docs/LOCAL_PLUGINS.md)（Claude Code 和 Codex 的也能装），用[智能体预设](docs/guide/configuration.md#agent-presets)限制工具。子代理可在独立的 Git 工作树中工作。
 - **模型与输入**　可选 14 个[服务商模板](docs/guide/zh.md#模型连接)、自定义端点或本地模型。每个会话可单独调节推理强度，桌面端和网页端还支持[语音输入](docs/guide/dictation.md)。
 
 ### 安全与数据

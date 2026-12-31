@@ -212,3 +212,20 @@ def test_icacls_is_abandoned_when_the_spawn_itself_blocks(
         assert started.wait(5) is True, "the spawn was actually attempted"
     finally:
         release.set()
+
+
+def test_sweep_stamp_a_moment_ahead_of_the_clock_is_fresh(
+    monkeypatch, tmp_path: Path
+) -> None:
+    import core.private_storage as ps
+
+    stamp = tmp_path / ps._ACL_SWEEP_STAMP_NAME
+    stamp.write_text("0", encoding="utf-8")
+    written = stamp.stat().st_mtime
+    with monkeypatch.context() as patch:
+        patch.setattr(ps.os, "name", "nt")
+        # One 16 ms step of the Windows clock behind the file time.
+        patch.setattr(ps.time, "time", lambda: written - 0.016)
+        assert ps._acl_sweep_is_fresh(tmp_path)
+        patch.setattr(ps.time, "time", lambda: written - 3600)
+        assert not ps._acl_sweep_is_fresh(tmp_path), "a stamp from the future is not"

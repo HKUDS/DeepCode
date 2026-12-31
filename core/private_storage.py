@@ -260,11 +260,18 @@ def ensure_private_directory(path: Path | str) -> Path:
     return directory
 
 
-def open_private_file(path: Path | str, flags: int) -> int:
-    """Open a private regular file without following a final symlink."""
+def open_private_file(
+    path: Path | str, flags: int, *, private_directory: bool = True
+) -> int:
+    """Open a private regular file without following a final symlink.
+
+    ``private_directory=False`` leaves the folder as it is: it belongs to the
+    person, such as a project, and others may have to read it.
+    """
 
     target = Path(path)
-    ensure_private_directory(target.parent)
+    if private_directory:
+        ensure_private_directory(target.parent)
     descriptor, created = _open_private_descriptor(target, flags)
     try:
         metadata = target.lstat()
@@ -345,10 +352,11 @@ def _acl_sweep_is_fresh(base: Path) -> bool:
         stamp = (base / _ACL_SWEEP_STAMP_NAME).lstat()
     except OSError:
         return False
-    return (
-        stat.S_ISREG(stamp.st_mode)
-        and 0 <= time.time() - stamp.st_mtime < _ACL_SWEEP_INTERVAL_SECONDS
-    )
+    # Before Python 3.13, time.time() on Windows advances in steps of about 16 ms
+    # and file times do not, so a stamp written just now can look a little newer
+    # than the clock.
+    age = time.time() - stamp.st_mtime
+    return stat.S_ISREG(stamp.st_mode) and -1 <= age < _ACL_SWEEP_INTERVAL_SECONDS
 
 
 def _mark_acl_sweep(base: Path) -> None:
@@ -459,17 +467,24 @@ __all__ = [
 ]
 
 
-def atomic_write_private_json(path: Path, value: object) -> None:
+def atomic_write_private_json(
+    path: Path, value: object, *, private_directory: bool = True
+) -> None:
     """Publish private JSON durably; callers own any cross-process mutation lock."""
     import json
     import uuid
 
-    ensure_private_directory(path.parent)
+    if private_directory:
+        ensure_private_directory(path.parent)
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     payload = (
         json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     ).encode()
-    descriptor = open_private_file(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+    descriptor = open_private_file(
+        temporary,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+        private_directory=private_directory,
+    )
     try:
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(payload)

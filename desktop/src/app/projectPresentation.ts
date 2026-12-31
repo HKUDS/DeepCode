@@ -1,6 +1,7 @@
 import type { Project } from "../generated/app-server";
 
-const MISSING_WORKSPACE_SEGMENT = "/.deepcode/sessions/.missing-workspaces/";
+// The service's own folder name; what stands before it is the user's choice.
+const MISSING_WORKSPACE_SEGMENT = "/.missing-workspaces/";
 
 function normalizedPath(path: string): string {
   return path.replaceAll("\\", "/");

@@ -67,17 +67,29 @@ class ProjectRepository:
         return self._from_row(row) if row is not None else None
 
     def list(self, *, limit: int = 100, offset: int = 0) -> list[Project]:
+        """Every project, also those taken off the user's list."""
         rows = self.connection.execute(
             "SELECT * FROM projects ORDER BY last_opened_at DESC, id LIMIT ? OFFSET ?",
             (limit, offset),
         ).fetchall()
         return [self._from_row(row) for row in rows]
 
-    def remove(self, project_id: str) -> bool:
-        cursor = self.connection.execute(
-            "DELETE FROM projects WHERE id = ?", (project_id,)
+    def list_visible(self, *, limit: int = 100, offset: int = 0) -> list[Project]:
+        rows = self.connection.execute(
+            "SELECT * FROM projects WHERE hidden = 0 "
+            "ORDER BY last_opened_at DESC, id LIMIT ? OFFSET ?",
+            (limit, offset),
+        ).fetchall()
+        return [self._from_row(row) for row in rows]
+
+    def hidden_ids(self) -> set[str]:
+        rows = self.connection.execute("SELECT id FROM projects WHERE hidden = 1")
+        return {row["id"] for row in rows}
+
+    def set_hidden(self, project_id: str, hidden: bool) -> None:
+        self.connection.execute(
+            "UPDATE projects SET hidden = ? WHERE id = ?", (int(hidden), project_id)
         )
-        return cursor.rowcount == 1
 
     @staticmethod
     def _from_row(row: sqlite3.Row) -> Project:

@@ -45,6 +45,7 @@ function conversation(
   items: Item[],
   goalOutcome: GoalOutcome | null = null,
   historyLoaded = true,
+  extra: Partial<Parameters<typeof ThreadConversation>[0]> = {},
 ) {
   return (
     <ThreadConversation
@@ -52,16 +53,25 @@ function conversation(
       items={items}
       approvals={[]}
       plansByTurnId={{}}
+      contextChanges={[]}
+      canRetry
+      noRewind={null}
+      sent={0}
       goalOutcome={goalOutcome}
       historyLoaded={historyLoaded}
       selectedItemId={null}
       transcriptMode="normal"
       busy={false}
+      heldBy={null}
+      onOpenThread={vi.fn()}
       onSelectItem={vi.fn()}
       onOpenInspector={vi.fn()}
       onRespondToApproval={vi.fn()}
       onRetryTurn={vi.fn()}
+      onOpenModelSettings={vi.fn()}
       onCancelQueuedTurn={vi.fn()}
+      onRewind={vi.fn()}
+      {...extra}
     />
   );
 }
@@ -239,6 +249,49 @@ describe("ThreadConversation", () => {
 
     resizeTo(2200);
     expect(distanceFromEnd(viewport)).toBe(0);
+  });
+
+  it("goes to the end when the user sends a message from further up", () => {
+    const items = [prompt, item("reply", 2, "Working", "in_progress")];
+    const { rerender } = render(conversation([turn], items));
+    const viewport = screen.getByLabelText("Conversation");
+    layOut(viewport, () => height);
+    FakeResizeObserver.resize();
+    userScrollsTo(viewport, 600);
+
+    rerender(conversation([turn], items, null, true, { sent: 1 }));
+    expect(distanceFromEnd(viewport)).toBe(0);
+    expect(latestButton()).toBeNull();
+  });
+
+  it("keeps the running Turn's plan in view when another Turn is queued", () => {
+    const queued: Turn = { ...turn, id: "turn-2", ordinal: 2, status: "queued" };
+    render(
+      conversation([turn, queued], [prompt], null, true, {
+        plansByTurnId: {
+          [turn.id]: {
+            turnId: turn.id,
+            updatedAt: turn.startedAt!,
+            explanation: null,
+            steps: [{ step: "Read the cart", status: "in_progress" }],
+          },
+        },
+      }),
+    );
+    expect(screen.getByRole("button", { name: "Step 1 / 1" })).toBeTruthy();
+  });
+
+  it("marks after which Turn the model stopped seeing the messages", () => {
+    const later: Turn = { ...turn, id: "turn-2", ordinal: 2, prompt: "Next" };
+    const { container } = render(
+      conversation([{ ...turn, status: "completed" }, later], [prompt], null, true, {
+        contextChanges: [{ turnId: turn.id, kind: "cleared" }],
+      }),
+    );
+    const line = screen.getByText(/^Context cleared/);
+    const [first, second] = container.querySelectorAll("section[data-status]");
+    expect(first.compareDocumentPosition(line)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(second.compareDocumentPosition(line)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
   });
 
   it("leaves an opened step where it is, and keeps following when one closes", () => {

@@ -47,15 +47,15 @@ variables of your own (start the service without them) or private conversation
 content on screen. Keep each image under 2 MB, use the light theme, and do not
 use decorative mockups.
 
-`web-ui` and `settings-models` were taken on 2026-11-02 at 1440×900 with a
-device scale factor of 1.5, in English and in Chinese (the interface language
-is stored under `deepcode.desktop.locale.v1` in local storage). A real model
-(Volcengine Ark `glm-5.3-flash`) worked a Goal on a small inventory project
-with two planted bugs: it proposed a checklist, the checklist was confirmed,
-and with `goal.completionVerifier` set to `reviewer` the Goal completed after
-DeepCode ran the checks and the independent review proved each requirement.
-The default access was then set to Ask and the Goal card opened on its
-completion check.
+`web-ui` and `settings-models` were taken on 2026-12-29 at 1440×900 with a
+device scale factor of 1.5, with the browser's language set to English and to
+Chinese. For `web-ui`, a real model (`deepseek/deepseek-v4-pro` on OpenRouter)
+worked a Goal on a small inventory project with two planted bugs, with access
+set to Ask: it proposed a checklist, the checklist was confirmed, and with
+`goal.completionVerifier` set to `reviewer` the Goal completed after DeepCode
+ran the checks and the independent review proved each requirement. The Goal
+card was then opened. `settings-models` shows a separate blank home with two
+connections, one of them reading its key from an environment variable.
 
 `framework2.png` is the README-compatible rendering of
 `../framework2.pdf`. Keep the PDF as the source-quality original.

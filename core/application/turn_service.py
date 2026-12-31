@@ -9,7 +9,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Generic, TypeVar
@@ -79,7 +79,6 @@ from core.application.views import (
 from core.domain.approval import Approval, ApprovalStatus
 from core.domain.common import utc_now
 from core.domain.event import DomainEvent
-from core.domain.execution_permission import ExecutionPermissionMode
 from core.domain.execution_profile import ExecutionProfile, ExecutionSelection
 from core.domain.execution_security import (
     ExecutionSecurityProfile,
@@ -98,6 +97,7 @@ from core.domain.thread import Thread, ThreadStatus
 from core.domain.turn import Turn, TurnExecutor, TurnStatus
 from core.events import Event, SkillLoaded, TurnStarted, UserInput
 from core.harness.hooks.trust import ProjectHookApproval
+from core.harness.snapshot import FileHistory, FolderTooLargeError
 from core.persistence.coordination_repository import RuntimeCoordinationRepository
 from core.persistence.database import Database
 from core.persistence.event_repository import EventRepository
@@ -230,8 +230,11 @@ class TurnService:
         llm_configuration: LLMConfigurationService | None = None,
         execution_security_policy: ExecutionSecurityPolicy | None = None,
         skill_hosts: SkillWorkspaceRegistry | None = None,
+        records_files: bool = False,
     ) -> None:
         self.database = database
+        # Whether each Turn's files are recorded, to go back to.
+        self._records_files = records_files
         self.broker = broker
         # Text of items still streaming in this process's Turns.
         self.live_items = LiveItems()
@@ -366,7 +369,6 @@ class TurnService:
         expected_goal_id: str | None = None,
         execution_class: ExecutionClass | None = None,
         execution_security_profile: ExecutionSecurityProfile | None = None,
-        execution_permission_mode: ExecutionPermissionMode | None = None,
     ) -> TurnSnapshot:
         with self._goal_submission(thread_id) as association:
             self._require_goal_association(association, expected_goal_id)
@@ -386,7 +388,6 @@ class TurnService:
                 input_delivery=TurnInputDelivery.CURRENT_TURN,
                 execution_class=(execution_class or _execution_class_for(input_source)),
                 execution_security_profile_override=execution_security_profile,
-                execution_permission_mode_override=execution_permission_mode,
                 goal_id=association.goal_id if association is not None else None,
                 goal_turn_settlement_ids=(
                     association.turn_settlement_ids
@@ -413,7 +414,6 @@ class TurnService:
         expected_goal_id: str | None = None,
         execution_class: ExecutionClass | None = None,
         execution_security_profile: ExecutionSecurityProfile | None = None,
-        execution_permission_mode: ExecutionPermissionMode | None = None,
     ) -> TurnSubmissionResult[ParticipantResultT]:
         """Start a Turn and atomically persist one owner-provided sidecar.
 
@@ -441,7 +441,6 @@ class TurnService:
                 input_delivery=TurnInputDelivery.CURRENT_TURN,
                 execution_class=(execution_class or _execution_class_for(input_source)),
                 execution_security_profile_override=execution_security_profile,
-                execution_permission_mode_override=execution_permission_mode,
                 goal_id=association.goal_id if association is not None else None,
                 goal_turn_settlement_ids=(
                     association.turn_settlement_ids
@@ -513,7 +512,6 @@ class TurnService:
         event_observer: Callable[[Event], None] | None,
         execution_profile_override: ExecutionProfile | None = None,
         execution_security_profile_override: ExecutionSecurityProfile | None = None,
-        execution_permission_mode_override: ExecutionPermissionMode | None = None,
         goal_id: str | None = None,
         goal_turn_settlement_ids: frozenset[str] = frozenset(),
         input_message_id: str | None = None,
@@ -556,7 +554,6 @@ class TurnService:
                 delivery=input_delivery,
                 execution_class=execution_class,
                 security_override=execution_security_profile_override,
-                permission_override=execution_permission_mode_override,
             )
             if input_message_id is not None
             else None
@@ -711,7 +708,7 @@ class TurnService:
             execution_security_profile = self.execution_security_policy.resolve(
                 thread,
                 explicit_profile=execution_security_profile_override,
-                explicit_permission_mode=execution_permission_mode_override,
+                execution_class=execution_class,
                 goal_turns=goal_turns,
             )
             execution_permission_mode = execution_security_profile.permission_mode
@@ -728,6 +725,8 @@ class TurnService:
                 home_worker_id=self._submitting_worker_id(),
             )
             turns.add(turn)
+            # Work nobody can see must not go on: its project is listed again.
+            ProjectRepository(connection).set_hidden(project.id, False)
             now = utc_now()
             input_metadata = {
                 "client": client_surface.value,
@@ -761,7 +760,10 @@ class TurnService:
             )
             items.add(user_item)
             running_thread = replace(
-                thread, status=ThreadStatus.RUNNING, updated_at=now
+                thread,
+                status=ThreadStatus.RUNNING,
+                queued=schedule_now or thread.queued,
+                updated_at=now,
             )
             threads.update(running_thread)
             event_repo = EventRepository(connection)
@@ -862,7 +864,6 @@ class TurnService:
                 # policy resolves current Session access; Automation-owned Goals
                 # still inherit their authoritative owner policy there.
                 execution_security_profile_override=None,
-                execution_permission_mode_override=None,
                 goal_id=association.goal_id if association is not None else None,
                 goal_turn_settlement_ids=(
                     association.turn_settlement_ids
@@ -1241,11 +1242,13 @@ class TurnService:
             return ItemRepository(connection).conversation_count(thread_id)
 
     def clear_live_context(self, thread_id: str) -> None:
-        """Clear resident model context without rewriting canonical Session data."""
+        """Start the model's context afresh without rewriting canonical data."""
 
         if self.active_for_thread(thread_id) is not None:
             raise ConflictError("cannot clear context while a Turn is active")
+        after_turn = self._latest_turn_id(thread_id)
         self.session_runtimes.clear_live_history(thread_id)
+        self._publish_context_change("thread.context_cleared", thread_id, after_turn)
 
     def restore_checkpoint(self, thread_id: str, snapshot_id: str) -> dict[str, int]:
         """Revert workspace files to a Turn's per-file checkpoint.
@@ -1280,8 +1283,14 @@ class TurnService:
             raise ConflictError("Compaction is unavailable while a Turn is active.")
         with self.database.read() as connection:
             thread = ThreadRepository(connection).get(thread_id)
-        if thread is None:
-            raise ThreadNotFoundError(f"thread not found: {thread_id}")
+            if thread is None:
+                raise ThreadNotFoundError(f"thread not found: {thread_id}")
+            project = ProjectRepository(connection).get(thread.project_id)
+        # The agent it may have to load is built as a trusted project's.
+        if project is None or project.trust_state is not TrustState.TRUSTED:
+            raise ProjectNotTrustedError(
+                "project must be trusted before agent execution"
+            )
         # Resolve the Thread's CURRENT selection exactly like a Turn does, so
         # compaction summarizes with the model the user selected — not with
         # whatever the resident runtime was built with before a switch.
@@ -1294,10 +1303,50 @@ class TurnService:
                 context_window=thread.context_window,
             ),
         )
-        return await self.session_runtimes.compact_live_history(
+        # Taken now: a Turn may queue up while the summary is written.
+        after_turn = self._latest_turn_id(thread_id)
+        if thread_id not in self.session_runtimes.live_session_ids:
+            # Not loaded since the service started: read from its file, the way
+            # a Turn does it.
+            self._validate_workspace(thread, project.canonical_path)
+            security = self.execution_security_policy.resolve(thread)
+            await self.session_runtimes.acquire(
+                thread_id,
+                project_hook_approval=self._project_hook_approval(thread_id),
+                workspace=thread.workspace_path,
+                model=execution_profile.model_id,
+                execution_profile=execution_profile,
+                execution_security_profile=security,
+                permission_mode_override=security.permission_mode,
+                approval_callback=lambda *_: False,
+            )
+            self.session_runtimes.release(thread_id)
+        report = await self.session_runtimes.compact_live_history(
             thread_id,
             execution_profile=execution_profile,
         )
+        self._publish_context_change("thread.context_compacted", thread_id, after_turn)
+        return report
+
+    def _latest_turn_id(self, thread_id: str) -> str | None:
+        turns = self.list_for_thread(thread_id)
+        return turns[-1].id if turns else None
+
+    def _publish_context_change(
+        self, event_type: str, thread_id: str, after_turn: str | None
+    ) -> None:
+        """Tell clients after which Turn the model's context changed."""
+
+        if after_turn is None:
+            return  # nothing was said yet
+        with self.database.transaction() as connection:
+            event = EventRepository(connection).append(
+                thread_id=thread_id,
+                turn_id=after_turn,
+                type=event_type,
+                payload={},
+            )
+        self._publish([event])
 
     def run_compaction(self, thread_id: str) -> dict[str, Any]:
         """`/compact` from a request thread, run on the Turn worker loop.
@@ -1412,6 +1461,8 @@ class TurnService:
         turn_usage: dict[str, int] = {}
         session: AgentSessionPort | None = None
         history_saved = False
+        stored_user = files_recorded = False
+        store_user: Callable[[], None] | None = None
         try:
             turn, workspace, execution_profile = self._mark_running(
                 turn_id,
@@ -1440,7 +1491,6 @@ class TurnService:
                 )
 
             skill_invocations: dict[str, SkillInvocation] = {}
-            stored_user = False
             inputs_active = False
             turn_identity_metadata = {
                 "executionClass": turn.execution_class.value,
@@ -1471,6 +1521,36 @@ class TurnService:
                 else {}
             )
             turn_client = _client_surface_value(initial_input_metadata.get("client"))
+
+            def store_user() -> None:
+                nonlocal stored_user
+                stored = self.session_store.append_message(
+                    turn.thread_id,
+                    "user",
+                    turn.prompt,
+                    metadata={
+                        "schemaVersion": 3,
+                        "client": turn_client,
+                        "turnId": turn.id,
+                        **initial_input_metadata,
+                        "executionProfile": execution_profile.to_dict(),
+                        "executionSecurityProfile": (
+                            turn.execution_security_profile.to_dict()
+                            if turn.execution_security_profile is not None
+                            else None
+                        ),
+                        **turn_identity_metadata,
+                        "skillInvocations": [
+                            invocation.to_metadata()
+                            for invocation in skill_invocations.values()
+                        ],
+                    },
+                )
+                if stored is None:
+                    raise RuntimeError(
+                        f"canonical session disappeared: {turn.thread_id}"
+                    )
+                stored_user = True
 
             def save_history(history: object) -> None:
                 self.session_runtimes.persist_kernel_history(
@@ -1505,6 +1585,8 @@ class TurnService:
                 if stored_user:
                     save_history(history)
 
+            await self._record_files(FileHistory.begin, turn, workspace)
+            files_recorded = True
             session = await self.session_runtimes.acquire(
                 turn.thread_id,
                 project_hook_approval=self._project_hook_approval(turn.thread_id),
@@ -1539,33 +1621,7 @@ class TurnService:
                     for invocation in event.msg.skill_invocations:
                         skill_invocations[invocation.skill_id] = invocation
                     if not stored_user:
-                        stored = self.session_store.append_message(
-                            turn.thread_id,
-                            "user",
-                            turn.prompt,
-                            metadata={
-                                "schemaVersion": 3,
-                                "client": turn_client,
-                                "turnId": turn.id,
-                                **initial_input_metadata,
-                                "executionProfile": execution_profile.to_dict(),
-                                "executionSecurityProfile": (
-                                    turn.execution_security_profile.to_dict()
-                                    if turn.execution_security_profile is not None
-                                    else None
-                                ),
-                                **turn_identity_metadata,
-                                "skillInvocations": [
-                                    invocation.to_metadata()
-                                    for invocation in skill_invocations.values()
-                                ],
-                            },
-                        )
-                        if stored is None:
-                            raise RuntimeError(
-                                f"canonical session disappeared: {turn.thread_id}"
-                            )
-                        stored_user = True
+                        store_user()
                         self.session_runtimes.mark_persisted(turn.thread_id)
                     if not inputs_active:
                         if turn.goal_id is not None:
@@ -1654,6 +1710,8 @@ class TurnService:
                     error_message = _AGENT_STOP_MESSAGES.get(
                         stop_reason, f"agent stopped with reason: {stop_reason}"
                     )
+                    if stop_reason == "error" and projection.error_text:
+                        error_message = projection.error_text
                 else:
                     status = TurnStatus.COMPLETED
                     error_code = error_message = None
@@ -1679,6 +1737,16 @@ class TurnService:
             if projection is not None:
                 projection.add_error(code=error_code, message=error_message)
         finally:
+            if (
+                status is TurnStatus.INTERRUPTED
+                and store_user is not None
+                and not stored_user
+            ):
+                # Stopped before the agent began: it was said all the same.
+                try:
+                    store_user()
+                except Exception:  # noqa: BLE001 - the Turn must still finish
+                    logger.exception("could not save the prompt of turn %s", turn_id)
             if session is not None and not history_saved:
                 # The Turn stopped before it had saved what the model saw of
                 # it. Save that now, under this Turn, and have the next Turn
@@ -1697,9 +1765,15 @@ class TurnService:
 
         # From here on nothing may keep the Turn from finishing: an unfinished
         # Turn stays running, and every later prompt on its Session waits.
+        if files_recorded:
+            # The folder is still this Turn's: the next one starts after it.
+            with suppress(asyncio.CancelledError):
+                await self._record_files(FileHistory.end, turn, workspace)
         if status is TurnStatus.INTERRUPTED:
             try:
-                self._record_interruption_marker(self.read(turn_id).turn)
+                interrupted = self.read(turn_id).turn
+                stop_reason = self._interruption_reason(interrupted)
+                self._record_interruption_marker(interrupted)
             except Exception:  # noqa: BLE001 - the Turn must still finish
                 logger.exception(
                     "could not record that turn %s was interrupted", turn_id
@@ -1734,6 +1808,27 @@ class TurnService:
         finally:
             self._remove_observer(turn_id)
             self.live_items.finish_turn(turn_id)
+
+    async def _record_files(
+        self,
+        record: Callable[[FileHistory, str, str], None],
+        turn: Turn,
+        workspace: str,
+    ) -> None:
+        """Record the folder's files; a Turn works without that just as well."""
+
+        if not self._records_files:
+            return
+        history = FileHistory(workspace)
+        try:
+            await asyncio.to_thread(record, history, turn.thread_id, turn.id)
+        except asyncio.CancelledError:
+            history.abandoned = True
+            raise
+        except FolderTooLargeError as exc:
+            logger.info("%s", exc)
+        except Exception:  # noqa: BLE001 - see above
+            logger.warning("could not record the files of %s", turn.id, exc_info=True)
 
     async def _finish_ran(self, turn_id: str, **finish: Any) -> None:
         """Finish a Turn, trying again until it is finished.
@@ -1815,11 +1910,12 @@ class TurnService:
     ) -> None:
         thread_id: str | None = None
         try:
-            thread_id = self.read(turn_id).turn.thread_id
+            turn = self.read(turn_id).turn
+            thread_id = turn.thread_id
             self._finish_now_or_later(
                 turn_id,
                 status=TurnStatus.INTERRUPTED,
-                stop_reason="interrupted",
+                stop_reason=self._interruption_reason(turn),
                 claim=claim,
                 ensure_completion=True,
             )
@@ -1830,6 +1926,13 @@ class TurnService:
                     turn_id=turn_id,
                 )
             self._remove_observer(turn_id)
+
+    def _interruption_reason(self, turn: Turn) -> str:
+        """Who ended the Turn: its user, or DeepCode, which closed meanwhile."""
+
+        if self.registry.closing and turn.cancel_requested_at is None:
+            return "application_closed"
+        return "interrupted"
 
     def _record_interruption_marker(self, turn: Turn) -> None:
         """Persist one model-visible abort fact before terminal Turn events."""
@@ -2003,6 +2106,11 @@ class TurnService:
             thread = ThreadRepository(connection).get(turn.thread_id)
             if thread is None:
                 raise ConflictError("turn thread is missing")
+            project = ProjectRepository(connection).get(thread.project_id)
+            if project is None:
+                raise ConflictError("thread project is missing")
+            # It may have waited long: never work in another folder by mistake.
+            self._validate_workspace(thread, project.canonical_path)
             profile = running.execution_profile
             if profile is None:
                 profile = self.llm_configuration.resolve(
@@ -2016,13 +2124,21 @@ class TurnService:
                 )
                 running = replace(running, execution_profile=profile)
                 turns.update(running)
-            event = EventRepository(connection).append(
-                thread_id=turn.thread_id,
-                turn_id=turn.id,
-                type="turn.updated",
-                payload={"turn": turn_view(running)},
-            )
-        self.broker.publish(event)
+            event_repo = EventRepository(connection)
+            events = [
+                event_repo.append(
+                    thread_id=turn.thread_id,
+                    turn_id=turn.id,
+                    type="turn.updated",
+                    payload={"turn": turn_view(running)},
+                ),
+                event_repo.append(
+                    thread_id=turn.thread_id,
+                    type="thread.status_changed",
+                    payload={"thread": thread_view(thread)},
+                ),
+            ]
+        self._publish(events)
         return running, thread.workspace_path, profile
 
     def _finish(
@@ -2225,16 +2341,16 @@ class TurnService:
                 thread_status = ThreadStatus.RUNNING
                 schedule_next_id = next_queued.id
             else:
+                # Cut off by DeepCode, not stopped by its user: not done either.
+                cut_off = (
+                    status is TurnStatus.INTERRUPTED and stop_reason != "interrupted"
+                )
                 thread_status = (
                     ThreadStatus.FAILED
-                    if status is TurnStatus.FAILED
+                    if status is TurnStatus.FAILED or cut_off
                     else ThreadStatus.IDLE
                 )
-            settled_thread = replace(
-                thread,
-                status=thread_status,
-                updated_at=now,
-            )
+            settled_thread = thread.with_turn_status(thread_status, now)
             threads.update(settled_thread)
             events.extend(
                 (
@@ -2305,7 +2421,14 @@ class TurnService:
             ]
             affected_threads = {turn.thread_id for turn in active_turns}
             for turn in active_turns:
-                if turn.status is TurnStatus.QUEUED and should_resume(turn):
+                thread = threads.get(turn.thread_id)
+                # No Turn starts in an archived Session: it would wait for ever.
+                archived = thread is not None and thread.archived_at is not None
+                if (
+                    turn.status is TurnStatus.QUEUED
+                    and not archived
+                    and should_resume(turn)
+                ):
                     continue
                 now = utc_now()
                 events.extend(self.turn_inputs.settle_pending(connection, turn.id))
@@ -2407,7 +2530,7 @@ class TurnService:
                     status=(
                         ThreadStatus.RUNNING
                         if next_queued is not None
-                        else ThreadStatus.IDLE
+                        else ThreadStatus.FAILED
                     ),
                     updated_at=now,
                 )

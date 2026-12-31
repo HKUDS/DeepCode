@@ -211,6 +211,8 @@ def _apply_plugin_policy(
     try:
         overlay = McpServerPolicyOverlay.model_validate(raw)
         updates = overlay.model_dump(exclude_unset=True, exclude_none=True)
+        if updates.keys() & {"bearer_token_env_var", "bearer_token_credential"}:
+            updates["auth"] = None  # The user's own token replaces a sign-in.
         definition = McpServerDefinition.model_validate(
             {**server.definition.model_dump(), **updates}
         )

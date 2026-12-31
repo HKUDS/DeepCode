@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 
 from pathlib import Path
@@ -26,6 +27,7 @@ from core.application.event_service import (
     EventBroker,
     EventService,
 )
+from core.application.execution_admission import DEFAULT_MAX_CONCURRENT_TURNS
 from core.application.execution_coordinator import ExecutionCoordinator
 from core.application.execution_handler_registry import ExecutionHandlerRegistry
 from core.application.execution_registry import ExecutionRegistry
@@ -36,8 +38,10 @@ from core.application.goal_extension import GoalExtension
 from core.application.legacy_session_importer import LegacySessionImporter
 from core.application.llm_configuration_service import LLMConfigurationService
 from core.application.mcp_service import McpService
+from core.application.pet_service import PetService
 from core.application.plugin_service import PluginService
 from core.application.project_service import ProjectService
+from core.application.rewind_service import RewindService
 from core.application.session_deletion_service import SessionDeletionService
 from core.application.settings_service import SettingsService
 from core.application.skill_service import SkillService
@@ -51,6 +55,7 @@ from core.application.workspace_service import WorkspaceService
 from core.application.worktree_service import WorktreeService
 from core.domain.common import utc_now
 from core.domain.turn import TurnExecutor
+from core.harness.snapshot import forget as forget_file_history
 from core.persistence.database import Database
 from core.persistence.event_repository import EventRepository
 from core.persistence.migrations import LATEST_SCHEMA_VERSION
@@ -63,6 +68,8 @@ from core.sessions import (
 )
 from core.skills.host import SkillWorkspaceRegistry
 
+logger = logging.getLogger(__name__)
+
 
 class DeepCodeApplication:
     """Own product services without depending on CLI, JSON-RPC, or Tauri."""
@@ -72,7 +79,7 @@ class DeepCodeApplication:
         database: Database,
         *,
         event_queue_capacity: int = 256,
-        max_concurrent_turns: int = 2,
+        max_concurrent_turns: int = DEFAULT_MAX_CONCURRENT_TURNS,
         session_factory: AgentSessionFactory | None = None,
         session_store: SessionStore | None = None,
         workflow_runner: WorkflowRunner | None = None,
@@ -110,6 +117,7 @@ class DeepCodeApplication:
                 self.plugins.host.mcp_servers,
                 revision_provider=lambda: self.plugins.host.snapshot().revision,
             )
+        self.pets = PetService()
         self.skills = SkillService(self.projects, self.skill_hosts)
         self.extensions = ExtensionService(self.projects, self.skills)
         self.mcp = McpService(
@@ -143,8 +151,9 @@ class DeepCodeApplication:
             self.git,
             self.session_store,
         )
-        self.worktrees.set_terminal_activity_check(self.terminals.active_for_thread)
-        self.tests = TestService(database, self.broker, self.workspaces)
+        self.tests = TestService(
+            database, self.broker, self.workspaces, self.session_store
+        )
         self.executions = ExecutionRegistry(max_concurrent=max_concurrent_turns)
         self.approvals = ApprovalService(database, self.broker)
         self.turns = TurnService(
@@ -157,6 +166,7 @@ class DeepCodeApplication:
             llm_configuration=self.llm,
             skill_hosts=self.skill_hosts,
             holder_label=f"{host_surface} (pid {os.getpid()})",
+            records_files=True,
         )
         self.workflows = WorkflowService(
             database,
@@ -195,12 +205,26 @@ class DeepCodeApplication:
             submission_scope=self.goals.turn_submission_scope,
         )
         self.turns.add_settled_listener(self.goals.on_turn_settled)
+        self.rewinds = RewindService(
+            database,
+            self.broker,
+            self.session_store,
+            self.workspaces,
+            self.turns,
+            goal_at_work=lambda thread_id: (
+                (goal := self.goals.read(thread_id)) is not None
+                and goal.status.automatically_continues
+            ),
+        )
         self.deletions = SessionDeletionService(
             database,
             self.session_store,
             self.thread_goal_store,
             ensure_projection=self.threads.read,
             on_deleted=self._on_session_deleted,
+            remove_worktree=lambda thread_id: self.worktrees.remove_leased(
+                thread_id, disposition="clean", force=True
+            ),
         )
         self.automations = AutomationService(
             database,
@@ -271,6 +295,10 @@ class DeepCodeApplication:
     def _on_session_deleted(self, thread_id: str) -> None:
         self.threads.forget(thread_id)
         self.turns.discard_session_runtime(thread_id)
+        try:
+            forget_file_history(thread_id)
+        except Exception:  # noqa: BLE001 - it goes with the monthly tidying
+            logger.warning("could not drop file history", exc_info=True)
 
     @classmethod
     def open(
@@ -278,7 +306,7 @@ class DeepCodeApplication:
         database_path: Path | str | None = None,
         *,
         event_queue_capacity: int = 256,
-        max_concurrent_turns: int = 2,
+        max_concurrent_turns: int = DEFAULT_MAX_CONCURRENT_TURNS,
         session_factory: AgentSessionFactory | None = None,
         session_store: SessionStore | None = None,
         workflow_runner: WorkflowRunner | None = None,

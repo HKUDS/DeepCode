@@ -7,43 +7,29 @@
 import { useTranslation } from "react-i18next";
 
 import { LOCALES, setLocale, type Locale } from "../../../app/i18n";
-import styles from "../../management/ManagementWorkspace.module.css";
+import { SettingRow } from "../SettingRow";
 
 export function LanguageCard() {
   const { t, i18n } = useTranslation();
   return (
-    <section className={styles.formCard}>
-      <header>
-        <div>
-          <h2>{t("settings.language.title", "Language")}</h2>
-        </div>
-      </header>
-      <div className={styles.formGrid}>
-        <label>
-          {t("settings.language.label", "Interface language")}
-          <select
-            value={
-              LOCALES.some((locale) => locale.value === i18n.language)
-                ? i18n.language
-                : "en"
-            }
-            onChange={(event) => setLocale(event.target.value as Locale)}
-          >
-            {LOCALES.map((locale) => (
-              <option key={locale.value} value={locale.value}>
-                {locale.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <p className={styles.note}>
-        {t(
-          "settings.language.note",
-          "Applies immediately and is saved on this machine only. English " +
-            "text is the source of truth for every string.",
-        )}
-      </p>
-    </section>
+    <SettingRow label={t("settings.language.label", "Interface language")}>
+      {(id) => (
+        <select
+          id={id}
+          value={
+            LOCALES.some((locale) => locale.value === i18n.language)
+              ? i18n.language
+              : "en"
+          }
+          onChange={(event) => setLocale(event.target.value as Locale)}
+        >
+          {LOCALES.map((locale) => (
+            <option key={locale.value} value={locale.value}>
+              {locale.label}
+            </option>
+          ))}
+        </select>
+      )}
+    </SettingRow>
   );
 }

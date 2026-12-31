@@ -91,10 +91,10 @@ def line_trimmed_replacer(content: str, find: str) -> Iterator[str]:
 def block_anchor_replacer(content: str, find: str) -> Iterator[str]:
     original = content.split("\n")
     search = find.split("\n")
-    if len(search) < 3:
-        return
     if search and search[-1] == "":
         search.pop()
+    if len(search) < 3:
+        return
 
     first = search[0].strip()
     last = search[-1].strip()
@@ -261,10 +261,10 @@ def trimmed_boundary_replacer(content: str, find: str) -> Iterator[str]:
 
 def context_aware_replacer(content: str, find: str) -> Iterator[str]:
     find_lines = find.split("\n")
-    if len(find_lines) < 3:
-        return
     if find_lines and find_lines[-1] == "":
         find_lines.pop()
+    if len(find_lines) < 3:
+        return
     content_lines = content.split("\n")
     first = find_lines[0].strip()
     last = find_lines[-1].strip()
@@ -352,6 +352,16 @@ def replace(
             "old_string cannot be empty when editing an existing file. "
             "Provide the exact text to replace, or use write for a full-file "
             "replacement."
+        )
+
+    if not replace_all and content.count(old_string) > 1:
+        # The exact text is in the file more than once, so the edit is
+        # ambiguous. The looser strategies below must not resolve it: they
+        # match whole lines, and a line that is unique only because of its
+        # indentation would be picked (and its indentation dropped) instead.
+        raise MultipleMatchesError(
+            "Found multiple matches for old_string. Provide more surrounding "
+            "context to make the match unique."
         )
 
     found = False

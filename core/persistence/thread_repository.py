@@ -13,6 +13,25 @@ from core.persistence.serde import (
 )
 
 
+_SELECT = """
+SELECT threads.*,
+    EXISTS (
+        SELECT 1 FROM turns
+        WHERE turns.thread_id = threads.id AND turns.status = 'queued'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM turns
+        WHERE turns.thread_id = threads.id
+            AND turns.status IN ('running', 'waiting_approval')
+    ) AS queued,
+    EXISTS (
+        SELECT 1 FROM automation_runs
+        WHERE automation_runs.thread_id = threads.id
+            AND automation_runs.status = 'blocked'
+    ) AS blocked
+FROM threads
+"""
+
+
 class ThreadRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
@@ -49,6 +68,9 @@ class ThreadRepository:
                 if thread.access_preset_override is not None
                 else None,
             )
+        if self._has_agent_preset_column():
+            columns += ", agent_preset"
+            values += (thread.agent_preset,)
         placeholders = ", ".join("?" for _ in values)
         self.connection.execute(
             f"INSERT INTO threads ({columns}) VALUES ({placeholders})",
@@ -61,6 +83,9 @@ class ThreadRepository:
         )
         context_assignment = (
             ", context_window = ?" if self._has_context_window_column() else ""
+        )
+        preset_assignment = (
+            ", agent_preset = ?" if self._has_agent_preset_column() else ""
         )
         values: tuple[object, ...] = (
             thread.project_id,
@@ -84,13 +109,15 @@ class ThreadRepository:
                 if thread.access_preset_override is not None
                 else None,
             )
+        if preset_assignment:
+            values += (thread.agent_preset,)
         values += (thread.id,)
         cursor = self.connection.execute(
             "UPDATE threads SET project_id = ?, parent_thread_id = ?, title = ?, "
             "mode = ?, status = ?, model = ?, connection_id = ?, "
             "workspace_path = ?, worktree_path = ?, reasoning_effort = ?, "
             f"updated_at = ?, archived_at = ?{context_assignment}"
-            f"{access_assignment} WHERE id = ?",
+            f"{access_assignment}{preset_assignment} WHERE id = ?",
             values,
         )
         if cursor.rowcount != 1:
@@ -98,7 +125,7 @@ class ThreadRepository:
 
     def get(self, thread_id: str) -> Thread | None:
         row = self.connection.execute(
-            "SELECT * FROM threads WHERE id = ?", (thread_id,)
+            f"{_SELECT} WHERE id = ?", (thread_id,)
         ).fetchone()
         return self._from_row(row) if row is not None else None
 
@@ -112,7 +139,7 @@ class ThreadRepository:
     ) -> list[Thread]:
         archived_clause = "" if include_archived else "AND status <> 'archived'"
         rows = self.connection.execute(
-            "SELECT * FROM threads WHERE project_id = ? "
+            f"{_SELECT} WHERE project_id = ? "
             f"{archived_clause} ORDER BY updated_at DESC, id LIMIT ? OFFSET ?",
             (project_id, limit, offset),
         ).fetchall()
@@ -127,7 +154,7 @@ class ThreadRepository:
     ) -> list[Thread]:
         archived_clause = "" if include_archived else "WHERE status <> 'archived'"
         rows = self.connection.execute(
-            f"SELECT * FROM threads {archived_clause} "
+            f"{_SELECT} {archived_clause} "
             "ORDER BY updated_at DESC, id LIMIT ? OFFSET ?",
             (limit, offset),
         ).fetchall()
@@ -143,6 +170,7 @@ class ThreadRepository:
     def _from_row(row: sqlite3.Row) -> Thread:
         access_preset_available = "access_preset_override" in row.keys()
         context_window_available = "context_window" in row.keys()
+        agent_preset_available = "agent_preset" in row.keys()
         return Thread(
             id=row["id"],
             project_id=row["project_id"],
@@ -163,14 +191,23 @@ class ThreadRepository:
             ),
             workspace_path=row["workspace_path"],
             worktree_path=row["worktree_path"],
+            agent_preset=row["agent_preset"] if agent_preset_available else None,
             created_at=load_required_datetime(row["created_at"]),
             updated_at=load_required_datetime(row["updated_at"]),
             archived_at=load_datetime(row["archived_at"]),
+            queued=bool(row["queued"]),
+            blocked=bool(row["blocked"]),
         )
 
     def _has_access_preset_column(self) -> bool:
         return any(
             row["name"] == "access_preset_override"
+            for row in self.connection.execute("PRAGMA table_info(threads)")
+        )
+
+    def _has_agent_preset_column(self) -> bool:
+        return any(
+            row["name"] == "agent_preset"
             for row in self.connection.execute("PRAGMA table_info(threads)")
         )
 

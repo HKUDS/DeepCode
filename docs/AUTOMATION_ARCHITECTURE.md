@@ -91,16 +91,29 @@ worker cannot release or complete a successor's claim.
 
 ## Permissions and approvals
 
-Ordinary interactive Turns preserve their existing CLI/Desktop permission
-selection. An Automation snapshots an explicit `ExecutionPermissionMode` when
-its Turn is admitted:
+An Automation has the access an ordinary Turn of its Session would have
+(`ExecutionSecurityPolicy`). It snapshots a complete `ExecutionSecurityProfile`
+when its Turn is admitted:
 
-1. use an explicitly configured workspace permission mode;
-2. otherwise use the safe `default` mode.
+1. the access chosen in the Automation's own Session;
+2. otherwise the configured `security.accessPreset`;
+3. otherwise an explicitly configured legacy `security.permissionMode`;
+4. otherwise Ask.
+
+A project's file can make the user's settings stricter, never looser, and so
+can the environment of the host process (`DEEPCODE_PERMISSION_MODE`,
+`DEEPCODE_SANDBOX` and `DEEPCODE_SECURITY__*`). Under Full access a run asks
+for nothing; under Read only it is refused what it may not do, and does not
+ask.
+
+Automations made in an earlier version follow the same rule from their next
+run. One whose default is Full access no longer asks; to keep it asking, open
+its Session and choose Ask there.
 
 The snapshot follows the Turn to whichever worker executes it. Host surface,
 prompt text, model name, and tool name do not influence this decision.
-Continuation and retry Turns retain the Goal's established permission mode.
+Continuation and retry Turns retain the access their run started with, unless
+a stricter one was chosen since.
 
 Approvals are durable database facts. A local Future is only a low-latency
 wake-up mechanism:

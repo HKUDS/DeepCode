@@ -403,7 +403,7 @@ def smoke_installed_wheel(wheel: Path) -> None:
                     "from core.skills.runtime import SkillRuntime; "
                     "assert {record.name for record in "
                     "SkillRuntime('.', include_user=False).catalog().active()} "
-                    "== {'frontend-design', 'mcp-builder', "
+                    "== {'frontend-design', 'mcp-builder', 'pet-maker', "
                     "'review-agent', 'security-best-practices', "
                     "'security-ownership-map', 'security-threat-model', "
                     "'skill-creator', 'webapp-testing'}; "

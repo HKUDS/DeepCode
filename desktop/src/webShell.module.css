@@ -1,28 +1,11 @@
 .shell {
   height: 100dvh;
-  display: grid;
-  grid-template-rows: 32px minmax(0, 1fr);
+  overflow: hidden;
   background: var(--surface-shell);
   color: var(--text-primary);
 }
-.bar {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 0 12px 0 16px;
-  color: var(--text-tertiary);
-  font-size: var(--text-2xs);
-}
-.bar button {
-  margin-left: auto;
-}
-.app {
-  min-height: 0;
-  overflow: hidden;
-}
-.app > main {
+.shell > main {
   height: 100%;
-  min-height: 0;
 }
 .backdrop {
   position: fixed;
@@ -30,44 +13,54 @@
   z-index: 1000;
   display: grid;
   place-items: center;
-  background: #0008;
+  background: var(--scrim);
   padding: 24px;
 }
 .dialog {
-  width: min(560px, 100%);
-  padding: 28px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  width: min(520px, 100%);
+  padding: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
   background: var(--surface-raised);
-  box-shadow: 0 20px 80px #0005;
+  box-shadow: var(--shadow-menu);
+  font-size: var(--text-sm);
 }
 .dialog h2 {
-  margin: 0 0 16px;
-  font-size: 20px;
+  margin: 0 0 6px;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-display);
+  letter-spacing: var(--tracking-tight);
 }
 .dialog p {
-  line-height: 1.6;
-  margin-bottom: 24px;
+  margin: 0 0 16px;
+  color: var(--text-secondary);
+  line-height: 1.55;
 }
 .dialog label {
   display: block;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
+  font-weight: var(--weight-medium);
 }
 .dialog input {
   width: 100%;
-  padding: 12px;
+  min-height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  outline: 0;
+  background: var(--surface-raised);
   color: inherit;
-  background: var(--surface-shell);
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+}
+.dialog input:focus {
+  border-color: var(--signal);
+  box-shadow: 0 0 0 2px var(--signal-soft);
 }
 .browser {
-  margin-top: 12px;
-  max-height: min(320px, 40dvh);
+  margin-top: 8px;
+  height: min(300px, 40dvh);
   overflow-y: auto;
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  background: var(--surface-shell);
+  border-radius: var(--radius-sm);
 }
 .dialog .browser button {
   display: flex;
@@ -93,24 +86,29 @@
 .dialog footer {
   display: flex;
   justify-content: flex-end;
-  gap: 12px;
-  margin-top: 24px;
+  gap: 7px;
+  margin-top: 16px;
 }
-.bar button {
-  padding: 3px 8px;
-  border-radius: var(--radius-xs);
+.dialog footer button {
+  min-height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
   color: var(--text-secondary);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
 }
-.bar button:hover {
-  background: var(--surface-hover);
+.dialog footer button:hover:not(:disabled) {
+  border-color: var(--border-emphasis);
   color: var(--text-primary);
 }
-.dialog button {
-  padding: 5px 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 5px;
-  background: var(--surface-raised);
-  color: inherit;
-  cursor: pointer;
+.dialog footer .primary,
+.dialog footer .primary:hover:not(:disabled) {
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+  color: var(--text-inverse);
+}
+.dialog footer button:disabled {
+  opacity: 0.5;
 }

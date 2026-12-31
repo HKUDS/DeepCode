@@ -71,12 +71,27 @@ class ServiceHost:
                     lambda: self._publish(notifications.MCP_CHANGED, {})
                 )
                 self._resources.callback(app.mcp.unsubscribe_changes, token)
-                watcher = ConfigFileWatcher(
-                    app.settings.store,
-                    lambda revision: self._publish(
-                        notifications.SETTINGS_CHANGED, {"configRevision": revision}
-                    ),
+                token = app.projects.subscribe_changes(
+                    lambda: self._publish(notifications.PROJECTS_CHANGED, {})
                 )
+                self._resources.callback(app.projects.unsubscribe_changes, token)
+                token = app.deletions.subscribe_deleted(
+                    lambda thread_id: self._publish(
+                        notifications.THREAD_DELETED, {"threadId": thread_id}
+                    )
+                )
+                self._resources.callback(app.deletions.unsubscribe_deleted, token)
+
+                def settings_changed(revision: str) -> None:
+                    self._publish(
+                        notifications.SETTINGS_CHANGED, {"configRevision": revision}
+                    )
+
+                token = app.settings.subscribe_project_changes(settings_changed)
+                self._resources.callback(
+                    app.settings.unsubscribe_project_changes, token
+                )
+                watcher = ConfigFileWatcher(app.settings.store, settings_changed)
                 self._resources.callback(watcher.stop)
                 watcher.start()
                 self._started = True

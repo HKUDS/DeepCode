@@ -194,6 +194,93 @@ def plugin_info_view(plugin) -> dict[str, Any]:
         ],
         "diagnostics": [plugin_diagnostic_view(item) for item in plugin.diagnostics],
         "error": plugin.error,
+        "displayName": plugin.display_name,
+        "homepage": plugin.homepage,
+        "prompts": list(plugin.prompts),
+        "skills": [
+            {"name": skill.name, "description": skill.description}
+            for skill in plugin.skills
+        ],
+        "servers": [
+            {
+                "id": server.id,
+                "name": server.name,
+                "transport": server.transport,
+                "target": server.target,
+                "neededKeys": list(server.needed_keys),
+            }
+            for server in plugin.servers
+        ],
+        "origin": (
+            {
+                "url": plugin.origin.url,
+                "path": plugin.origin.path,
+                "commit": plugin.origin.commit,
+                "catalogId": plugin.origin.catalog,
+            }
+            if plugin.origin is not None
+            else None
+        ),
+    }
+
+
+def plugin_preview_view(found) -> dict[str, Any]:
+    """A plugin to look at, the catalog found instead, or no newer version."""
+
+    if found is None:
+        return {"preview": None, "catalogId": None}
+    if not hasattr(found, "plugin"):
+        return {"preview": None, "catalogId": found.id}
+    return {
+        "preview": {
+            "id": found.id,
+            "change": found.change,
+            "plugin": plugin_info_view(found.plugin),
+        },
+        "catalogId": None,
+    }
+
+
+def pet_view(pet) -> dict[str, Any]:
+    return {
+        "id": pet.id,
+        "name": pet.name,
+        "description": pet.description,
+        "source": pet.source,
+        "mediaType": pet.media_type,
+        "size": pet.size,
+        "version": pet.version,
+        "frame": pet.frame,
+        "animations": pet.animations,
+        "problem": pet.problem,
+    }
+
+
+def plugin_market_view(market) -> dict[str, Any]:
+    return {
+        "catalogs": [
+            {
+                "id": catalog.id,
+                "name": catalog.name,
+                "url": catalog.url,
+                "fetchedAt": catalog.fetched_at,
+                "removable": catalog.removable,
+                "error": catalog.error,
+            }
+            for catalog in market.catalogs
+        ],
+        "entries": [
+            {
+                "catalogId": entry.catalog_id,
+                "name": entry.name,
+                "displayName": entry.display_name,
+                "description": entry.description,
+                "category": entry.category,
+                "homepage": entry.homepage,
+                "pluginId": entry.installed_id,
+            }
+            for entry in market.entries
+        ],
     }
 
 
@@ -260,6 +347,7 @@ def mcp_server_view(server, *, text_budget: list[int] | None = None) -> dict[str
         "forwardedEnvKeys": list(server.forwarded_env_keys),
         "requiredEnvKeys": list(server.required_env_keys),
         "missingEnvKeys": list(server.missing_env_keys),
+        "savedKeyNames": list(server.saved_key_names),
         "credentialEnvKeys": list(server.credential_env_keys),
         "credentialEnv": dict(server.credential_env),
         "headerKeys": list(server.header_keys),
@@ -397,6 +485,7 @@ def mcp_probe_view(result) -> dict[str, Any]:
         "promptCount": result.prompt_count,
         "elapsedSeconds": result.elapsed_seconds,
         "error": result.error,
+        "needsLogin": result.needs_login,
     }
 
 
@@ -488,6 +577,7 @@ def goal_outcome_view(outcome: GoalOutcome) -> dict[str, Any]:
     return {
         "status": outcome.status.value,
         "reason": outcome.reason,
+        "reasonCode": outcome.reason_code,
         "source": outcome.source.value,
         "decidedByTurnId": outcome.decided_by_turn_id,
         "decidedAt": timestamp(outcome.decided_at),
@@ -514,6 +604,7 @@ def project_view(project: Project) -> dict[str, Any]:
     return {
         "id": project.id,
         "canonicalPath": project.canonical_path,
+        "folderExists": os.path.isdir(project.canonical_path),
         "displayName": project.display_name,
         "trustState": project.trust_state.value,
         "settings": project.settings,
@@ -544,6 +635,8 @@ def thread_view(thread: Thread) -> dict[str, Any]:
         "title": thread.title,
         "mode": thread.mode.value,
         "status": thread.status.value,
+        "queued": thread.queued,
+        "blocked": thread.blocked,
         "model": thread.model,
         "connectionId": thread.connection_id,
         "reasoningEffort": thread.reasoning_effort,
@@ -555,6 +648,7 @@ def thread_view(thread: Thread) -> dict[str, Any]:
         ),
         "workspacePath": thread.workspace_path,
         "worktreePath": thread.worktree_path,
+        "agentPreset": thread.agent_preset,
         "createdAt": timestamp(thread.created_at),
         "updatedAt": timestamp(thread.updated_at),
         "archivedAt": timestamp(thread.archived_at),

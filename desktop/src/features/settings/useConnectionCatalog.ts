@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type {
+  ConnectionInfo,
   ProviderDiscoverParams,
   ProviderDiscoverResult,
   ConnectionCatalogResult,
@@ -17,15 +18,21 @@ export interface ConnectionCatalogController {
   catalog: ConnectionCatalogResult | null;
   loading: boolean;
   error: string | null;
-  reload(): Promise<void>;
+  /** Reads the list again and gives it back, or null when that failed. */
+  reload(): Promise<ConnectionCatalogResult | null>;
   login(connectionId: string): Promise<ProviderLoginFlow>;
   pollLogin(flowId: string): Promise<ProviderLoginFlow>;
   cancelLogin(flowId: string): Promise<ProviderLoginFlow>;
   logout(connectionId: string): Promise<ProviderLogoutResult>;
-  upsert(connection: ProviderUpsertParams["connection"]): Promise<void>;
+  /** Throws when refused: the editor shows why, beside its Save button. */
+  upsert(
+    connection: ProviderUpsertParams["connection"],
+    expectedRevision?: string,
+  ): Promise<void>;
   remove(connectionId: string): Promise<void>;
+  /** Without a connection, checks the one a Session would get by itself. */
   test(
-    connectionId: string,
+    connectionId: string | null,
     model?: string,
     options?: Pick<ProviderTestParams, "mode" | "connection">,
   ): Promise<ProviderTestResult>;
@@ -39,93 +46,96 @@ export interface ConnectionCatalogController {
 export function useConnectionCatalog(
   runtime: ClientRuntime,
   projectId: string | null,
+  /** Runs after a provider was saved or removed: that changed the settings. */
+  onSaved?: () => Promise<void>,
 ): ConnectionCatalogController {
   const [state, setState] = useState<{
     projectId: string | null;
     catalog: ConnectionCatalogResult | null;
     loading: boolean;
+    /** Why the list could not be read; the next good read clears it. */
+    loadError: string | null;
+    /** Why an action failed; a refresh in between must not hide it. */
     error: string | null;
   }>({
     projectId,
     catalog: null,
     loading: true,
+    loadError: null,
     error: null,
   });
+  // Counts reads and writes, so an answer that was overtaken is dropped.
+  const latest = useRef(0);
 
   const reload = useCallback(async () => {
-    setState((current) => ({
-      ...current,
-      projectId,
-      loading: true,
-      error: null,
-    }));
+    const turn = ++latest.current;
     try {
-      const result = await runtime.request("provider/list", {
+      const catalog = await runtime.request("provider/list", {
         ...(projectId ? { projectId } : {}),
       });
-      setState({
-        projectId,
-        catalog: result,
-        loading: false,
-        error: null,
-      });
+      if (turn === latest.current) {
+        setState((current) => ({
+          projectId,
+          catalog,
+          loading: false,
+          loadError: null,
+          error: current.projectId === projectId ? current.error : null,
+        }));
+      }
+      return catalog;
     } catch (cause) {
-      setState((current) => ({
-        ...current,
-        projectId,
-        loading: false,
-        error: errorMessage(cause),
-      }));
+      if (turn === latest.current) {
+        setState((current) => ({
+          projectId,
+          catalog: current.projectId === projectId ? current.catalog : null,
+          loading: false,
+          loadError: errorMessage(cause),
+          error: null,
+        }));
+      }
+      return null;
     }
   }, [projectId, runtime]);
 
   useEffect(() => {
-    let cancelled = false;
+    void reload();
+    // Another window, the CLI or an editor may change the config file.
+    let disposed = false;
+    let unsubscribe: (() => void) | null = null;
     void runtime
-      .request("provider/list", {
-        ...(projectId ? { projectId } : {}),
+      .onNotification((note) => {
+        if (note.method === "settings.changed") void reload();
       })
-      .then((catalog) => {
-        if (!cancelled) {
-          setState({
-            projectId,
-            catalog,
-            loading: false,
-            error: null,
-          });
-        }
-      })
-      .catch((cause) => {
-        if (!cancelled) {
-          setState({
-            projectId,
-            catalog: null,
-            loading: false,
-            error: errorMessage(cause),
-          });
-        }
+      .then((dispose) => {
+        if (disposed) dispose();
+        else unsubscribe = dispose;
       });
     return () => {
-      cancelled = true;
+      disposed = true;
+      unsubscribe?.();
     };
-  }, [projectId, runtime]);
+  }, [reload, runtime]);
 
   const upsert = useCallback(
-    async (connection: ProviderUpsertParams["connection"]) => {
-      try {
-        const result = await runtime.request("provider/upsert", { connection });
-        setState({
-          projectId,
-          catalog: result,
-          loading: false,
-          error: null,
-        });
-      } catch (cause) {
-        setState((current) => ({ ...current, error: errorMessage(cause) }));
-        throw cause;
-      }
+    async (
+      connection: ProviderUpsertParams["connection"],
+      expectedRevision?: string,
+    ) => {
+      const catalog = await runtime.request("provider/upsert", {
+        connection,
+        ...(expectedRevision ? { expectedRevision } : {}),
+      });
+      latest.current += 1;
+      setState({
+        projectId,
+        catalog,
+        loading: false,
+        loadError: null,
+        error: null,
+      });
+      await onSaved?.();
     },
-    [projectId, runtime],
+    [onSaved, projectId, runtime],
   );
 
   const remove = useCallback(
@@ -134,29 +144,32 @@ export function useConnectionCatalog(
         const result = await runtime.request("provider/remove", {
           connectionId,
         });
+        latest.current += 1;
         setState({
           projectId,
           catalog: result,
           loading: false,
+          loadError: null,
           error: null,
         });
+        await onSaved?.();
       } catch (cause) {
         setState((current) => ({ ...current, error: errorMessage(cause) }));
         throw cause;
       }
     },
-    [projectId, runtime],
+    [onSaved, projectId, runtime],
   );
 
   const test = useCallback(
     async (
-      connectionId: string,
+      connectionId: string | null,
       model?: string,
       options?: Pick<ProviderTestParams, "mode" | "connection">,
     ) => {
       try {
         const result = await runtime.request("provider/test", {
-          connectionId,
+          ...(connectionId ? { connectionId } : {}),
           ...options,
           ...(projectId ? { projectId } : {}),
           ...(model ? { model } : {}),
@@ -219,7 +232,7 @@ export function useConnectionCatalog(
     logout,
     catalog: currentProject ? state.catalog : null,
     loading: currentProject ? state.loading : true,
-    error: currentProject ? state.error : null,
+    error: currentProject ? (state.loadError ?? state.error) : null,
     reload,
     upsert,
     remove,
@@ -227,6 +240,32 @@ export function useConnectionCatalog(
     models,
     discover,
   };
+}
+
+/**
+ * The connection a Session gets: the chosen one, or null when it is gone.
+ * With none chosen, the one named like the model, else the first set up.
+ */
+export function connectionForModel(
+  connections: ConnectionInfo[],
+  chosenId: string,
+  model: string,
+): ConnectionInfo | null {
+  if (chosenId) {
+    return connections.find((connection) => connection.id === chosenId) ?? null;
+  }
+  const usable = connections.filter(
+    (connection) => connection.enabled && connection.configured,
+  );
+  const prefix = model.split("/", 1)[0].toLocaleLowerCase();
+  return (
+    usable.find(
+      (connection) =>
+        connection.id === prefix || connection.providerName === prefix,
+    ) ??
+    usable[0] ??
+    null
+  );
 }
 
 function errorMessage(cause: unknown): string {

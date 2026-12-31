@@ -12,6 +12,7 @@ matching the kernel contract so a bad edit never aborts the loop.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -48,6 +49,22 @@ def _settings_refusal(target: Path, shown: str) -> str | None:
         f"Error: refusing to change {shown}: it is the user's DeepCode settings "
         "file, which holds their permission rules. Only the user changes it, in "
         "Settings or with the deepcode commands."
+    )
+
+
+def _is_binary(target: Path) -> bool:
+    """Whether the file starts like a picture or another binary file.
+
+    Text holds no NUL byte, except UTF-16: there it is a byte of every
+    ASCII letter, with or without a byte order mark at the start.
+    """
+    with target.open("rb") as f:
+        head = f.read(8192)
+    return (
+        b"\0" in head
+        and not head.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+        and any(head[::2])
+        and any(head[1::2])
     )
 
 
@@ -149,11 +166,16 @@ def _fenced_parent(workspace: str, target: Path, *, create_parents: bool = False
 
 
 def _open_fenced(
-    workspace: str, target: Path, mode: str, *, create_parents: bool = False
+    workspace: str,
+    target: Path,
+    mode: str,
+    *,
+    create_parents: bool = False,
+    newline: str | None = None,
 ):
     with _fenced_parent(workspace, target, create_parents=create_parents) as parent_fd:
         if parent_fd is None:
-            return target.open(mode, encoding="utf-8")
+            return target.open(mode, encoding="utf-8", newline=newline)
         flags = {
             "r": os.O_RDONLY,
             "r+": os.O_RDWR,
@@ -161,7 +183,7 @@ def _open_fenced(
         }[mode]
         fd = os.open(target.name, flags | os.O_NOFOLLOW, 0o666, dir_fd=parent_fd)
         try:
-            return os.fdopen(fd, mode, encoding="utf-8")
+            return os.fdopen(fd, mode, encoding="utf-8", newline=newline)
         except BaseException:
             os.close(fd)
             raise
@@ -227,6 +249,11 @@ class ReadTool(Tool):
             )
             return f"Directory {file_path}:\n" + "\n".join(entries)
         try:
+            if _is_binary(target):
+                return (
+                    f"Error: {file_path} is a picture or another binary file, "
+                    "not text, so its content cannot be shown to you."
+                )
             out, lines_seen, more, capped = _read_window(target, offset, limit)
         except OSError as exc:
             return f"Error: could not read {file_path}: {exc}"
@@ -329,6 +356,27 @@ class WriteTool(Tool):
         return f"{result}\n\n{report}" if report else result
 
 
+def _replace_keeping_line_endings(
+    content: str, old_string: str, new_string: str, replace_all: bool
+) -> str:
+    """``replace`` on ``content`` as read with ``newline=""``.
+
+    A file that uses CRLF throughout is matched in its LF form, so an
+    old_string written with ``\\n`` still matches exactly, and the result goes
+    back with CRLF on every line, the replaced ones included. Any other file
+    is edited as it is, so lines outside the edit keep their own endings.
+    """
+    if "\r\n" not in content or content.count("\r\n") != content.count("\n"):
+        return replace(content, old_string, new_string, replace_all)
+    updated = replace(
+        content.replace("\r\n", "\n"),
+        old_string.replace("\r\n", "\n"),
+        new_string.replace("\r\n", "\n"),
+        replace_all,
+    )
+    return updated.replace("\n", "\r\n")
+
+
 @tool_parameters(
     {
         "type": "object",
@@ -403,14 +451,19 @@ class EditTool(Tool):
         if self._checkpoint_capture is not None:
             self._checkpoint_capture(str(target))
         try:
+            # newline="" reads and writes line endings as they are: text mode
+            # would turn every CRLF into LF on read and every LF into the
+            # platform's ending on write, rewriting lines the edit never touched.
             opened = (
-                target.open("r+", encoding="utf-8")
+                target.open("r+", encoding="utf-8", newline="")
                 if self._allow_outside_workspace
-                else _open_fenced(self._workspace, target, "r+")
+                else _open_fenced(self._workspace, target, "r+", newline="")
             )
             with opened:
                 content = opened.read()
-                updated = replace(content, old_string, new_string, replace_all)
+                updated = _replace_keeping_line_endings(
+                    content, old_string, new_string, replace_all
+                )
                 opened.seek(0)
                 opened.write(updated)
                 opened.truncate()

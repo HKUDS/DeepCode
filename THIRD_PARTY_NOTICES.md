@@ -23,32 +23,12 @@ license terms supplied by their platform vendors. This file is informational;
 the license text and source URL published by each dependency remain
 authoritative.
 
-## Flaticon interface accents
+## Flaticon icon
 
-DeepCode Desktop includes adapted outline interface accents from the **Zeir
-minimal user interface** pack by **The Icon Tree** on Flaticon. Attribution:
-Icons designed by The Icon Tree from Flaticon.
+DeepCode Desktop marks agent presets with one icon from Flaticon. Attribution:
+Uicons by Flaticon.
 
-- Pack: https://www.flaticon.com/packs/zeir-minimal-user-interface-14615833
-- Poll: https://www.flaticon.com/free-icon/poll_15780511
-- Terminal: https://www.flaticon.com/free-icon/terminal_15780766
-- Settings: https://www.flaticon.com/free-icon/settings_15780826
-- Time: https://www.flaticon.com/free-icon/time_15780852
-
-These image assets are presentation-only and do not participate in Agent,
-Session, protocol, or execution behavior.
-
-## Phosphor Icons
-
-DeepCode Desktop includes two outline marks from the **Phosphor Icons** core
-set, used for the Plugins and Skills empty states.
-
-- Source: https://github.com/phosphor-icons/core
-- Package: `@phosphor-icons/core` 2.1.1
-- License: MIT — Copyright (c) 2023 Phosphor Icons
-
-These image assets are presentation-only and do not participate in Agent,
-Session, protocol, or execution behavior.
+- Robot: https://www.flaticon.com/free-icon-font/robot_11747164
 
 ## Bundled Agent Skills
 

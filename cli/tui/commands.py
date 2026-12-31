@@ -11,6 +11,7 @@ state (switch sessions, rebuild the agent) through the app's public methods.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,6 +22,7 @@ from cli.transcript import TranscriptMode
 from cli.tui import theme
 from cli.tui.picker import Picker, PickerItem, PickerScope, PickerVariant
 from cli.tui.text import effort_label, fit_head, short_path
+from core.domain.message_provenance import goal_prompt
 
 Handler = Callable[[Any, str], Awaitable[str | None]]
 # Candidate first arguments for tab completion: (app, typed prefix) -> values.
@@ -726,6 +728,111 @@ async def _cmd_retry(app, args: str) -> str | None:
     return f"retrying: {_fit_cells(head, _RESUME_TITLE_CELLS)}"
 
 
+async def _cmd_rewind(app, args: str) -> str | None:
+    wanted = args.strip()
+    if wanted not in {"", "undo"}:
+        return "usage: /rewind [undo]"
+    try:
+        return await (_undo_rewind(app) if wanted else _rewind(app))
+    except (OSError, RuntimeError, ValueError) as exc:
+        return str(exc)
+
+
+async def _rewind(app) -> str | None:
+    """Pick a message, then whether the files go back too."""
+    client = app.thread_client
+    session = app.bridge.store.get_session(client.session_id)
+    # A Goal's own prompts are no messages of the user's. What the user says
+    # while it works has the Goal's id too: its record tells them apart.
+    typed: dict[str, bool] = {}
+    for message in session.messages if session else ():
+        about = message.metadata or {}
+        if message.role == "user" and "turnId" in about:
+            typed.setdefault(about["turnId"], goal_prompt(about) is None)
+    turns = [
+        turn
+        for turn in client.list_turns()
+        if turn.prompt and typed.get(turn.id, not turn.goal_id)
+    ]
+    if not turns:
+        return "nothing was said yet"
+    turn = turns[-1]
+    if app.reader.interactive:
+        choice = await Picker(
+            [
+                PickerScope(
+                    "your messages",
+                    [PickerItem(turn, _first_line(turn)) for turn in reversed(turns)],
+                )
+            ],
+            title="Go back to before",
+        ).run()
+        if choice is None:
+            return None
+        turn = choice.value
+    offer = await asyncio.to_thread(client.rewind_preview, turn.id)
+    # Changed since, or not by DeepCode: those stay as they are.
+    files = {
+        f["path"]: f["revision"]
+        for f in offer["files"]
+        if f["note"] in {None, "command"}
+    }
+    left = [f["path"] for f in offer["files"] if f["path"] not in files]
+    if files and app.reader.interactive:
+        choice = await Picker(
+            [
+                PickerScope(
+                    "what goes back",
+                    [
+                        PickerItem(True, "Conversation and files", _some([*files])),
+                        PickerItem(False, "Only the conversation"),
+                    ],
+                )
+            ],
+            title=f"Go back to before “{_first_line(turn)}”",
+        ).run()
+        if choice is None:
+            return None
+        files = files if choice.value else {}
+    done = await asyncio.to_thread(client.rewind, turn.id, offer["lastTurnId"], files)
+    if app.reader.interactive:
+        app.reader.keep_draft(turn.prompt)
+    count = len(done["turnIds"])
+    lines = [
+        f"went back to before “{_first_line(turn)}”, {count} "
+        f"Turn{'' if count == 1 else 's'} put away. /rewind undo reverses it."
+    ]
+    if done["files"]:
+        lines.append(f"changed back: {_some(done['files'])}")
+    if left := left + offer["unrecordedFiles"]:
+        lines.append(f"stay as they are: {_some(left)}")
+    if offer["incomplete"]:
+        lines.append("some of this work was not recorded; what it changed stays")
+    return "\n".join(lines)
+
+
+async def _undo_rewind(app) -> str:
+    session = app.bridge.store.get_session(app.thread_client.session_id)
+    if session is None or session.rewound is None:
+        return "nothing to undo here"
+    back = await asyncio.to_thread(app.thread_client.undo_rewind, session.rewound)
+    line = "the conversation is back"
+    if back["files"]:
+        line += f", and so are {_some(back['files'])}"
+    if back["keptFiles"]:
+        line += f". Changed since, so they stay: {_some(back['keptFiles'])}"
+    return line
+
+
+def _first_line(turn) -> str:
+    return _fit_cells(turn.prompt.strip().split("\n", 1)[0], _RESUME_TITLE_CELLS)
+
+
+def _some(files: list[str]) -> str:
+    more = f" and {len(files) - 5} more" if len(files) > 5 else ""
+    return ", ".join(files[:5]) + more
+
+
 async def _cmd_clear(app, args: str) -> str | None:
     try:
         app.clear_conversation()
@@ -929,6 +1036,13 @@ REGISTRY: dict[str, Command] = {
             "/retry",
             "re-run the last finished Turn with the current model",
             _cmd_retry,
+        ),
+        Command(
+            "rewind",
+            "/rewind [undo]",
+            "go back to before a message, with the files changed since",
+            _cmd_rewind,
+            arguments=lambda _app, prefix: ["undo"] * "undo".startswith(prefix),
         ),
         Command("clear", "/clear", "clear the conversation context", _cmd_clear),
         Command(

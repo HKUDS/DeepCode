@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import type { Goal, Turn } from "../../generated/app-server";
+import type { Goal, GoalOutcome, Turn } from "../../generated/app-server";
 import { deriveGoalPresentation } from "./goalPresentation";
+
+const outcome: GoalOutcome = {
+  status: "blocked",
+  reason: "Error: model is loading",
+  source: "runtime",
+  decidedByTurnId: "turn-1",
+  decidedAt: "2026-07-28T00:01:00Z",
+  evidenceRefs: [],
+};
 
 function goal(status: Goal["status"]): Goal {
   return {
@@ -63,7 +72,7 @@ describe("deriveGoalPresentation", () => {
       deriveGoalPresentation(
         goal("complete"),
         [turn("turn-1", "running", "goal-1")],
-        "turn-1",
+        { ...outcome, status: "complete", source: "agent" },
       ).status,
     ).toBe("finishing");
   });
@@ -71,5 +80,12 @@ describe("deriveGoalPresentation", () => {
   it("leaves persisted paused and blocked states unchanged", () => {
     expect(deriveGoalPresentation(goal("paused"), []).status).toBe("paused");
     expect(deriveGoalPresentation(goal("blocked"), []).status).toBe("blocked");
+  });
+
+  it("says a Goal DeepCode itself stopped is stopped, not waiting for input", () => {
+    expect(deriveGoalPresentation(goal("blocked"), [], outcome).status).toBe("stopped");
+    expect(
+      deriveGoalPresentation(goal("blocked"), [], { ...outcome, source: "agent" }).status,
+    ).toBe("blocked");
   });
 });

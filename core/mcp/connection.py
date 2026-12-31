@@ -15,11 +15,13 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import httpx
 from loguru import logger
 
+from core.mcp.keys import server_environment
 from core.mcp.models import (
     McpConfigurationError,
     McpServerSource,
     ResolvedMcpServer,
 )
+from core.observability.records import hide_url_secrets
 from core.platform_compat import normalize_stdio_command
 
 CredentialResolver = Callable[[str], str | None]
@@ -58,6 +60,8 @@ class McpConnection:
         self.prompt_count = 0
         self.instructions: str | None = None
         self.last_error: str | None = None
+        # The log a local server's error output goes to, and where this run began.
+        self._error_output: tuple[Path, int] | None = None
 
     @property
     def ready(self) -> bool:
@@ -144,6 +148,21 @@ class McpConnection:
         finally:
             self._session = None
 
+    def last_words(self) -> str:
+        """The end of what a local server printed as errors in this run."""
+
+        if self._error_output is None:
+            return ""
+        path, start = self._error_output
+        try:
+            with path.open("rb") as log:
+                log.seek(max(start, path.stat().st_size - 4_000))
+                printed = log.read(4_000).decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+        lines = [line.strip() for line in printed.splitlines() if line.strip()]
+        return "\n".join(lines[-4:])[-600:]
+
     async def _serve(self) -> None:
         assert self._ready is not None
         assert self._close_event is not None
@@ -190,8 +209,14 @@ class McpConnection:
             if not self._ready.done():
                 self._ready.cancel()
             raise
-        except BaseException as exc:  # noqa: BLE001 - publish startup/runtime failure
-            self.last_error = f"{type(exc).__name__}: {exc}"
+        except BaseException as failure:  # noqa: BLE001 - publish startup/runtime failure
+            # The SDK's task groups wrap the one error that says what happened.
+            exc = failure
+            while isinstance(exc, BaseExceptionGroup) and len(exc.exceptions) == 1:
+                exc = exc.exceptions[0]
+            self.last_error = hide_url_secrets(
+                f"{type(exc).__name__}: {exc}", keep_path=True
+            )
             if not self._ready.done():
                 self._ready.set_exception(exc)
             else:
@@ -230,6 +255,7 @@ class McpConnection:
             errlog = _open_stderr_log(self.server)
             if errlog is not None:
                 stack.callback(errlog.close)
+                self._error_output = (Path(errlog.name), errlog.tell())
                 return await stack.enter_async_context(
                     stdio_client(params, errlog=errlog)
                 )
@@ -272,16 +298,17 @@ class McpConnection:
 
     def _stdio_environment(self) -> dict[str, str]:
         definition = self.server.definition
+        available = server_environment(self.server)
         environment = {
             key: _resolve_placeholders(value, self.server)
             for key, value in definition.env.items()
         }
         for name in definition.env_vars:
-            value = os.environ.get(name)
+            value = available.get(name)
             if value is not None:
                 environment[name] = value
         for name in definition.required_env_vars:
-            value = os.environ.get(name)
+            value = available.get(name)
             if value is None:
                 raise McpConfigurationError(
                     f"Environment variable {name!r} required by MCP server "
@@ -297,14 +324,15 @@ class McpConnection:
 
     def _http_headers(self) -> dict[str, str]:
         definition = self.server.definition
+        available = server_environment(self.server)
         headers = dict(definition.headers)
         for header, env_name in definition.env_http_headers.items():
-            value = os.environ.get(env_name)
+            value = available.get(env_name)
             if value is not None:
                 _set_header(headers, header, value)
         token: str | None = None
         if definition.bearer_token_env_var is not None:
-            token = os.environ.get(definition.bearer_token_env_var)
+            token = available.get(definition.bearer_token_env_var)
             if token is None:
                 raise McpConfigurationError(
                     f"Environment variable {definition.bearer_token_env_var!r} "
@@ -321,12 +349,13 @@ class McpConnection:
         url = definition.url or ""
         if not definition.env_url_params:
             return url
+        available = server_environment(self.server)
         parsed = urlsplit(url)
         query = parse_qsl(parsed.query, keep_blank_values=True)
         replaced = set(definition.env_url_params)
         query = [(name, value) for name, value in query if name not in replaced]
         for parameter, env_name in definition.env_url_params.items():
-            value = os.environ.get(env_name)
+            value = available.get(env_name)
             if value is None:
                 raise McpConfigurationError(
                     f"Environment variable {env_name!r} required by MCP server "
@@ -442,6 +471,8 @@ def _resolve_cwd(value: str | None, server: ResolvedMcpServer) -> str | None:
         permitted = (
             server.plugin_data
             if value.startswith("${PLUGIN_DATA}")
+            else server.workspace
+            if value == "${workspace}"
             else server.plugin_root
         )
         _require_contained(resolved, permitted, label="cwd")

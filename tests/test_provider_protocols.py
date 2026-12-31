@@ -8,6 +8,8 @@ from openai import AsyncOpenAI
 
 from core.config import ConnectionProfileConfig, DeepCodeConfig
 from core.domain.execution_profile import ExecutionProfile, ExecutionSelection
+from core.providers.anthropic import AnthropicProvider
+from core.providers.base import LLMProvider
 from core.providers.credentials import CredentialStore
 from core.providers.openai_compat import OpenAICompatProvider
 from core.providers.profiles import ConnectionResolver
@@ -410,6 +412,47 @@ async def test_partial_stream_is_not_retried_and_is_closed(monkeypatch, protocol
 
 
 @pytest.mark.asyncio
+async def test_a_chunk_with_both_ends_the_thinking_before_the_answer(monkeypatch):
+    event = {
+        "id": "c",
+        "object": "chat.completion.chunk",
+        "choices": [
+            {
+                "index": 0,
+                "delta": {"content": "Yes", "reasoning_content": "sure."},
+                "finish_reason": "stop",
+            }
+        ],
+    }
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n".encode(),
+        )
+
+    mock_sdk(monkeypatch, handler)
+    provider = OpenAICompatProvider(
+        api_key="test", api_base="https://gateway.example/v1", default_model="plain"
+    )
+    heard = []
+
+    async def hear(text, channel=None):
+        heard.append(text)
+
+    try:
+        await provider.chat_stream(
+            [{"role": "user", "content": "hello"}],
+            on_content_delta=hear,
+            on_reasoning_delta=hear,
+        )
+        assert heard == ["sure.", "Yes"]
+    finally:
+        await provider._client.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("status", [401, 403, 429, 500])
 async def test_explicit_responses_errors_never_change_protocol(monkeypatch, status):
     seen = []
@@ -495,6 +538,7 @@ async def test_anthropic_wire_keeps_selected_key_and_capability_overrides(
                 headers["x-api-key"] == "selected-key"
                 and "authorization" not in headers
             )
+            assert headers["anthropic-version"] == "2023-06-01"
             assert "thinking" not in seen[0]["body"]
             assert ("temperature" in seen[0]["body"]) == (
                 temperature_override is not False
@@ -528,6 +572,67 @@ async def test_anthropic_wire_keeps_selected_key_and_capability_overrides(
             assert response.finish_reason == "error" and len(seen) == 1
         finally:
             await provider.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("relay", [None, "Bearer relay-token"])
+async def test_anthropic_key_header_survives_an_sdk_that_sends_bearer_keys(
+    monkeypatch, relay
+):
+    import anthropic
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from core.providers.anthropic import AnthropicProvider
+
+    class BearerKeyClient(anthropic.AsyncAnthropic):
+        """Credential rules of Anthropic SDK 2.x, whichever SDK is installed."""
+
+        def __init__(self, *, api_key=None, auth_token=None, **kwargs):
+            if api_key is not None and auth_token is not None:
+                raise ValueError("Pass at most one of `api_key=`, `auth_token=`")
+            super().__init__(api_key=api_key, auth_token=auth_token, **kwargs)
+
+        @property
+        def auth_headers(self):
+            return {"Authorization": f"Bearer {self.api_key}"}
+
+    seen = []
+
+    async def handler(request):
+        seen.append(
+            (request.headers.get("X-Api-Key"), request.headers.get("Authorization"))
+        )
+        return web.json_response(
+            {
+                "id": "msg",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-sonnet-4-6",
+                "content": [{"type": "text", "text": "OK"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            }
+        )
+
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", BearerKeyClient)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    application = web.Application()
+    application.router.add_post("/v1/messages", handler)
+    async with TestServer(application) as server:
+        provider = AnthropicProvider(
+            api_key="first-key",
+            api_base=str(server.make_url("/")),
+            default_model="claude-sonnet-4-6",
+            extra_headers={"Authorization": relay} if relay else None,
+        )
+        try:
+            messages = [{"role": "user", "content": "hello"}]
+            assert (await provider.chat(messages)).content == "OK"
+            provider._set_runtime_credential("rotated-key")
+            assert (await provider.chat(messages)).content == "OK"
+        finally:
+            await provider.aclose()
+    assert seen == [("first-key", relay), ("rotated-key", relay)]
 
 
 @pytest.mark.asyncio
@@ -683,3 +788,98 @@ async def test_auto_reasoning_temperature_compatibility(
         assert ("temperature" in bodies[0]) is has_temperature
     finally:
         await provider._client.close()
+
+
+def _request_text(message):
+    content = message["content"]
+    if isinstance(content, str):
+        return content
+    return "\n".join(block.get("text", "") for block in content)
+
+
+def test_cache_marked_gateway_request_keeps_every_user_message():
+    # The runner places Turn context (a selected Skill) right before the user's
+    # request, so the last two messages are both user messages. On a gateway
+    # with prompt caching, messages[-2] becomes a cache_control block list, and
+    # merging the two user messages must keep both of them.
+    provider = object.__new__(OpenAICompatProvider)
+    provider.default_model = "anthropic/claude-sonnet-4.5"
+    provider._spec = find_by_name("openrouter")
+    provider.compat = ProviderCompat()
+    history = [
+        {"role": "system", "content": "instructions"},
+        {"role": "user", "content": "<skill>\nAlways add type hints.\n</skill>"},
+        {"role": "user", "content": "Refactor utils.py"},
+    ]
+
+    body = provider._build_kwargs(history, None, None, 128, 0.2, None, None)
+
+    users = [m for m in body["messages"] if m["role"] == "user"]
+    assert len(users) == 1
+    text = _request_text(users[0])
+    assert "Always add type hints." in text
+    assert "Refactor utils.py" in text
+    assert users[0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("look at this", [{"type": "image_url", "image_url": {"url": "data:x"}}]),
+        ([{"type": "text", "text": "look at this"}], "and this"),
+    ],
+)
+def test_role_alternation_merges_block_content_instead_of_dropping(first, second):
+    merged = OpenAICompatProvider._enforce_role_alternation(
+        [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": first},
+            {"role": "user", "content": second},
+        ]
+    )
+
+    assert [m["role"] for m in merged] == ["system", "user"]
+    content = merged[1]["content"]
+    assert isinstance(content, list) and len(content) == 2
+    assert content[0] == {"type": "text", "text": "look at this"}
+
+
+@pytest.mark.parametrize("provider", [OpenAICompatProvider, AnthropicProvider])
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        ({"message": "model is loading", "type": "x"}, "model is loading"),
+        ({"type": "error", "error": {"message": "Overloaded"}}, "Overloaded"),
+        ({"error": "model not found"}, "model not found"),
+        # A router says little itself; what the provider behind it said counts.
+        (
+            {
+                "message": "Provider returned error",
+                "metadata": {"raw": "maximum context length is 8192"},
+            },
+            "Provider returned error: maximum context length is 8192",
+        ),
+        ({"detail": "Not Found"}, "{'detail': 'Not Found'}"),
+        ("plain text", "plain text"),
+    ],
+)
+def test_a_provider_error_is_told_in_its_own_words(provider, body, said):
+    error = RuntimeError("request failed")
+    error.body = body
+    assert provider._handle_error(error).content == f"Error: {said}"
+
+
+def test_the_hint_about_a_local_server_hides_the_password_in_its_address():
+    told = OpenAICompatProvider._handle_error(
+        RuntimeError("Connection error."),
+        spec=find_by_name("ollama"),
+        api_base="http://bob:hunter2@127.0.0.1:9/v1",
+    ).content
+    assert "http://127.0.0.1:9/v1" in told
+    assert "hunter2" not in told
+
+
+def test_an_error_known_by_its_code_alone_is_still_retried():
+    error = RuntimeError("request failed")
+    error.body = {"message": "Provider returned error", "code": 502}
+    assert LLMProvider._is_transient_response(OpenAICompatProvider._handle_error(error))

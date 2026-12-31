@@ -20,6 +20,8 @@ from core.harness.tools.replace import (  # noqa: E402
     DisproportionateMatchError,
     MultipleMatchesError,
     NotFoundError,
+    block_anchor_replacer,
+    context_aware_replacer,
     replace,
 )
 
@@ -91,6 +93,15 @@ def test_block_anchor_match_with_drifted_middle():
     assert "a = X" in out
 
 
+def test_block_anchor_rejects_two_line_search_with_trailing_newline():
+    content = "if ok:\n    do_important_thing()\nreturn True\n"
+    old = "if ok:\nreturn True\n"
+    assert list(block_anchor_replacer(content, old)) == []
+    assert list(context_aware_replacer(content, old)) == []
+    with pytest.raises(NotFoundError):
+        replace(content, old, "if ok:\nreturn False\n")
+
+
 # --- EscapeNormalizedReplacer (literal \n in old_string) --------------------
 
 
@@ -139,3 +150,26 @@ def test_strategies_tried_in_priority_order():
     # "a = 1" exact-matches line 1 uniquely.
     out = replace(content, "a = 1", "a = 2")
     assert out == "a = 2\na=1\n"
+
+
+def test_exact_match_at_two_indentations_is_ambiguous():
+    # "return None" occurs twice, at different indentation. The trimmed-line
+    # strategy used to see the deeper line as unique and replace it whole,
+    # editing an arbitrary occurrence and dropping its indentation.
+    content = (
+        "def load(path):\n"
+        "    if not path:\n"
+        "        return None\n"
+        "    data = read(path)\n"
+        "    return None\n"
+    )
+    with pytest.raises(MultipleMatchesError):
+        replace(content, "return None", "return {}")
+
+
+def test_exact_duplicate_is_not_resolved_by_a_looser_match():
+    # Two exact copies plus one that only matches after whitespace collapse:
+    # the loose copy must not be edited in place of the exact ones.
+    content = "x = 1\nx = 1\nx  =  1\n"
+    with pytest.raises(MultipleMatchesError):
+        replace(content, "x = 1", "x = 2")
