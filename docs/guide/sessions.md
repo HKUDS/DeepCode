@@ -36,6 +36,16 @@ Use the title and matching text to identify the right session, then copy
 the ID at the start of the line. Add `--limit 5` for a shorter list or
 `--json` for scripts.
 
+To see how a session's Turns ended without opening it, run:
+
+```console
+deepcode session show SESSION_ID
+```
+
+It reports each Turn's `status`, `stop_reason` and error, counts the tool
+calls that completed, failed or were denied, and names the failing calls.
+Add `--json` for the same facts in a machine-readable form.
+
 If the conversation is still working on a Turn, for example one you started in
 another terminal, the TUI shows what that Turn is doing now (the answer so far,
 the thinking, a tool that is running or waiting for your approval) and follows
