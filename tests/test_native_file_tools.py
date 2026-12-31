@@ -128,15 +128,14 @@ async def test_read_does_not_hold_up_the_event_loop(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_read_refuses_a_picture_but_not_text_in_another_encoding(tmp_path):
+async def test_read_reports_a_broken_picture_but_not_text_in_another_encoding(tmp_path):
     (tmp_path / "shot.png").write_bytes(
         b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0"
     )
     r = ReadTool(str(tmp_path))
-    assert await r.execute(file_path="shot.png") == (
-        "Error: shot.png is a picture or another binary file, not text, "
-        "so its content cannot be shown to you."
-    )
+    refused = await r.execute(file_path="shot.png")
+    assert refused.is_error is True
+    assert refused.startswith("Error: could not decode image shot.png")
     for encoding in ("utf-16", "utf-16-le", "utf-16-be", "latin-1"):
         (tmp_path / "a.txt").write_bytes("Total: 3 \u00e9\n".encode(encoding))
         assert "3" in await r.execute(file_path="a.txt"), encoding
