@@ -179,3 +179,12 @@ Provider keys can also come from the provider's own variable, such as
 connections are ready. A background service started at login does not read
 your shell profile, so set keys with `deepcode provider set` rather than only
 in the shell.
+
+### Optional web search provider
+
+Set `CONTEXT_DEV_API_KEY` in the DeepCode process environment to add Context.dev
+search with query-relevant Highlights. The existing DeepSeek search API stays
+first; Context runs before the public HTML engines. `DEEPCODE_WEB_SEARCH_URL`
+still overrides the whole ladder. Without a Context key, behavior is unchanged.
+Requests use the configured Context.dev account credits. No extra package is
+required; missing passages use the result description.
