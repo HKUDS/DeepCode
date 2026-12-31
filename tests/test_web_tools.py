@@ -147,3 +147,16 @@ async def test_web_fetch_rejects_missing_url_without_network_access() -> None:
 
     assert result.is_error is True
     assert client.requested_url is None
+
+
+@pytest.mark.asyncio
+async def test_web_fetch_separates_adjacent_table_cells() -> None:
+    client = _FakeClient(
+        response=_response(
+            "<table><tr><th>Count</th><th>Price</th></tr>"
+            "<tr><td>12</td><td><strong>34</strong></td></tr></table>"
+        )
+    )
+    result = await WebFetchTool(client).execute(url="https://example.com/docs")
+    assert "Count Price" in result
+    assert "12 34" in result
