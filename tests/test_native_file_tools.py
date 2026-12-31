@@ -396,6 +396,7 @@ def test_default_coding_tools_registry(tmp_path):
         "apply_patch",
         "notebook_edit",
         "bash",
+        "powershell",
         "bash_output",
         "bash_kill",
         "grep",
