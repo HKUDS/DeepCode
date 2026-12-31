@@ -55,7 +55,7 @@ export function PresetsSection({ runtime, project }: SettingsSectionProps) {
           "settings.presets.noneBefore",
           "Add your own as Markdown files under",
         )}{" "}
-        <code>.deepcode/agents/</code>{" "}
+        <code>.agents/presets/</code>{" "}
         {t("settings.presets.noneAfter", "in the project or your home directory.")}
       </p>
       {!projectId ? (
@@ -69,11 +69,12 @@ export function PresetsSection({ runtime, project }: SettingsSectionProps) {
           <article className={styles.row} key={entry.id}>
             <div>
               <h3>{presetText(entry, "name", t)}</h3>
-              <p>
-                {entry.broken ??
-                  (presetText(entry, "description", t) ||
-                    t("settings.presets.noDescription", "No description."))}
-              </p>
+              {entry.broken ? null : (
+                <p>
+                  {presetText(entry, "description", t) ||
+                    t("settings.presets.noDescription", "No description.")}
+                </p>
+              )}
             </div>
             <span
               className={styles.badge}
@@ -81,6 +82,9 @@ export function PresetsSection({ runtime, project }: SettingsSectionProps) {
             >
               {presetTrustLabel(entry.trust, t)}
             </span>
+            {entry.broken ? (
+              <p className={styles.rowNotice}>{entry.broken}</p>
+            ) : null}
           </article>
         ))}
       </div>

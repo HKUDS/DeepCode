@@ -19,6 +19,7 @@ from core.application.turn_service import (
 )
 from core.domain import TrustState
 from core.domain.approval import Approval, ApprovalCategory, ApprovalStatus
+from core.domain.common import utc_now
 from core.domain.execution_permission import ExecutionPermissionMode
 from core.domain.execution_security import ExecutionAccessPreset
 from core.domain.item import Item, ItemKind, ItemStatus
@@ -113,6 +114,15 @@ class ScriptedFactory:
         )
         self.sessions.append(session)
         return session
+
+
+def _wait_for_agent(factory: ScriptedFactory) -> None:
+    """A running Turn records its folder before its agent starts."""
+
+    deadline = time.monotonic() + 5
+    while not factory.sessions:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
 
 
 class PermissionCaptureFactory(ScriptedFactory):
@@ -1308,6 +1318,7 @@ def test_interrupt_cancels_background_turn_and_leaves_terminal_state(
     try:
         started = application.turns.start(thread_id, prompt="Wait")
         _wait_for(application, started.turn.id, TurnStatus.RUNNING)
+        _wait_for_agent(factory)
 
         accepted, _turn = application.turns.interrupt(thread_id, started.turn.id)
         interrupted = _wait_for(application, started.turn.id, TurnStatus.INTERRUPTED)
@@ -1530,6 +1541,42 @@ def test_open_recovers_incomplete_turn_and_pending_approval(tmp_path: Path) -> N
         recovered.close()
 
 
+@pytest.mark.parametrize("status", [TurnStatus.QUEUED, TurnStatus.RUNNING])
+def test_a_restart_ends_the_turn_of_a_session_archived_while_it_worked(
+    tmp_path: Path, status: TurnStatus
+) -> None:
+    first, thread_id = _application(tmp_path, ScriptedFactory())
+    first.close()
+    now = datetime.now(UTC)
+    with first.database.transaction() as connection:
+        turns = TurnRepository(connection)
+        turn = Turn(
+            thread_id=thread_id,
+            ordinal=turns.next_ordinal(thread_id),
+            prompt="Archived with its Session",
+            status=status,
+            started_at=now if status is TurnStatus.RUNNING else None,
+        )
+        turns.add(turn)
+    # An older version archived a Session whatever its Turns did.
+    first.session_store.update_metadata(
+        thread_id, {"archived": True, "archived_at": now.isoformat()}
+    )
+    first.threads.read(thread_id)
+
+    recovered = DeepCodeApplication.open(
+        first.database.path, session_factory=ScriptedFactory()
+    )
+    try:
+        ended = recovered.turns.read(turn.id).turn
+        assert ended.status is TurnStatus.INTERRUPTED
+        assert ended.stop_reason == "application_restarted"
+        assert recovered.threads.read(thread_id).status is ThreadStatus.ARCHIVED
+        recovered.deletions.delete(thread_id)
+    finally:
+        recovered.close()
+
+
 def test_execution_registry_bounds_concurrent_turns(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -1551,6 +1598,13 @@ def test_execution_registry_bounds_concurrent_turns(tmp_path: Path) -> None:
         time.sleep(0.05)
         assert application.turns.read(second.turn.id).turn.status is TurnStatus.QUEUED
         assert application.turns.read(third.turn.id).turn.status is TurnStatus.QUEUED
+        # The status of all three says running; which of them wait is told apart.
+        threads = application.threads.list(project.id)
+        assert {thread.id: thread.queued for thread in threads} == {
+            first_thread.id: False,
+            second_thread.id: True,
+            third_thread.id: True,
+        }
 
         assert application.turns.interrupt(third_thread.id, third.turn.id)[0] is True
         _wait_for(application, third.turn.id, TurnStatus.INTERRUPTED)
@@ -1558,8 +1612,89 @@ def test_execution_registry_bounds_concurrent_turns(tmp_path: Path) -> None:
         application.turns.interrupt(first_thread.id, first.turn.id)
         _wait_for(application, first.turn.id, TurnStatus.INTERRUPTED)
         _wait_for(application, second.turn.id, TurnStatus.RUNNING)
+        assert application.threads.read(second_thread.id).queued is False
+        # Other windows hear of the wait and of its end.
+        assert [
+            event.payload["thread"]["queued"]
+            for event in application.events.replay(second_thread.id)
+            if event.type == "thread.status_changed"
+        ] == [True, False]
         application.turns.interrupt(second_thread.id, second.turn.id)
         _wait_for(application, second.turn.id, TurnStatus.INTERRUPTED)
+    finally:
+        application.close()
+
+
+def test_a_session_at_work_is_not_archived(tmp_path: Path) -> None:
+    application, thread_id = _application(tmp_path, ScriptedFactory(approval=True))
+    try:
+        turn = application.turns.start(thread_id, prompt="Write it").turn
+        waiting = _wait_for(application, turn.id, TurnStatus.WAITING_APPROVAL)
+        with pytest.raises(ConflictError) as refused:
+            application.threads.archive(thread_id)
+        assert "before archiving" in refused.value.user_message
+
+        # Archived all the same, in the moment before the Turn was there: the
+        # Turn still ends, and the Session stays archived.
+        application.session_store.update_metadata(
+            thread_id, {"archived": True, "archived_at": utc_now().isoformat()}
+        )
+        assert application.threads.read(thread_id).status is ThreadStatus.ARCHIVED
+        application.approvals.respond(
+            waiting.approvals[0].id, decision=ApprovalStatus.APPROVED_ONCE
+        )
+        _wait_for(application, turn.id, TurnStatus.COMPLETED)
+        assert application.threads.read(thread_id).status is ThreadStatus.ARCHIVED
+
+        application.threads.archive(thread_id, archived=False)
+        assert application.threads.read(thread_id).status is ThreadStatus.IDLE
+        application.threads.archive(thread_id)
+    finally:
+        application.close()
+
+
+def test_a_queued_turn_does_not_start_once_its_folder_is_gone(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    (workspace / "part").mkdir(parents=True)
+    factory = ScriptedFactory(hang=True)
+    application = DeepCodeApplication.open(
+        tmp_path / "state.sqlite3", session_factory=factory
+    )
+    project = application.projects.add(str(workspace), trust_state=TrustState.TRUSTED)
+    busy = application.threads.start(project.id, title="Busy")
+    waits = application.threads.start(
+        project.id, title="Waits", workspace_path=str(workspace / "part")
+    )
+    try:
+        running = application.turns.start(busy.id, prompt="work").turn
+        _wait_for(application, running.id, TurnStatus.RUNNING)
+        _wait_for_agent(factory)
+        queued = application.turns.start(waits.id, prompt="work there").turn
+        (workspace / "part").rmdir()
+
+        application.turns.interrupt(busy.id, running.id)
+
+        failed = _wait_for(application, queued.id, TurnStatus.FAILED)
+        assert "workspace no longer exists" in failed.turn.error_message
+        assert len(factory.sessions) == 1
+    finally:
+        application.close()
+
+
+def test_sessions_left_waiting_do_not_stop_other_projects(tmp_path: Path) -> None:
+    application = DeepCodeApplication.open(
+        tmp_path / "state.sqlite3", session_factory=ScriptedFactory(hang=True)
+    )
+    try:
+        for name in ("one", "two", "three"):
+            workspace = tmp_path / name
+            workspace.mkdir()
+            project = application.projects.add(
+                str(workspace), trust_state=TrustState.TRUSTED
+            )
+            thread = application.threads.start(project.id, title=name)
+            turn = application.turns.start(thread.id, prompt=name).turn
+            _wait_for(application, turn.id, TurnStatus.RUNNING)
     finally:
         application.close()
 
@@ -1586,8 +1721,11 @@ def test_application_close_drains_running_and_queued_turns(tmp_path: Path) -> No
 
     reopened = DeepCodeApplication.open(database_path, session_factory=factory)
     try:
-        assert reopened.turns.read(first.turn.id).turn.status is TurnStatus.INTERRUPTED
-        assert reopened.turns.read(second.turn.id).turn.status is TurnStatus.INTERRUPTED
+        for started in (first, second):
+            ended = reopened.turns.read(started.turn.id).turn
+            assert ended.status is TurnStatus.INTERRUPTED
+            # Not "interrupted": that is what the user's own stop is called.
+            assert ended.stop_reason == "application_closed"
         event_types = [event.type for event in reopened.events.replay(second_thread.id)]
         assert "turn.completed" in event_types
         assert "turn.recovered" not in event_types

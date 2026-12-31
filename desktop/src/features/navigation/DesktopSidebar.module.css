@@ -66,7 +66,6 @@
 
 .destinations button:hover:not(:disabled),
 .search:hover,
-.projectButton:hover,
 .settings:hover {
   background: var(--surface-hover);
 }
@@ -174,9 +173,16 @@
   color: var(--text-tertiary);
 }
 
-/* The arrow shows on the row in hand, and on any project that is folded. */
-.projectButton > .disclosure {
+.rowEnd {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
   margin-left: auto;
+}
+
+/* The arrow shows on the row in hand, and on any project that is folded. */
+.projectButton .disclosure {
   color: var(--text-tertiary);
   transition: transform 140ms ease;
 }
@@ -186,9 +192,15 @@
   transform: rotate(90deg);
 }
 
-.projectButton:hover .disclosure,
+.projectRow:hover .disclosure,
 .projectButton:focus-visible .disclosure {
   opacity: 1;
+}
+
+.projectButton small {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
 }
 
 .projectButton > .untrusted {
@@ -385,7 +397,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .projectButton > .disclosure,
+  .projectButton .disclosure,
   .sidebar[data-drawer],
   .sidebar[data-drawer="open"] {
     transition: none;

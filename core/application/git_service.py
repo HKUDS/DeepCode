@@ -274,6 +274,17 @@ class GitService:
         except OSError as exc:
             raise GitUnavailableError("Git repository root cannot be resolved") from exc
 
+    def uncommitted_paths(self, root: Path) -> list[str]:
+        """The files under a repository's root that differ from its last commit:
+        changed, deleted and new ones, without those it ignores."""
+        changed = self._run_bytes(
+            root, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", "HEAD"
+        ).stdout
+        new = self._run_bytes(
+            root, "ls-files", "--others", "--exclude-standard", "-z"
+        ).stdout
+        return [os.fsdecode(name) for name in (changed + new).split(b"\0") if name]
+
     def _has_head(self, workspace: Path) -> bool:
         return (
             self._run_bytes(

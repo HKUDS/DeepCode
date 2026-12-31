@@ -185,10 +185,13 @@ def test_an_interrupted_turn_finishes_when_its_marker_cannot_be_saved(
     tmp_path, monkeypatch
 ):
     application, thread_id = _application(tmp_path, _hang, _answer)
+    scripts = application.turns.session_runtimes.factory.scripts
     monkeypatch.setattr(application.turns, "_record_interruption_marker", _locked)
     try:
         started = application.turns.start(thread_id, prompt="Wait")
         _wait_for(application, started.turn.id, TurnStatus.RUNNING)
+        while len(scripts) > 1:  # until the agent has begun
+            time.sleep(0.01)
         application.turns.interrupt(thread_id, started.turn.id)
         _wait_for(application, started.turn.id, TurnStatus.INTERRUPTED)
         _assert_next_turn_runs(application, thread_id)

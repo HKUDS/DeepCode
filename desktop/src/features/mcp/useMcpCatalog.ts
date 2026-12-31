@@ -19,6 +19,8 @@ interface McpCatalogState {
   error: string | null;
 }
 
+export type McpCatalog = ReturnType<typeof useMcpCatalog>;
+
 export function useMcpCatalog(runtime: ClientRuntime, project: Project | null) {
   const projectId = project?.id;
   const catalogKey = projectId ?? "__user__";
@@ -155,6 +157,18 @@ export function useMcpCatalog(runtime: ClientRuntime, project: Project | null) {
     [mutate, projectId, runtime],
   );
 
+  const setKeys = useCallback(
+    (name: string, keys: Record<string, string | null>) =>
+      mutate(() =>
+        runtime.request("mcp/keys/set", {
+          ...(projectId ? { projectId } : {}),
+          name,
+          keys,
+        }),
+      ),
+    [mutate, projectId, runtime],
+  );
+
   const acceptToolChanges = useCallback(
     (name: string, token: string) =>
       mutate(() =>
@@ -214,6 +228,7 @@ export function useMcpCatalog(runtime: ClientRuntime, project: Project | null) {
     remove,
     addPreset,
     setEnabled,
+    setKeys,
     acceptToolChanges,
     probe,
     startOAuth,

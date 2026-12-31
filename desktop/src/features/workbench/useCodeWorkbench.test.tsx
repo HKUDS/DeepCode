@@ -389,8 +389,18 @@ it("passes exact mutation identities and retains the latest verification result"
     await result.current.discardChange(changedFile);
     await result.current.createWorktree();
     await result.current.removeWorktree(true);
-    await result.current.runTest("turn-completed", "npm-test");
   });
+  let running!: Promise<void>;
+  act(() => {
+    running = result.current.runTest("turn-completed", "npm-test");
+  });
+  // Shown on its own button; files can be opened and saved meanwhile.
+  expect(result.current.runningTest).toBe("npm-test");
+  expect(result.current.loading).toBe(false);
+  await act(async () => {
+    await running;
+  });
+  expect(result.current.runningTest).toBeNull();
 
   expect(
     runtime.calls.find((call) => call.method === "git/discard")?.params,
@@ -415,4 +425,107 @@ it("passes exact mutation identities and retains the latest verification result"
   });
   expect(result.current.lastTestRun?.item.id).toBe("item-test");
   expect(result.current.lastTestRun?.stdout).toBe("passed\n");
+});
+
+/** A folder with one file, which others may change. */
+function diskRuntime() {
+  const disk = { content: "one" as string | null, refuseDiscard: false };
+  const runtime = new MutationRuntime();
+  const answer = runtime.request.bind(runtime);
+  const refuse = (code: string, message: string) =>
+    Object.assign(new Error(message), { code });
+  runtime.request = (async (method: RpcMethod, params: never) => {
+    if (method === "file/read") {
+      if (disk.content === null) throw refuse("FILE_NOT_FOUND", "file not found");
+      return { file: fileContent(disk.content, `sha-${disk.content}`) };
+    }
+    if (method === "file/write") {
+      const { content, expectedSha256 } = params as MethodParams["file/write"];
+      const now = disk.content === null ? null : `sha-${disk.content}`;
+      if (expectedSha256 !== now) {
+        throw refuse("FILE_CHANGED", "file changed since it was read");
+      }
+      disk.content = content;
+      return { file: fileContent(content, `sha-${content}`) };
+    }
+    if (method === "git/discard" && disk.refuseDiscard) {
+      throw refuse("CONFLICT", "the change is not what you saw");
+    }
+    return answer(method, params);
+  }) as typeof runtime.request;
+  return { disk, runtime };
+}
+
+async function openDiskFile() {
+  const { disk, runtime } = diskRuntime();
+  const { result } = renderHook(() =>
+    useCodeWorkbench(runtime, thread("thread-b")),
+  );
+  await waitFor(() => expect(result.current.entries).toHaveLength(1));
+  await act(() => result.current.openFile("src/main.ts"));
+  return { disk, runtime, result };
+}
+
+it.each(["two", null])(
+  "can replace a file that became %s while it was edited",
+  async (meanwhile) => {
+    const { disk, result } = await openDiskFile();
+    act(() => result.current.setDraft("mine"));
+    disk.content = meanwhile;
+
+    await act(() => result.current.saveFile());
+    expect(result.current).toMatchObject({ conflict: true, error: null, draft: "mine" });
+    expect(disk.content).toBe(meanwhile);
+
+    await act(() => result.current.saveFile(true));
+    expect(disk.content).toBe("mine");
+    expect(result.current).toMatchObject({ conflict: false, draft: "mine" });
+  },
+);
+
+it("shows the open file as a discard left it, and keeps a draft", async () => {
+  const { disk, result } = await openDiskFile();
+  disk.content = "restored";
+  await act(() => result.current.discardChange(changedFile));
+  expect(result.current.draft).toBe("restored");
+
+  act(() => result.current.setDraft("mine"));
+  disk.content = "restored again";
+  await act(() => result.current.discardChange(changedFile));
+  expect(result.current.draft).toBe("mine");
+
+  act(() => result.current.setDraft("restored"));
+  disk.content = null;
+  await act(() => result.current.discardChange(changedFile));
+  expect(result.current.file).toBeNull();
+});
+
+it("reads the changes again when a discard is refused", async () => {
+  const { disk, runtime, result } = await openDiskFile();
+  disk.refuseDiscard = true;
+  const reads = runtime.fileListCount;
+  await act(() => result.current.discardChange(changedFile));
+  expect(runtime.fileListCount).toBe(reads + 1);
+  expect(result.current.error).toBe("the change is not what you saw");
+  act(() => result.current.dismissError());
+  expect(result.current.error).toBeNull();
+});
+
+it("keeps a draft when the Session moves to another folder", async () => {
+  const { runtime } = diskRuntime();
+  const { result, rerender } = renderHook(
+    ({ shown }) => useCodeWorkbench(runtime, shown),
+    { initialProps: { shown: thread("thread-b") } },
+  );
+  await waitFor(() => expect(result.current.entries).toHaveLength(1));
+  await act(() => result.current.openFile("src/main.ts"));
+  act(() => result.current.setDraft("mine"));
+
+  rerender({ shown: { ...thread("thread-b"), workspacePath: "/worktree" } });
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current).toMatchObject({ file: { content: "one" }, draft: "mine" });
+
+  rerender({ shown: thread("thread-c") });
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current).toMatchObject({ file: null, draft: "" });
 });

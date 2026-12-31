@@ -20,6 +20,7 @@ def _seed_v14(database: Database, workspace: Path) -> tuple[Thread, Turn]:
         title="Migration",
         mode=ThreadMode.CODE,
         workspace_path=project.canonical_path,
+        queued=True,
     )
     turn = Turn(thread_id=thread.id, ordinal=1, prompt="Legacy Turn")
     with database.transaction() as connection:

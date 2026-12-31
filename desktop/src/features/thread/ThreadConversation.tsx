@@ -1,5 +1,6 @@
 import { ArrowDown } from "lucide-react";
 import {
+  Fragment,
   type MouseEvent,
   useCallback,
   useEffect,
@@ -18,7 +19,8 @@ import type {
   Thread,
   Turn,
 } from "../../generated/app-server";
-import type { TurnPlanState } from "../../app/workspaceState";
+import { useAppearance } from "../../app/useAppearance";
+import type { ContextChange, TurnPlanState } from "../../app/workspaceState";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
 import { BrandMark } from "../../components/BrandMark";
 import { buildConversationTurns, historyBatchStart } from "./conversationModel";
@@ -34,6 +36,7 @@ interface ThreadConversationProps {
   items: Item[];
   approvals: Approval[];
   plansByTurnId: Record<string, TurnPlanState>;
+  contextChanges: readonly ContextChange[];
   /** The Session Goal's outcome, shown with the Turn that decided it. */
   goalOutcome: GoalOutcome | null;
   /** The whole history has been replayed (it arrives a page at a time). */
@@ -41,6 +44,11 @@ interface ThreadConversationProps {
   selectedItemId: string | null;
   transcriptMode: TranscriptMode;
   busy: boolean;
+  /** Whether a Turn could start in this Session now. */
+  canRetry: boolean;
+  noRewind: string | null;
+  /** Counts up with each message sent from this window. */
+  sent: number;
   /** The Session whose question the queued Turn here is waiting behind. */
   heldBy: Thread | null;
   onOpenThread(threadId: string): void;
@@ -50,6 +58,7 @@ interface ThreadConversationProps {
   onRetryTurn(turnId: string): void;
   onOpenModelSettings(): void;
   onCancelQueuedTurn(turnId: string): void;
+  onRewind(turnId: string): void;
 }
 
 // How near the end still counts as at the end: room for a small nudge and for
@@ -66,11 +75,15 @@ export function ThreadConversation({
   items,
   approvals,
   plansByTurnId,
+  contextChanges,
   goalOutcome,
   historyLoaded,
   selectedItemId,
   transcriptMode,
   busy,
+  canRetry,
+  noRewind,
+  sent,
   heldBy,
   onOpenThread,
   onSelectItem,
@@ -79,8 +92,10 @@ export function ThreadConversation({
   onRetryTurn,
   onOpenModelSettings,
   onCancelQueuedTurn,
+  onRewind,
 }: ThreadConversationProps) {
   const { t } = useTranslation();
+  const { greeting } = useAppearance().appearance;
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const followingRef = useRef(true);
@@ -141,7 +156,6 @@ export function ThreadConversation({
         .reverse()
         .find(
           (turn) =>
-            turn.status === "queued" ||
             turn.status === "running" ||
             turn.status === "waiting_approval",
         ) ?? null,
@@ -213,6 +227,14 @@ export function ThreadConversation({
     };
   }, [hasConversation, followLatest, setFollowing]);
 
+  // Who sends a message wants to see it go, wherever they were reading.
+  const seenSent = useRef(sent);
+  useEffect(() => {
+    if (seenSent.current === sent) return;
+    seenSent.current = sent;
+    followLatest();
+  }, [followLatest, sent]);
+
   // Opening a step, or revealing steps (`data-reveals`), is reading them: keep
   // them where they are rather than pinning the end and pushing them off
   // screen. Closing a step pushes nothing away. The click comes before the
@@ -242,7 +264,9 @@ export function ThreadConversation({
                 </p>
               </>
             ) : (
-              <h2>{t("thread.empty.title", "What are we working on?")}</h2>
+              <h2>
+                {greeting || t("thread.empty.title", "What are we working on?")}
+              </h2>
             )}
           </div>
         </div>
@@ -257,6 +281,7 @@ export function ThreadConversation({
     >
       <div
         className={styles.conversationScroller}
+        data-following={!showJumpToLatest}
         role="region"
         aria-label={t("thread.conversation", "Conversation")}
         ref={scrollViewportRef}
@@ -282,27 +307,46 @@ export function ThreadConversation({
             </button>
           ) : null}
           {groupedTurns.slice(firstShown).map((group) => (
-            <TurnBlock
-              paper={paper}
-              key={group.id}
-              group={group}
-              approvalsByItem={approvalsByItem}
-              selectedItemId={selectedItemId}
-              transcriptMode={transcriptMode}
-              following={!showJumpToLatest}
-              goalOutcome={
-                goalOutcome?.decidedByTurnId === group.id ? goalOutcome : null
-              }
-              busy={busy}
-              heldBy={heldBy}
-              onOpenThread={onOpenThread}
-              onSelectItem={onSelectItem}
-              onOpenInspector={onOpenInspector}
-              onRespondToApproval={onRespondToApproval}
-              onRetryTurn={onRetryTurn}
-              onOpenModelSettings={onOpenModelSettings}
-              onCancelQueuedTurn={onCancelQueuedTurn}
-            />
+            <Fragment key={group.id}>
+              <TurnBlock
+                paper={paper}
+                group={group}
+                approvalsByItem={approvalsByItem}
+                selectedItemId={selectedItemId}
+                transcriptMode={transcriptMode}
+                following={!showJumpToLatest}
+                goalOutcome={
+                  goalOutcome?.decidedByTurnId === group.id ? goalOutcome : null
+                }
+                busy={busy}
+                canRetry={canRetry}
+                noRewind={noRewind}
+                heldBy={heldBy}
+                onOpenThread={onOpenThread}
+                onSelectItem={onSelectItem}
+                onOpenInspector={onOpenInspector}
+                onRespondToApproval={onRespondToApproval}
+                onRetryTurn={onRetryTurn}
+                onOpenModelSettings={onOpenModelSettings}
+                onCancelQueuedTurn={onCancelQueuedTurn}
+                onRewind={onRewind}
+              />
+              {contextChanges
+                .filter((change) => change.turnId === group.id)
+                .map((change, index) => (
+                  <p className={styles.contextChange} key={index}>
+                    {change.kind === "cleared"
+                      ? t(
+                          "thread.context.cleared",
+                          "Context cleared. DeepCode no longer sees the messages above.",
+                        )
+                      : t(
+                          "thread.context.compacted",
+                          "Context compacted. From here on DeepCode works from a summary of the messages above.",
+                        )}
+                  </p>
+                ))}
+            </Fragment>
           ))}
         </div>
       </div>

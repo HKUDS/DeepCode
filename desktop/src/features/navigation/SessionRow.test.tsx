@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { useEscapeLayer } from "../../app/escapeLayer";
@@ -30,28 +31,58 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it("closes its menu on Escape without closing the drawer or dialog around it", () => {
-  // The layer underneath, as the narrow layout's drawer registers it.
-  const closeDrawer = vi.fn();
-  renderHook(() => useEscapeLayer(closeDrawer, true));
-  render(
+function Row() {
+  const [renaming, setRenaming] = useState<string | null>(null);
+  return (
     <SessionRow
       thread={thread}
       active={false}
+      mood="idle"
       busy={false}
+      renaming={renaming}
+      onRenaming={setRenaming}
       onSelect={vi.fn()}
       onRename={vi.fn()}
       onArchive={vi.fn()}
       onDelete={vi.fn()}
-    />,
+    />
   );
+}
 
-  fireEvent.click(screen.getByRole("button", { name: "Session actions for Recovered task" }));
+const more = () => screen.getByRole("button", { name: "Session actions for Recovered task" });
+const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+
+it("closes its menu on Escape without closing the drawer or dialog around it", () => {
+  // The layer underneath, as the narrow layout's drawer registers it.
+  const closeDrawer = vi.fn();
+  renderHook(() => useEscapeLayer(closeDrawer, true));
+  render(<Row />);
+
+  fireEvent.click(more());
   expect(screen.getByRole("menu")).toBeTruthy();
-  act(() => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-  });
+  press("Escape");
 
   expect(screen.queryByRole("menu")).toBeNull();
   expect(closeDrawer).not.toHaveBeenCalled();
+});
+
+it("can be used with the keyboard alone and gives the focus back", () => {
+  render(<Row />);
+  more().focus();
+  fireEvent.click(more());
+  expect(document.activeElement?.textContent).toBe("Rename");
+  press("ArrowDown");
+  expect(document.activeElement?.textContent).toBe("Archive");
+  press("ArrowUp");
+  press("ArrowUp");
+  expect(document.activeElement?.textContent).toBe("Delete permanently");
+  press("Escape");
+  expect(document.activeElement).toBe(more());
+
+  fireEvent.click(more());
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+  expect(document.activeElement).toBe(screen.getByLabelText("Rename Session"));
+  press("Escape");
+  expect(screen.queryByLabelText("Rename Session")).toBeNull();
+  expect(document.activeElement).toBe(more());
 });

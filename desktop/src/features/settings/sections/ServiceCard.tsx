@@ -33,7 +33,8 @@ export function ServiceCard({ runtime }: { runtime: ClientRuntime }) {
         if (!cancelled) setActivity(current);
       })
       .catch((cause) => {
-        if (!cancelled) setError(String(cause));
+        if (!cancelled)
+          setError(cause instanceof Error ? cause.message : String(cause));
       });
     return () => {
       cancelled = true;

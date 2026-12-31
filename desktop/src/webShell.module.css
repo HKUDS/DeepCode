@@ -7,30 +7,6 @@
 .shell > main {
   height: 100%;
 }
-.signOut {
-  flex: 0 0 auto;
-  padding: 5px 7px;
-  border-radius: var(--radius-xs);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-}
-.signOut:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-.accountNotice {
-  position: absolute;
-  right: 12px;
-  bottom: 54px;
-  left: 12px;
-  padding: 8px 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-raised);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-}
 .backdrop {
   position: fixed;
   inset: 0;

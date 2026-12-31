@@ -3,6 +3,7 @@ import { FileText } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useDraftText } from "../../app/draftStorage";
 import type {
   JsonObject,
   WorkflowRun,
@@ -16,6 +17,9 @@ import styles from "./WorkflowComposer.module.css";
 type SourceType = WorkflowStartParams["sourceType"];
 
 interface WorkflowComposerProps {
+  threadId: string;
+  /** The source can be written; starting also needs `enabled`. */
+  editable: boolean;
   enabled: boolean;
   busy: boolean;
   workflow: WorkflowRun | null;
@@ -44,6 +48,8 @@ const sourceLabels: Array<[SourceType, string]> = [
 ];
 
 export function WorkflowComposer({
+  threadId,
+  editable,
   enabled,
   busy,
   workflow,
@@ -55,11 +61,14 @@ export function WorkflowComposer({
   onInterrupt,
 }: WorkflowComposerProps) {
   const { t } = useTranslation();
-  const [sourceType, setSourceType] = useState<SourceType>("local");
-  const [source, setSource] = useState("");
+  const draftKey = `deepcode.desktop.paper.${threadId}`;
+  const [storedType, setSourceType] = useDraftText(`${draftKey}.type`);
+  const sourceType =
+    sourceLabels.find(([value]) => value === storedType)?.[0] ?? "local";
+  const [source, setSource] = useDraftText(`${draftKey}.source`);
   const [enableIndexing, setEnableIndexing] = useState(false);
   const [planReview, setPlanReview] = useState(true);
-  const [feedback, setFeedback] = useState("");
+  const [feedback, setFeedback] = useDraftText(`${draftKey}.feedback`);
   const [fileError, setFileError] = useState<string | null>(null);
   const active =
     workflow && ["queued", "running", "waiting"].includes(workflow.status);
@@ -100,7 +109,7 @@ export function WorkflowComposer({
   };
 
   return (
-    <footer className={styles.region}>
+    <footer className={styles.region} data-composer="">
       {fileError ? (
         <p className={styles.note} role="alert">
           {fileError}
@@ -226,7 +235,7 @@ export function WorkflowComposer({
                 )}
                 rows={1}
                 aria-label={sourceLabel}
-                disabled={!enabled}
+                disabled={!editable}
               />
             ) : sourceType === "local" ? (
               <button
@@ -257,7 +266,7 @@ export function WorkflowComposer({
                     : "https://github.com/owner/repository"
                 }
                 aria-label={sourceLabel}
-                disabled={!enabled}
+                disabled={!editable}
               />
             )}
           </div>

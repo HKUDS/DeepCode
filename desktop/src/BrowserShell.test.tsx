@@ -1,5 +1,4 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { __setLocaleForTests, initI18n } from "./app/i18n";
@@ -8,16 +7,13 @@ const browser = vi.hoisted(() => ({
   chooseDirectory: null as null | (() => Promise<string | null>),
 }));
 
-vi.mock("./App", () => ({
-  App: ({ account }: { account: ReactNode }) => account,
-}));
+vi.mock("./App", () => ({ App: () => null }));
 vi.mock("./rpc/browserRuntime", () => ({
   BrowserRuntime: class {
     constructor(options: { chooseDirectory(): Promise<string | null> }) {
       browser.chooseDirectory = options.chooseDirectory;
     }
     dispose() {}
-    async logout() {}
     async request() {
       return {
         path: "/home/me",
@@ -44,14 +40,13 @@ describe("BrowserShell", () => {
   it("shows the web shell and folder picker in the interface language", async () => {
     __setLocaleForTests("zh-CN");
     render(<BrowserShell />);
-    expect(screen.getByRole("button", { name: "退出登录" })).toBeTruthy();
 
     act(() => void browser.chooseDirectory?.());
     expect(
-      await screen.findByRole("dialog", { name: "打开项目" }),
+      await screen.findByRole("dialog", { name: "选择文件夹" }),
     ).toBeTruthy();
-    expect(screen.getByLabelText("项目文件夹")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "打开项目" })).toBeTruthy();
+    expect(screen.getByLabelText("文件夹路径")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "选择" })).toBeTruthy();
     expect(await screen.findByRole("button", { name: "code" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "上一级" })).toBeTruthy();
   });

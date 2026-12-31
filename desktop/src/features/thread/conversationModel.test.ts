@@ -176,6 +176,8 @@ describe("conversationModel", () => {
       item("legacy", 6, "command_execution", "Ran something"),
       item("mcp", 7, "tool_call", "Browser click", activity("other", "button")),
       item("edit", 8, "file_change", "Edited a.py"),
+      // The user said no: nothing was edited.
+      { ...item("declined", 8, "file_change", "Edited c.py"), status: "declined" as const },
       // A stopped Turn fails its open thinking; that is no failed action.
       { ...item("stopped", 9, "reasoning_summary", "Thinking"), status: "failed" as const },
       { ...item("bad-time", 10, "file_change", "Edited b.py"), createdAt: "not a time" },

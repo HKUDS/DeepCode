@@ -12,11 +12,15 @@ import {
 } from "lucide-react";
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
+  type DragEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 
 import type {
@@ -33,6 +37,7 @@ import type {
 import type { GoalDefinitionInput } from "../../app/useWorkspaceController";
 import type { InteractiveDelivery } from "../../app/interactiveTurnRouter";
 import { useComposerBehavior } from "../../app/composerBehavior";
+import { isComposing } from "../../app/composing";
 import { useEscapeLayer } from "../../app/escapeLayer";
 import { useTranslation } from "react-i18next";
 import {
@@ -57,14 +62,27 @@ import {
   type ComposerCommand,
 } from "./commands";
 import styles from "./Composer.module.css";
-import { fileName, normalizedPath, withContextFiles } from "./contextFiles";
+import {
+  fileName,
+  isUpload,
+  normalizedPath,
+  pastedFile,
+  withContextFiles,
+} from "./contextFiles";
 import { attachmentErrorText } from "./attachmentErrorText";
 import { useDictation } from "./useDictation";
-import { usePromptDraft } from "./usePromptDraft";
+import {
+  appendToDraft,
+  isShared,
+  putBack,
+  usePromptDraft,
+} from "./usePromptDraft";
 import { ModelPicker } from "./ModelPicker";
 
 interface ComposerProps {
   editable: boolean;
+  /** The service answers; without it one can still write. */
+  connected: boolean;
   canExecute: boolean;
   busy: boolean;
   /** True once this thread has any Turn — the agent preset is then fixed. */
@@ -79,6 +97,8 @@ interface ComposerProps {
   goalOutcome: GoalOutcome | null;
   goalReviews?: readonly GoalReview[];
   goalTurns: readonly Turn[];
+  /** How much of its context window the model used for its latest answer. */
+  contextUse?: { tokens: number; window: number } | null;
   disabledReason: string | null;
   onOpenModelSettings(): void;
   onModelChange(
@@ -96,7 +116,6 @@ interface ComposerProps {
   onConfirmGoalChecks?(checks: GoalCheck[]): Promise<void>;
   onDismissGoalChecks?(): Promise<void>;
   onSelectGoalEvidence(itemId: string): void;
-  onPickContextFiles(): Promise<string[]>;
   onCommand(command: ComposerCommand): Promise<boolean>;
   onSend(
     prompt: string,
@@ -104,6 +123,8 @@ interface ComposerProps {
   ): Promise<InteractiveDelivery | null>;
   onQueue(prompt: string, skillIds?: string[]): Promise<boolean>;
   onInterrupt(): void;
+  /** Said above the box. */
+  notice?: ReactNode;
   launchIntent: ComposerLaunchIntent | null;
   onLaunchIntentConsumed(): void;
 }
@@ -124,6 +145,7 @@ interface Suggestion {
 
 export function Composer({
   editable,
+  connected,
   canExecute,
   busy,
   conversationStarted,
@@ -137,6 +159,7 @@ export function Composer({
   goalOutcome,
   goalReviews,
   goalTurns,
+  contextUse = null,
   disabledReason,
   onOpenModelSettings,
   onModelChange,
@@ -149,19 +172,20 @@ export function Composer({
   onConfirmGoalChecks,
   onDismissGoalChecks,
   onSelectGoalEvidence,
-  onPickContextFiles,
   onCommand,
   onSend,
   onQueue,
   onInterrupt,
+  notice,
   launchIntent,
   onLaunchIntentConsumed,
 }: ComposerProps) {
   const active = executingTurn !== null;
   const { busyEnter } = useComposerBehavior();
   const { t } = useTranslation();
-  const initialLaunch =
+  const launch =
     launchIntent && launchIntent.threadId === thread?.id ? launchIntent : null;
+  const draftId = thread?.id ?? "unselected";
   const {
     prompt,
     setPrompt,
@@ -169,32 +193,37 @@ export function Composer({
     browse,
     browsingHistory,
     attachments,
-    addAttachments,
-    removeAttachment,
-    clearAttachments,
-  } = usePromptDraft(
-    thread?.id ?? "unselected",
-    initialLaunch?.prompt,
-  );
+    skillIds: selectedSkillIds,
+    uploads,
+    edit,
+  } = usePromptDraft(draftId);
   const regionRef = useRef<HTMLElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const caretRef = useRef<number | null>(null);
   const [contextError, setContextError] = useState<string | null>(null);
   const [commandError, setCommandError] = useState<string | null>(null);
+  const [compacting, setCompacting] = useState(false);
   const [skillPickerOpen, setSkillPickerOpen] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const addRef = useRef<HTMLDivElement | null>(null);
   const addButtonRef = useRef<HTMLButtonElement | null>(null);
   const goalRailRef = useRef<GoalRailHandle | null>(null);
   const [skillQuery, setSkillQuery] = useState("");
-  const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>(() =>
-    initialLaunch?.skillIds ?? [],
-  );
-  const [deliveryNotice, setDeliveryNotice] = useState<string | null>(null);
+  const [delivery, setDelivery] = useState<InteractiveDelivery | null>(null);
+  // What was said about a Turn goes when the Turn does.
+  if (
+    delivery &&
+    !(delivery === "steered" ? active : delivery === "queued" && queuedTurns.length)
+  ) {
+    setDelivery(null);
+  }
+  const [dropping, setDropping] = useState(false);
   const [caret, setCaret] = useState(0);
   const [highlight, setHighlight] = useState(0);
   const [dismissed, setDismissed] = useState(false);
-  const token = dismissed ? null : promptTokenAt(prompt, caret);
+  // A recalled message is not being typed: the arrows go on through history.
+  const token =
+    dismissed || browsingHistory ? null : promptTokenAt(prompt, caret);
   const files = useFileMatches(
     runtime,
     thread?.id ?? null,
@@ -293,11 +322,16 @@ export function Composer({
     };
   }, []);
 
+  // What another page hands over may arrive after this box is on screen. It
+  // goes before a draft that is already here.
+  const takenRef = useRef<ComposerLaunchIntent | null>(null);
   useEffect(() => {
-    if (!initialLaunch) return;
+    if (!launch || launch === takenRef.current) return;
+    takenRef.current = launch;
+    edit(putBack(launch));
     textareaRef.current?.focus();
     onLaunchIntentConsumed();
-  }, [initialLaunch, onLaunchIntentConsumed]);
+  }, [edit, launch, onLaunchIntentConsumed]);
 
   /**
    * Insert a transcript at the caret.
@@ -307,8 +341,13 @@ export function Composer({
    */
   function insertDictation(text: string): void {
     const textarea = textareaRef.current;
-    const start = textarea ? textarea.selectionStart : prompt.length;
-    const end = textarea ? textarea.selectionEnd : prompt.length;
+    if (!textarea) {
+      // The user went to another Session while the clip was being transcribed.
+      appendToDraft(draftId, text);
+      return;
+    }
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
     const before = prompt.slice(0, start);
     const after = prompt.slice(end);
     const separator = before && !/\s$/.test(before) ? " " : "";
@@ -316,11 +355,11 @@ export function Composer({
     setPrompt(`${before}${insertion}${after}`);
     caretRef.current = start + insertion.length;
     setCommandError(null);
-    setDeliveryNotice(null);
-    textarea?.focus();
+    setDelivery(null);
+    textarea.focus();
   }
 
-  const submit = async (text = prompt) => {
+  const submit = async (text = prompt, queue = false) => {
     const value = text.trim();
     if (!value || !canExecute || busy) return;
     const parsed = parseComposerCommand(value, t);
@@ -334,6 +373,20 @@ export function Composer({
         setCommandError(t("composer.command.noGoal", "This Session has no Goal yet."));
         return;
       }
+      if (
+        (command.type === "fork" ||
+          command.type === "rewind" ||
+          command.type === "clear" ||
+          command.type === "compact") &&
+        (executingTurn || queuedTurns.length || compacting)
+      ) {
+        setCommandError(
+          t("composer.command.afterTurn", "/{{name}} is possible once the Turn is done.", {
+            name: command.type,
+          }),
+        );
+        return;
+      }
       record(value);
       setCommandError(null);
       // Cleared first: a command that opens another Session closes this box.
@@ -341,9 +394,21 @@ export function Composer({
       if (command.type === "goal") {
         if (command.action === "write") goalRailRef.current?.openEditor(command.objective);
         else await (command.action === "pause" ? onPauseGoal : onResumeGoal)();
-      } else if (!(await onCommand(command))) setPrompt(value);
+      } else {
+        if (command.type === "compact") setCompacting(true);
+        if (!(await onCommand(command))) {
+          edit(putBack({ prompt: value }));
+          if (command.type === "rewind")
+            setCommandError(
+              t("composer.command.noMessage", "There is no message to go back to yet."),
+            );
+        }
+        if (command.type === "compact") setCompacting(false);
+      }
       return;
     }
+    // A file still on its way belongs to this message.
+    if (uploads.length) return;
     record(value);
     const executionPrompt = withContextFiles(
       value,
@@ -354,45 +419,20 @@ export function Composer({
     const selectedIds = selectedSkillIds.filter((skillId) =>
       selectable.has(skillId),
     );
-    const delivery = await onSend(executionPrompt, selectedIds);
-    if (!delivery) return;
-    // A Turn that started shows itself in the conversation.
-    setDeliveryNotice(
-      delivery === "steered"
-        ? t("composer.notice.steered", "Update delivered to the active Turn.")
-        : delivery === "queued"
-          ? t("composer.notice.queued", "Queued for the next Turn.")
-          : null,
-    );
+    // The box is free for the next message at once.
     setPrompt("");
-    clearAttachments();
-    if (delivery !== "steered") setSelectedSkillIds([]);
+    edit(() => ({ attachments: [], skillIds: [] }));
     setSkillPickerOpen(false);
-  };
-
-  const submitQueued = async () => {
-    const value = prompt.trim();
-    if (!value || !canExecute || busy) return;
-    if (parseComposerCommand(value, t)) {
-      await submit();
+    const sent = queue
+      ? (await onQueue(executionPrompt, selectedIds)) && "queued"
+      : await onSend(executionPrompt, selectedIds);
+    if (!sent) {
+      edit(putBack({ prompt: value, attachments, skillIds: selectedSkillIds }));
       return;
     }
-    const executionPrompt = withContextFiles(
-      value,
-      attachments,
-      thread?.workspacePath,
-    );
-    const selectable = new Set(skillCatalog.activeSkills.map((skill) => skill.id));
-    const selectedIds = selectedSkillIds.filter((skillId) =>
-      selectable.has(skillId),
-    );
-    if (!(await onQueue(executionPrompt, selectedIds))) return;
-    record(value);
-    setDeliveryNotice(t("composer.notice.queued", "Queued for the next Turn."));
-    setPrompt("");
-    clearAttachments();
-    setSelectedSkillIds([]);
-    setSkillPickerOpen(false);
+    // Skills start with a Turn; one that already runs leaves them waiting.
+    if (sent === "steered") edit(putBack({ skillIds: selectedSkillIds }));
+    setDelivery(sent);
   };
 
   const suggestions: Suggestion[] = !token
@@ -409,7 +449,7 @@ export function Composer({
         ? files.slice(0, 8).map((file) => ({
             text:
               file.kind === "directory"
-                ? `@${file.path}/`
+                ? `@${/\s/.test(file.path) ? '"' : ""}${file.path}/`
                 : /\s/.test(file.path)
                   ? `"${file.path}" `
                   : `${file.path} `,
@@ -417,6 +457,8 @@ export function Composer({
             note: file.path === file.name ? "" : file.path,
           }))
         : skillCatalog.activeSkills
+            // What joins the running Turn loads no Skill, so offer none there.
+            .filter(() => !active || busyEnter === "queue")
             .filter((skill) =>
               skill.name.toLocaleLowerCase().includes(token.query.toLocaleLowerCase()),
             )
@@ -441,21 +483,42 @@ export function Composer({
     setHighlight(0);
     textareaRef.current?.focus();
   };
+  const sendable =
+    canExecute && !busy && !uploads.length && prompt.trim() !== "";
   // Under the box only when there is something to say.
   const status =
-    commandError ?? contextError ?? dictation.error ?? deliveryNotice;
+    commandError ??
+    contextError ??
+    dictation.error ??
+    // A Turn that started shows itself in the conversation.
+    (delivery === "steered"
+      ? t("composer.notice.steered", "Update delivered to the active Turn.")
+      : delivery === "queued"
+        ? t("composer.notice.queued", "Queued for the next Turn.")
+        : compacting
+          ? t("composer.notice.compacting", "Summing up the conversation so far…")
+          : null);
   const dictationStatus = dictation.recording
     ? t("composer.dictation.recording", "Recording {{seconds}}s · stop to transcribe", {
         seconds: dictation.elapsedSeconds,
       })
-    : dictation.transcribing
-      ? t("composer.dictation.transcribing", "Transcribing…")
-      : null;
+    : dictation.asking
+      ? t("composer.dictation.asking", "Waiting for the microphone…")
+      : dictation.transcribing
+        ? t("composer.dictation.transcribing", "Transcribing…")
+        : null;
 
-  const pickContextFiles = async () => {
+  /** Adds files to this Session's message, even if it is left meanwhile. */
+  const attach = async (
+    find: (onUpload: (names: string[]) => void) => Promise<string[]>,
+  ) => {
     setContextError(null);
+    let names: string[] = [];
     try {
-      const selected = await onPickContextFiles();
+      const selected = await find((started) => {
+        names = started;
+        edit((draft) => ({ uploads: [...draft.uploads, names] }));
+      });
       const workspace = thread?.workspacePath;
       const accepted = workspace
         ? selected.filter((path) => isInsideWorkspace(path, workspace))
@@ -468,21 +531,110 @@ export function Composer({
           ),
         );
       }
-      addAttachments(accepted);
+      edit((draft) => ({
+        attachments: [...new Set([...draft.attachments, ...accepted])],
+      }));
     } catch (error) {
       setContextError(attachmentErrorText(error, t));
+    } finally {
+      edit((draft) => ({
+        uploads: draft.uploads.filter((upload) => upload !== names),
+      }));
+    }
+  };
+  const attachPaths = useEffectEvent((paths: string[]) => {
+    void attach(async () => paths);
+  });
+
+  // Dragged files are announced again and again until they are dropped or
+  // taken away, so the highlight ends when that stops.
+  useEffect(() => {
+    let ended: ReturnType<typeof setTimeout> | undefined;
+    const hover = () => {
+      setDropping(true);
+      clearTimeout(ended);
+      ended = setTimeout(() => setDropping(false), 500);
+    };
+    const onDragOver = (event: globalThis.DragEvent) => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      hover();
+      if (event.defaultPrevented) return;
+      // Dropped beside the box, a file would open in place of this page.
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", onDragOver);
+    const native = runtime.onFileDrag?.((paths) => {
+      if (!paths) return hover();
+      setDropping(false);
+      attachPaths(paths);
+    });
+    return () => {
+      clearTimeout(ended);
+      window.removeEventListener("dragover", onDragOver);
+      void native?.then((stop) => stop());
+    };
+  }, [runtime]);
+
+  const upload = (files: File[]) =>
+    attach((onUpload) => {
+      if (!thread || !runtime.uploadFiles) return Promise.resolve([]);
+      onUpload(files.map((file) => file.name));
+      return runtime.uploadFiles(thread.id, files);
+    });
+
+  const removeAttachment = (path: string) => {
+    edit((draft) => ({
+      attachments: draft.attachments.filter((candidate) => candidate !== path),
+    }));
+    // The project's own files stay, and an upload that another window may
+    // have on its message; of any other upload nothing else knows.
+    if (thread && isUpload(path) && !isShared(thread.id, path)) {
+      void runtime.discardUpload?.(thread.id, path).catch(() => undefined);
     }
   };
 
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(event.clipboardData.files);
+    // Copied text and table cells may carry a picture of themselves.
+    const text = event.clipboardData.getData("text/plain");
+    if (
+      !runtime.uploadFiles ||
+      !files.length ||
+      (text && !files.some((file) => text.includes(file.name)))
+    ) {
+      return;
+    }
+    event.preventDefault();
+    void upload(files.map((file) => pastedFile(file)));
+  };
+
+  const takesDrop = (event: DragEvent) =>
+    editable &&
+    runtime.uploadFiles !== undefined &&
+    event.dataTransfer.types.includes("Files");
+
+  const onDrop = (event: DragEvent) => {
+    if (!takesDrop(event)) return;
+    event.preventDefault();
+    setDropping(false);
+    const files = Array.from(event.dataTransfer.items)
+      .filter((item) => !item.webkitGetAsEntry()?.isDirectory)
+      .flatMap((item) => item.getAsFile() ?? []);
+    if (files.length) void upload(files);
+    else setContextError(t("attach.folder", "Only files can be added, not folders."));
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Escape" && dictation.recording) {
+    const composing = isComposing(event.nativeEvent);
+    if (event.key === "Escape" && (dictation.recording || dictation.asking)) {
       event.preventDefault();
       dictation.cancel();
       return;
     }
     if (
       suggestions.length &&
-      !event.nativeEvent.isComposing &&
+      !composing &&
       !event.shiftKey &&
       !event.metaKey &&
       !event.ctrlKey
@@ -502,18 +654,14 @@ export function Composer({
     if (
       event.key === "Enter" &&
       !event.shiftKey &&
-      !event.nativeEvent.isComposing
+      !composing
     ) {
       event.preventDefault();
       // While a Turn runs, plain Enter follows the busy-Enter preference
       // (steer or queue); Cmd/Ctrl+Enter always performs the other verb.
       const inverted = event.metaKey || event.ctrlKey;
       const queues = active && (busyEnter === "queue") !== inverted;
-      if (queues) {
-        void submitQueued();
-      } else {
-        void submit();
-      }
+      void submit(prompt, queues);
       return;
     }
     if (
@@ -538,6 +686,7 @@ export function Composer({
 
   return (
     <footer className={styles.region} ref={regionRef}>
+      {notice}
       <GoalRail
         ref={goalRailRef}
         openerRef={addButtonRef}
@@ -557,7 +706,19 @@ export function Composer({
         onDismissChecks={onDismissGoalChecks}
         onSelectEvidence={onSelectGoalEvidence}
       />
-      <div className={styles.composer}>
+      <div
+        className={styles.composer}
+        data-composer=""
+        onDragOver={(event) => {
+          if (takesDrop(event)) event.preventDefault();
+        }}
+        onDrop={onDrop}
+      >
+        {dropping && editable ? (
+          <div className={styles.drop}>
+            {t("composer.drop", "Drop files here to add them")}
+          </div>
+        ) : null}
         <label className={styles.promptLabel} htmlFor="turn-prompt">
           {t("composer.taskInstruction", "Task instruction")}
         </label>
@@ -577,9 +738,10 @@ export function Composer({
             setDismissed(false);
             setPrompt(event.target.value);
             setCommandError(null);
-            setDeliveryNotice(null);
+            setDelivery(null);
           }}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
           placeholder={
             active
               ? t(
@@ -640,9 +802,11 @@ export function Composer({
                 <button
                   type="button"
                   onClick={() =>
-                    setSelectedSkillIds((current) =>
-                      current.filter((skillId) => skillId !== skill.id),
-                    )
+                    edit((draft) => ({
+                      skillIds: draft.skillIds.filter(
+                        (skillId) => skillId !== skill.id,
+                      ),
+                    }))
                   }
                   aria-label={t("composer.remove", "Remove {{name}}", {
                     name: skill.name,
@@ -654,7 +818,7 @@ export function Composer({
             ))}
           </div>
         ) : null}
-        {attachments.length ? (
+        {attachments.length || uploads.length ? (
           <div
             className={styles.attachments}
             aria-label={t("composer.attachments", "Attached context files")}
@@ -672,6 +836,12 @@ export function Composer({
                 >
                   <X size={12} />
                 </button>
+              </span>
+            ))}
+            {uploads.flat().map((name, index) => (
+              <span key={`${index} ${name}`} title={name} data-uploading="">
+                <Paperclip size={12} />
+                <b>{t("composer.uploading", "Adding {{name}}…", { name })}</b>
               </span>
             ))}
           </div>
@@ -753,7 +923,9 @@ export function Composer({
                     type="button"
                     onClick={() => {
                       setAddMenuOpen(false);
-                      void pickContextFiles();
+                      void attach((onUpload) =>
+                        runtime.pickContextFiles(thread?.id, onUpload),
+                      );
                     }}
                   >
                     <Paperclip size={16} />
@@ -840,18 +1012,20 @@ export function Composer({
                             aria-selected={selected}
                             key={skill.id}
                             onClick={() =>
-                              setSelectedSkillIds((current) => {
+                              edit((draft) => {
                                 const selectable = new Set(
                                   skillCatalog.activeSkills.map((entry) => entry.id),
                                 );
-                                const valid = current.filter((skillId) =>
+                                const valid = draft.skillIds.filter((skillId) =>
                                   selectable.has(skillId),
                                 );
-                                return selected
-                                  ? valid.filter((skillId) => skillId !== skill.id)
-                                  : valid.length < 8
-                                    ? [...valid, skill.id]
-                                    : valid;
+                                return {
+                                  skillIds: selected
+                                    ? valid.filter((skillId) => skillId !== skill.id)
+                                    : valid.length < 8
+                                      ? [...valid, skill.id]
+                                      : valid,
+                                };
                               })
                             }
                           >
@@ -918,10 +1092,10 @@ export function Composer({
             </label>
             {/* Chosen before the first message and fixed after it; from then on
                 only a Session that is not the default one needs to say so. */}
-            {!conversationStarted || presetCatalog.current ? (
+            {!conversationStarted || thread?.agentPreset ? (
               <PresetPicker
                 entries={presetCatalog.entries}
-                current={presetCatalog.current}
+                current={thread?.agentPreset ?? null}
                 locked={conversationStarted}
                 busy={busy || presetCatalog.busy}
                 error={presetCatalog.error}
@@ -930,6 +1104,7 @@ export function Composer({
             ) : null}
           </div>
           <div className={styles.run}>
+            {contextUse ? <ContextUse {...contextUse} /> : null}
             <ModelPicker
               runtime={runtime}
               project={project}
@@ -946,7 +1121,8 @@ export function Composer({
                 type="button"
                 onClick={dictation.toggle}
                 disabled={
-                  dictation.transcribing || (!editable && !dictation.recording)
+                  dictation.transcribing ||
+                  (!(editable && connected) && !dictation.recording)
                 }
                 aria-pressed={dictation.recording}
                 aria-label={
@@ -963,7 +1139,7 @@ export function Composer({
                 {dictation.recording ? <Square size={12} /> : <Mic size={16} strokeWidth={1.7} />}
               </button>
             ) : null}
-            {dictation.recording ? (
+            {dictation.recording || dictation.asking ? (
               <button
                 className={styles.dictationCancel}
                 type="button"
@@ -980,15 +1156,15 @@ export function Composer({
                 className={styles.steerButton}
                 type="button"
                 onClick={() => void submit()}
-                disabled={!canExecute || busy || !prompt.trim()}
+                disabled={!sendable}
               >
                 {t("composer.steer", "Steer")}
               </button>
               <button
                 className={styles.queueButton}
                 type="button"
-                onClick={() => void submitQueued()}
-                disabled={!canExecute || busy || !prompt.trim()}
+                onClick={() => void submit(prompt, true)}
+                disabled={!sendable}
               >
                 {t("composer.queueNext", "Queue next")}
               </button>
@@ -1007,7 +1183,7 @@ export function Composer({
               className={styles.sendButton}
               type="button"
               onClick={() => void submit()}
-              disabled={!canExecute || busy || !prompt.trim()}
+              disabled={!sendable}
               aria-label={t("composer.runTurn", "Run turn")}
             >
               <ArrowUp size={17} strokeWidth={2.1} />
@@ -1029,6 +1205,33 @@ export function Composer({
         </p>
       ) : null}
     </footer>
+  );
+}
+
+function ContextUse({ tokens, window }: { tokens: number; window: number }) {
+  const { t, i18n } = useTranslation();
+  const percent = Math.min(100, Math.ceil((tokens / window) * 100));
+  const short = (value: number) =>
+    new Intl.NumberFormat(i18n.language, {
+      notation: "compact",
+      maximumFractionDigits: 1,
+    }).format(value);
+  return (
+    <span
+      className={styles.contextUse}
+      role="meter"
+      aria-label={t("composer.contextUse", "Context in use")}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      title={t(
+        "composer.contextUseHint",
+        "The model has {{used}} of the {{window}} tokens it can keep in view in use. /compact makes room.",
+        { used: short(tokens), window: short(window) },
+      )}
+    >
+      {percent}%
+    </span>
   );
 }
 

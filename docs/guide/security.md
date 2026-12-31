@@ -24,9 +24,11 @@ except notes the agent keeps inside a project:
 | `deepcode_config.json` | Your settings. See [Configuration](configuration.md). |
 | `credentials.json` | Model connection keys. Written atomically with owner-only permissions (`0600`; an owner-only ACL on Windows). Clients never receive a saved key back. |
 | `auth/mcp.json` | Sign-in tokens for MCP servers that use OAuth. |
+| `auth/mcp-keys.json` | API keys you typed for MCP servers. Owner-only (`0600`). Clients never receive a saved key back. |
 | `sessions/<id>/session.jsonl` | The record of each Session: messages, tool calls and tool results. |
 | `state/deepcode.sqlite3` | Projects, trust decisions, Turns, approvals, Goals and automations. |
 | `state/deepcode.sqlite3.service/` | The background service's address, private access token and `service.log`. |
+| `file-history/` | Copies of the files in your project folders from before and after each Turn, so that you can [go back to before a message](sessions.md#go-back-to-before-a-message). Readable by you only, kept for 30 days. Files that Git ignores when a Turn begins are left out. |
 | `logs/llm.jsonl` | One line per model call: provider, model, timing, token counts, and the first 2,000 characters of the request and response. |
 | `plugins/`, `agent-presets/`, `hooks.json` | Your plugins, presets and hooks, if any. |
 | `<project>/.deepcode/memory/` | Notes the agent keeps for that project (`MEMORY.md` and topic files). |
@@ -48,8 +50,8 @@ accepted work continues. Stop it with `deepcode service stop`.
   folder. They first check, with a challenge, that the server knows the token
   before sending it.
 - The Web client gets a one-time link from `deepcode web`. The link expires
-  after 60 seconds; the browser session it creates lasts 12 hours and ends when
-  the service restarts. The session is not stored in a cookie, and pages are
+  after 60 seconds; the browser session it creates lasts while a page is open and
+  12 hours after that, and ends when the service restarts. The session is not stored in a cookie, and pages are
   served with a strict Content Security Policy.
 - Requests with an unexpected `Host` header are refused, and management routes
   reject browser requests.
@@ -214,13 +216,21 @@ File tools ask before writing those hook files, except under Full access.
 
 ## MCP servers and plugins
 
-MCP servers run with your user's rights, outside the command sandbox. Adding a
-server from the bundled catalog copies a disabled entry. An enabled server
-starts when a Session's agent runs, or when you test the connection.
+MCP servers run with your user's rights, outside the command sandbox. An enabled
+server starts when a Session's agent runs, or when its connection is tested. In
+Desktop and the browser, adding a server or installing a Plugin tests it at once;
+`deepcode mcp add` copies a disabled entry and starts nothing.
+
+Before a Plugin is installed, DeepCode shows the commands its MCP servers would
+run, the addresses they would connect to and the commit it came from. DeepCode
+does not review Plugins: install only what you trust. Their Skills are
+instructions the model reads. Hooks, commands and agents inside a Plugin are not
+used.
+
 `deepcode mcp list` flags `npx` and `uvx` servers whose package version is not
 fixed. Plugin manifests that contain secret-like literal values produce a
 warning. See the [MCP guide](../integrations/MCP.md) and
-[Local plugins](../LOCAL_PLUGINS.md).
+[Plugins](../LOCAL_PLUGINS.md).
 
 ## What is sent to model providers
 
@@ -241,6 +251,8 @@ policy applies to what it receives. With a local model (Ollama, vLLM), requests
 stay on your machine.
 
 Other features can make their own network requests, including model discovery,
-`web_fetch`, MCP servers and commands. If you enable [voice dictation](dictation.md)
+`web_fetch`, MCP servers and commands. Opening the Plugins page fetches the two
+plugin catalogs from GitHub the first time; after that, GitHub is contacted only
+when you update the list, look inside a Plugin or check for a new version. If you enable [voice dictation](dictation.md)
 with a remote endpoint, that endpoint receives your recording even if you
 choose a local chat model.

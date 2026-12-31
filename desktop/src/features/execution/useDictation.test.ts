@@ -6,8 +6,10 @@ import type {
   MethodParams,
   MethodResults,
 } from "../../generated/app-server";
+import { __setLocaleForTests, initI18n } from "../../app/i18n";
 import type { ClientRuntime, RpcMethod } from "../../rpc/contracts";
 import { useDictation } from "./useDictation";
+import { appendToDraft, usePromptDraft } from "./usePromptDraft";
 
 const MODEL = "mlx-community/parakeet-tdt-0.6b-v3";
 const PAYLOAD = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x00, 0x01, 0x02, 0x03]);
@@ -328,6 +330,19 @@ test("reports a denied microphone without recording", async () => {
   expect(backend.methods).toEqual(["dictation/status"]);
 });
 
+test("reports a microphone that cannot be opened in the user's language", async () => {
+  initI18n();
+  __setLocaleForTests("zh-CN");
+  try {
+    getUserMedia.mockRejectedValueOnce(new Error("in use"));
+    const { result } = await ready(new DictationRuntime());
+    await act(async () => result.current.toggle());
+    expect(result.current.error).toBe("打不开麦克风（in use）。");
+  } finally {
+    act(() => __setLocaleForTests("en"));
+  }
+});
+
 test("reports an environment without a recorder", async () => {
   removeRecorderEnvironment();
   const backend = new DictationRuntime();
@@ -377,4 +392,46 @@ test("releases the microphone when the composer unmounts", async () => {
 
   expect(stream.track.stopped).toBe(true);
   expect(backend.methods).toEqual(["dictation/status"]);
+});
+
+test("a clip being transcribed when the user leaves goes to that Session's draft", async () => {
+  const backend = new DictationRuntime();
+  backend.holdTranscribe = true;
+  const { result, unmount, onTranscript } = await ready(backend);
+  await act(async () => result.current.toggle());
+  await act(async () => result.current.toggle());
+  unmount();
+  await act(async () => backend.releaseTranscribe());
+  expect(onTranscript).toHaveBeenCalledWith("olá mundo");
+
+  localStorage.setItem("deepcode.desktop.draft.t1", "Look at");
+  appendToDraft("t1", "this");
+  expect(localStorage.getItem("deepcode.desktop.draft.t1")).toBe("Look at this");
+  // Back in the Session its box holds the draft, so the words go there.
+  const box = renderHook(() => usePromptDraft("t1"));
+  act(() => appendToDraft("t1", "file"));
+  expect(box.result.current.prompt).toBe("Look at this file");
+});
+
+test("asks for the microphone once and lets go of one that comes too late", async () => {
+  const waiting: Array<(value: unknown) => void> = [];
+  getUserMedia.mockImplementation(() => new Promise((resolve) => waiting.push(resolve)));
+  const { result, unmount } = await ready(new DictationRuntime());
+
+  await act(async () => result.current.toggle());
+  await act(async () => result.current.toggle());
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
+  expect(result.current.asking).toBe(true);
+
+  await act(async () => result.current.cancel());
+  await act(async () => waiting[0](stream));
+  expect(stream.track.stopped).toBe(true);
+  expect(result.current).toMatchObject({ asking: false, recording: false });
+
+  const late = new FakeStream();
+  await act(async () => result.current.toggle());
+  unmount();
+  await act(async () => waiting[1](late));
+  expect(late.track.stopped).toBe(true);
+  expect(FakeRecorder.created).toHaveLength(0);
 });

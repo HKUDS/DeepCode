@@ -249,7 +249,8 @@
 
 .row > .rowNotice {
   color: var(--attention);
-  white-space: normal;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 .row > .warningBlock {
@@ -274,9 +275,262 @@
   margin: 8px 0 0;
 }
 
+/* What a plugin's server would start or connect to, all of it readable. */
+.target {
+  flex: 1 0 100%;
+  margin-top: 4px;
+  padding: 7px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.identity {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.identity > div {
+  min-width: 0;
+}
+
+.pageHeader .identity {
+  align-items: flex-start;
+}
+
+.monogram {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.finder {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 24px;
+  padding: 0 5px 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-tertiary);
+}
+
+.finder:focus-within {
+  border-color: var(--signal);
+  box-shadow: 0 0 0 2px var(--signal-soft);
+}
+
+.finder input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+.market > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.market > header > div {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.market > header > div button {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.market > header > div button:hover {
+  background: var(--surface-hover);
+}
+
+.market > header > div button[aria-pressed="true"] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.market .note button {
+  color: var(--text-secondary);
+  font-size: inherit;
+  text-decoration: underline;
+}
+
+.tiles {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 2px 12px;
+  list-style: none;
+}
+
+.tiles button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+  text-align: left;
+}
+
+.tiles button:hover {
+  background: var(--surface-hover);
+}
+
+.tiles button > span:nth-child(2) {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.tiles strong,
+.tiles small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tiles strong {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.tiles small {
+  font-size: var(--text-xs);
+}
+
+.tiles svg {
+  flex: 0 0 auto;
+}
+
+.more {
+  margin: 8px 0 0;
+  padding: 7px 12px;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.more:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.prompts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 28px;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.prompts button {
+  max-width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  text-align: left;
+}
+
+.prompts button:hover {
+  background: var(--surface-hover);
+}
+
+.keyForm {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.keyForm label {
+  display: grid;
+  min-width: 220px;
+  flex: 1;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+}
+
+.keyForm input {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  outline: 0;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+}
+
+.keyForm input:focus {
+  border-color: var(--signal);
+  box-shadow: 0 0 0 2px var(--signal-soft);
+}
+
+.keyForm .note {
+  flex: 1 0 100%;
+}
+
+.savedKeys span {
+  margin-right: 14px;
+}
+
+.savedKeys button {
+  margin-left: 6px;
+  color: var(--text-secondary);
+  text-decoration: underline;
+}
+
 .facts span + span::before {
   margin: 0 6px;
   content: "·";
+}
+
+.facts button {
+  position: relative;
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: inherit;
+  text-decoration: underline;
 }
 
 .row [data-status="failed"] {
@@ -414,6 +668,11 @@
   font-size: var(--text-sm);
 }
 
+.formGrid input:disabled {
+  cursor: not-allowed;
+  opacity: 0.46;
+}
+
 .formGrid select {
   padding-right: 32px;
 }
@@ -476,6 +735,11 @@
   line-height: 1.45;
 }
 
+.formActions > [role="status"] {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
 .advancedSettings {
   margin-top: 16px;
   padding: 0 2px;
@@ -505,6 +769,12 @@
 
 .verificationBlock {
   margin-top: 15px;
+}
+
+.verificationBlock > h3 {
+  margin: 0 0 6px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
 }
 
 .settingGroup {
@@ -644,6 +914,10 @@
   color: var(--danger);
 }
 
+.advancedSettings + .errorBanner {
+  margin-top: 14px;
+}
+
 .warningBlock {
   border-color: color-mix(in srgb, var(--attention) 28%, var(--border-subtle));
   background: var(--attention-soft);
@@ -781,6 +1055,14 @@
     grid-column: auto;
   }
 
+  .formActions {
+    flex-wrap: wrap;
+  }
+
+  .formActions > span {
+    flex: 1 1 220px;
+  }
+
   .pageHeader {
     align-items: flex-start;
     flex-direction: column;
@@ -788,6 +1070,5 @@
 
   .pageHeader .formActions {
     width: 100%;
-    flex-wrap: wrap;
   }
 }

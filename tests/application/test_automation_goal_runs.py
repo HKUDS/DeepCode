@@ -590,7 +590,7 @@ def test_new_occurrence_during_active_run_is_terminal_skipped_without_turn(
         assert skipped.run.status.is_terminal
         assert skipped.run.completed_at is not None
         assert skipped.turn is None
-        assert "active" in skipped.run.detail.lower()
+        assert skipped.run.detail == "The run before it is not finished"
         assert _fact_counts(application, automation.id, automation.thread_id) == (
             2,
             2,
@@ -884,6 +884,73 @@ def test_run_detail_comes_from_the_goal_state_it_was_judged_by(
         # "Goal is blocked" from an outcome read after the resume cleared it.
         assert run.detail == reason
     finally:
+        application.close()
+
+
+def _blocked_news(application: DeepCodeApplication, thread_id: str) -> list[bool]:
+    return [
+        event.payload["thread"]["blocked"]
+        for event in application.events.replay(thread_id)
+        if event.type == "thread.status_changed"
+    ]
+
+
+def test_a_blocked_automation_says_so_and_can_be_removed(tmp_path: Path) -> None:
+    factory = _GoalAwareFactory(_TurnStep(None), _TurnStep(None), _TurnStep("blocked"))
+    application, automation = _application(tmp_path, factory)
+    try:
+        execution = application.automations.run_now(
+            automation.id, request_id="gets-stuck"
+        )
+        _wait_for_run(
+            application,
+            automation.id,
+            execution.run.id,
+            AutomationRunStatus.BLOCKED,
+        )
+        skipped = application.automations.run_now(automation.id, request_id="too-early")
+        assert skipped.run.status is AutomationRunStatus.SKIPPED
+        # The newer, skipped one does not hide the one that needs a person.
+        latest = application.automations.list(automation.project_id).latest_runs
+        assert [run.id for run in latest] == [execution.run.id]
+        # Every window hears that its Session needs one too.
+        assert application.threads.read(automation.thread_id).blocked is True
+        assert _blocked_news(application, automation.thread_id)[-1] is True
+
+        assert application.automations.remove(automation.id) is True
+        ended = next(
+            run
+            for run in _runs(application, automation.id)
+            if run.id == execution.run.id
+        )
+        assert ended.status is AutomationRunStatus.INTERRUPTED
+        assert _blocked_news(application, automation.thread_id)[-1] is False
+        assert application.goals.read(automation.thread_id) is None
+        # Its Session is an ordinary one again.
+        application.turns.start(automation.thread_id, prompt="go on by hand")
+    finally:
+        application.close()
+
+
+def test_an_automation_at_work_is_not_removed(tmp_path: Path) -> None:
+    gate = threading.Event()
+    application, automation = _application(
+        tmp_path, _GoalAwareFactory(_TurnStep("complete", gate=gate))
+    )
+    try:
+        execution = application.automations.run_now(automation.id, request_id="busy")
+        with pytest.raises(ConflictError, match="at work"):
+            application.automations.remove(automation.id)
+        gate.set()
+        _wait_for_run(
+            application,
+            automation.id,
+            execution.run.id,
+            AutomationRunStatus.COMPLETED,
+        )
+        assert application.goals.read(automation.thread_id) is not None
+    finally:
+        gate.set()
         application.close()
 
 

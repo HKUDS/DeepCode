@@ -1,23 +1,21 @@
 import {
+  AppWindow,
   Archive,
-  Check,
+  Columns2,
   MoreHorizontal,
   Pencil,
   Trash2,
-  X,
 } from "lucide-react";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
+import { useContext, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useEscapeLayer } from "../../app/escapeLayer";
+import type { Mood } from "../../app/attention";
+import { SESSION_DRAG, SessionWindowsContext } from "../../app/sessionWindows";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { Menu } from "../../components/Menu";
 import type { Thread } from "../../generated/app-server";
 import { sessionTitle } from "../../app/sessionTitle";
+import { RenameForm } from "./RenameForm";
 import styles from "./SessionRow.module.css";
 
 interface SessionRowProps {
@@ -25,23 +23,28 @@ interface SessionRowProps {
   /** A quiet word after the title, such as the project it belongs to. */
   note?: string;
   active: boolean;
-  /** Its work has not begun: another Session holds the folder. */
-  queued?: boolean;
+  mood: Mood;
   busy: boolean;
+  /** The new name typed so far, or null. Held by the list, because the row is
+   * built anew when its Session moves to another part of it. */
+  renaming: string | null;
+  onRenaming(name: string | null): void;
   onSelect(threadId: string): void;
   onRename(threadId: string, title: string): Promise<void>;
   onArchive(threadId: string): Promise<void>;
   onDelete(threadId: string): Promise<void>;
 }
 
-type RowMode = "closed" | "menu" | "rename" | "archive" | "delete";
+type RowMode = "closed" | "menu" | "archive" | "delete";
 
 export function SessionRow({
   thread,
   note,
   active,
-  queued = false,
+  mood,
   busy,
+  renaming,
+  onRenaming,
   onSelect,
   onRename,
   onArchive,
@@ -50,91 +53,57 @@ export function SessionRow({
   const { t } = useTranslation();
   const title = sessionTitle(thread.title, t);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const moreRef = useRef<HTMLButtonElement | null>(null);
+  const { openWindow, openBeside } = useContext(SessionWindowsContext);
   const [mode, setMode] = useState<RowMode>("closed");
-  const [draft, setDraft] = useState(thread.title);
+  const status = mood === "waiting" ? mood : thread.status;
   const archiveDisabled =
     thread.status === "running" || thread.status === "waiting";
 
-  useEffect(() => {
-    if (mode !== "rename") return;
-    requestAnimationFrame(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    });
-  }, [mode]);
-
-  // The confirmations are dialogs, which see to their own closing.
-  useEffect(() => {
-    if (mode !== "menu") return;
-    const closeOnOutsidePress = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) {
-        setMode("closed");
-      }
-    };
-    document.addEventListener("pointerdown", closeOnOutsidePress);
-    return () => document.removeEventListener("pointerdown", closeOnOutsidePress);
-  }, [mode]);
-
-  // On the shared Escape stack, so Escape closes this menu and not also the
-  // drawer or dialog around it.
-  useEscapeLayer(() => setMode("closed"), mode === "menu" || mode === "rename");
-
-  const submitRename = async (event: FormEvent) => {
-    event.preventDefault();
-    const title = draft.trim();
-    if (!title) return;
-    if (title !== thread.title) {
-      await onRename(thread.id, title);
-    }
-    setMode("closed");
-  };
-
   return (
     <div className={styles.row} data-active={active} ref={rootRef}>
-      {mode === "rename" ? (
-        <form className={styles.renameForm} onSubmit={(event) => void submitRename(event)}>
-          <span
-            className={styles.beacon}
-            data-status={thread.status}
-            aria-hidden="true"
-          />
-          <label>
-            <span className={styles.srOnly}>
-              {t("session.rename", "Rename Session")}
-            </span>
-            <input
-              ref={inputRef}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              disabled={busy}
-              maxLength={160}
+      {renaming !== null ? (
+        <RenameForm
+          icon={
+            <span
+              className={styles.beacon}
+              data-status={thread.status}
+              aria-hidden="true"
             />
-          </label>
-          <button
-            type="submit"
-            disabled={busy || !draft.trim()}
-            aria-label={t("session.saveName", "Save Session name")}
-          >
-            <Check size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode("closed")}
-            aria-label={t("session.cancelRename", "Cancel Session rename")}
-          >
-            <X size={14} />
-          </button>
-        </form>
+          }
+          name={thread.title}
+          draft={renaming}
+          label={t("session.rename", "Rename Session")}
+          saveLabel={t("session.saveName", "Save Session name")}
+          cancelLabel={t("session.cancelRename", "Cancel Session rename")}
+          busy={busy}
+          returnFocus={moreRef}
+          onDraft={onRenaming}
+          onRename={(name) => onRename(thread.id, name)}
+          onClose={() => onRenaming(null)}
+        />
       ) : (
         <>
           <button
             type="button"
             className={styles.sessionButton}
-            onClick={() => {
+            draggable={openBeside !== undefined && !busy}
+            onDragStart={(event) =>
+              event.dataTransfer.setData(SESSION_DRAG, thread.id)
+            }
+            onClick={(event) => {
               setMode("closed");
-              onSelect(thread.id);
+              // The same keys that open a link elsewhere.
+              if ((event.metaKey || event.ctrlKey) && openWindow) {
+                openWindow(thread.id);
+              } else if (event.altKey && openBeside) {
+                openBeside(thread.id);
+              } else {
+                onSelect(thread.id);
+              }
+            }}
+            onAuxClick={(event) => {
+              if (event.button === 1) openWindow?.(thread.id);
             }}
             disabled={busy}
             aria-label={t("session.open", "Open Session {{title}}", {
@@ -144,11 +113,15 @@ export function SessionRow({
           >
             <span
               className={styles.beacon}
-              data-status={queued ? "queued" : thread.status}
+              data-status={
+                mood === "queued" || mood === "done" ? mood : status
+              }
               aria-label={
-                queued
+                mood === "queued"
                   ? t("turn.run.queued", "Queued")
-                  : t(`session.status.${thread.status}`, thread.status)
+                  : mood === "done"
+                    ? t("mood.done", "Finished")
+                    : t(`session.status.${status}`, status)
               }
             />
             <span className={styles.copy}>
@@ -174,19 +147,46 @@ export function SessionRow({
       )}
 
       {mode === "menu" ? (
-        <div
-          className={styles.menu}
-          role="menu"
-          aria-label={t("session.actions", "Actions for {{title}}", {
+        <Menu
+          label={t("session.actions", "Actions for {{title}}", {
             title,
           })}
+          button={moreRef}
+          within={rootRef}
+          onClose={() => setMode("closed")}
         >
+          {openBeside && !active ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMode("closed");
+                openBeside(thread.id);
+              }}
+            >
+              <Columns2 size={14} />
+              {t("session.openBeside", "Open beside")}
+            </button>
+          ) : null}
+          {openWindow ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMode("closed");
+                openWindow(thread.id);
+              }}
+            >
+              <AppWindow size={14} />
+              {t("session.openWindow", "Open in a new window")}
+            </button>
+          ) : null}
           <button
             type="button"
             role="menuitem"
             onClick={() => {
-              setDraft(thread.title);
-              setMode("rename");
+              setMode("closed");
+              onRenaming(thread.title);
             }}
           >
             <Pencil size={14} />
@@ -195,7 +195,6 @@ export function SessionRow({
           <button
             type="button"
             role="menuitem"
-            className={styles.archiveAction}
             onClick={() => setMode("archive")}
             disabled={archiveDisabled}
             title={
@@ -213,7 +212,7 @@ export function SessionRow({
           <button
             type="button"
             role="menuitem"
-            className={styles.deleteAction}
+            data-tone="danger"
             onClick={() => setMode("delete")}
             disabled={archiveDisabled}
             title={
@@ -228,7 +227,7 @@ export function SessionRow({
             <Trash2 size={14} />
             {t("session.delete", "Delete permanently")}
           </button>
-        </div>
+        </Menu>
       ) : null}
 
       {mode === "archive" ? (
@@ -265,10 +264,15 @@ export function SessionRow({
             void onDelete(thread.id);
           }}
         >
-          {t(
-            "session.deleteNote",
-            "Conversation and Goal history will be removed. Workspace files stay untouched.",
-          )}
+          {thread.worktreePath
+            ? t(
+                "session.deleteForkNote",
+                "Conversation and Goal history will be removed, and so will this Session's own copy of the folder, with every change in it that was not committed. Commits stay on its Git branch, and the project folder stays untouched.",
+              )
+            : t(
+                "session.deleteNote",
+                "Conversation and Goal history will be removed. Workspace files stay untouched.",
+              )}
         </ConfirmDialog>
       ) : null}
     </div>

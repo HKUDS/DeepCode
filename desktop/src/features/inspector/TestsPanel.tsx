@@ -29,7 +29,11 @@ export function TestsPanel({
               key={command.id}
               type="button"
               disabled={
-                !trusted || hasActiveTurn || !latestTurn || workbench.loading
+                !trusted ||
+                hasActiveTurn ||
+                !latestTurn ||
+                workbench.loading ||
+                workbench.runningTest !== null
               }
               onClick={() =>
                 latestTurn && void workbench.runTest(latestTurn.id, command.id)
@@ -38,6 +42,11 @@ export function TestsPanel({
               <Play size={14} aria-hidden="true" />
               <strong>{command.label}</strong>
               <code>{command.argv.join(" ")}</code>
+              {workbench.runningTest === command.id ? (
+                <small role="status">
+                  {t("inspector.tests.running", "Running…")}
+                </small>
+              ) : null}
             </button>
           ))}
         </div>

@@ -8,6 +8,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from core.application.config_store import (
     ConfigRevisionConflict,
     ConfigStore,
@@ -26,7 +28,11 @@ from core.config import (
     load_config_for_workspace,
 )
 from core.domain.execution_profile import ExecutionProfile, ExecutionSelection
-from core.providers.catalog_service import ModelCatalogService, ModelCatalog
+from core.providers.catalog_service import (
+    ModelCatalog,
+    ModelCatalogService,
+    catalog_error,
+)
 from core.providers.credentials import CredentialStore
 from core.providers.profiles import (
     ConnectionResolver,
@@ -79,6 +85,9 @@ class LLMConfigurationService:
         self.oauth = ProviderOAuthManager(self.credentials)
 
     def list_connections(self, project_id: str | None = None) -> dict[str, Any]:
+        # Read before the list, so a write in between makes the revision old
+        # rather than the list.
+        revision = self.config_store.revision()
         config = self._config(project_id=project_id)
         resolver = ConnectionResolver(config, self.credentials)
         connections = []
@@ -107,6 +116,7 @@ class LLMConfigurationService:
                 for spec in PROVIDERS
             ],
             "configPath": str(self.config_store.path),
+            "configRevision": revision,
             "credentialPath": str(self.credentials.path),
         }
 
@@ -308,7 +318,7 @@ class LLMConfigurationService:
         try:
             models = self.catalog.probe(connection)
         except Exception as exc:  # noqa: BLE001 - surfaced, never raised to UI
-            return {"models": [], "error": _safe_configuration_error(exc)}
+            return {"models": [], "error": catalog_error(exc)}
         return {"models": [model.to_dict() for model in models], "error": None}
 
     def model_reasoning(
@@ -353,7 +363,7 @@ class LLMConfigurationService:
 
     def test(
         self,
-        connection_id: str,
+        connection_id: str | None,
         *,
         project_id: str | None = None,
         model_id: str | None = None,
@@ -366,6 +376,9 @@ class LLMConfigurationService:
         OpenAI-compatible endpoints do not expose ``/models`` while still
         supporting inference; conversely, a public catalog does not prove that a
         credential may call a particular model.
+
+        Without a connection ID, the one a new Session gets for this model by
+        default is checked.
         """
 
         if mode not in {"quick", "agent"}:
@@ -382,13 +395,23 @@ class LLMConfigurationService:
                 if draft is not None
                 else self._resolver(project_id=project_id)
             )
-            connection = resolver.resolve_connection(connection_id)
+            connection = (
+                resolver.resolve_connection(connection_id)
+                if connection_id
+                else resolver.resolve_selection(
+                    ExecutionSelection(model_id=model_id), phase="default"
+                )[0]
+            )
         except ValueError as exc:
             raise InvalidArgumentError(str(exc)) from exc
         if draft is not None:
             self._check_saved_key_endpoint(connection, project_id)
         if not connection.is_usable:
-            detail = "No API credential is configured"
+            detail = (
+                "No API credential is configured"
+                if connection.enabled
+                else "This connection is turned off"
+            )
             return _verification_result(
                 connection.id,
                 status="error",
@@ -439,7 +462,7 @@ class LLMConfigurationService:
                     models=(),
                     source="fallback",
                     stale=True,
-                    error=_safe_configuration_error(exc),
+                    error=catalog_error(exc),
                 )
         catalog_latency = round((time.monotonic() - catalog_started) * 1000)
         if catalog.source == "manual" and not catalog.stale:
@@ -821,8 +844,13 @@ class LLMConfigurationService:
             profile_data["apiKeyEnv"] = _clean_optional(profile_data["apiKeyEnv"])
         try:
             parsed = ConnectionProfileConfig.model_validate(profile_data)
-        except Exception as exc:
-            raise InvalidArgumentError(f"invalid connection: {exc}") from exc
+        except ValidationError as exc:
+            first = exc.errors(include_input=False, include_url=False)[0]
+            where = ".".join(str(part) for part in first["loc"])
+            reason = first["msg"].removeprefix("Value error, ")
+            raise InvalidArgumentError(
+                f"{where}: {reason}" if where else reason
+            ) from exc
         return parsed.model_dump(by_alias=True, exclude_none=True)
 
 

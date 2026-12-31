@@ -1,4 +1,4 @@
-"""Manage local Plugin registrations consumed by every DeepCode surface."""
+"""Find, install and manage Plugins consumed by every DeepCode surface."""
 
 from __future__ import annotations
 
@@ -6,7 +6,17 @@ import argparse
 import json
 import sys
 
-from core.application.plugin_service import PluginDiscovery, PluginInfo, PluginService
+from core.application.plugin_service import (
+    PluginDiscovery,
+    PluginMarket,
+    PluginPreview,
+    PluginService,
+)
+from core.application.views import (
+    plugin_diagnostic_view,
+    plugin_info_view,
+    plugin_market_view,
+)
 from core.application.errors import ApplicationError
 from core.plugins.host import LocalPluginHost
 from core.skills.host import SkillWorkspaceRegistry
@@ -16,7 +26,8 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="deepcode plugin",
         description=(
-            "Register local Plugins whose Skills join the shared Skill runtime."
+            "Install Plugins from GitHub or a catalog, or use a local folder. "
+            "Their Skills and MCP servers join the shared runtime."
         ),
     )
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
@@ -27,12 +38,25 @@ def _parser() -> argparse.ArgumentParser:
     for action in ("enable", "disable"):
         command = commands.add_parser(action, help=f"{action.title()} a Plugin.")
         command.add_argument("plugin_id")
+    search = commands.add_parser("search", help="Search the Plugin catalogs.")
+    search.add_argument("words", nargs="*")
+    search.add_argument(
+        "--refresh", action="store_true", help="Download the catalogs again."
+    )
+    install = commands.add_parser(
+        "install",
+        help="Install owner/repo, an https:// Git address, or CATALOG:NAME.",
+    )
+    install.add_argument("source")
+    update = commands.add_parser("update", help="Get a Plugin's newest version.")
+    update.add_argument("plugin_id")
     remove = commands.add_parser(
         "remove",
-        help="Unregister a Plugin without deleting its source directory.",
+        help="Remove a Plugin. A local folder of your own is not deleted.",
     )
     remove.add_argument("plugin_id")
-    remove.add_argument("--yes", action="store_true", help="Skip confirmation.")
+    for command in (install, update, remove):
+        command.add_argument("--yes", action="store_true", help="Skip confirmation.")
     return parser
 
 
@@ -54,6 +78,14 @@ def run(argv: list[str] | None = None) -> int:
                 ),
                 as_json=args.json,
             )
+        if args.command == "search":
+            return _print_market(
+                service.market(refresh=args.refresh),
+                " ".join(args.words).casefold().split(),
+                as_json=args.json,
+            )
+        if args.command in {"install", "update"}:
+            return _install(service, args)
         if args.command == "remove":
             current = next(
                 (
@@ -65,27 +97,19 @@ def run(argv: list[str] | None = None) -> int:
             )
             if current is None:
                 raise ValueError(f"Plugin is not registered: {args.plugin_id}")
-            if not args.yes:
-                if not sys.stdin.isatty():
-                    raise ValueError(
-                        "remove requires --yes when stdin is not interactive"
-                    )
-                answer = input(
-                    f"Unregister Plugin {current.name!r}? Source files stay in place. [y/N] "
-                )
-                if answer.strip().lower() not in {"y", "yes"}:
-                    print("cancelled")
-                    return 1
+            kept = "its copy is deleted" if current.origin else "source files kept"
+            if not _confirmed(args, f"Remove Plugin {current.name!r} ({kept})?"):
+                return 1
             removed = service.remove(current.id)
             if args.json:
                 print(
                     json.dumps(
-                        {"removed": True, "plugin": _plugin_view(removed)},
+                        {"removed": True, "plugin": plugin_info_view(removed)},
                         ensure_ascii=False,
                     )
                 )
             else:
-                print(f"unregistered {removed.name} ({removed.id}); source files kept")
+                print(f"removed {removed.name} ({removed.id}); {kept}")
             return 0
     except (ApplicationError, OSError, ValueError) as exc:
         if args.json:
@@ -99,15 +123,102 @@ def run(argv: list[str] | None = None) -> int:
     return 2
 
 
+def _confirmed(args: argparse.Namespace, question: str) -> bool:
+    if args.yes:
+        return True
+    if not sys.stdin.isatty():
+        raise ValueError(f"{args.command} requires --yes when stdin is not interactive")
+    if input(f"{question} [y/N] ").strip().lower() in {"y", "yes"}:
+        return True
+    print("cancelled")
+    return False
+
+
+def _install(service: PluginService, args: argparse.Namespace) -> int:
+    """Show what a Plugin adds and runs before anything is installed."""
+
+    if args.command == "update":
+        current = next(
+            (
+                plugin.id
+                for plugin in service.list().plugins
+                if args.plugin_id in (plugin.id, plugin.name)
+            ),
+            args.plugin_id,
+        )
+        found = service.look_for_update(current)
+    elif (parts := args.source.split(":", 1))[0] in {
+        catalog.id for catalog in service.store.catalogs()
+    } and len(parts) == 2:
+        found = service.look_at_entry(*parts)
+    else:
+        found = service.look(args.source)
+    if found is None or getattr(found, "change", None) == "same":
+        print(f"{getattr(args, 'plugin_id', None) or args.source} is up to date")
+        return 0
+    if not isinstance(found, PluginPreview):
+        print(f"added catalog {found.id} with {len(found.entries)} Plugins")
+        print(
+            "Run `deepcode plugin search`, then `deepcode plugin install CATALOG:NAME`"
+        )
+        return 0
+    plugin = found.plugin
+    if not args.json:
+        print(f"{plugin.name} {plugin.version or ''}\n{plugin.description}".rstrip())
+        for skill in plugin.skills:
+            print(f"  Skill       {skill.name}")
+        for server in plugin.servers:
+            needs = f"  (needs {', '.join(server.needed_keys)})" * bool(
+                server.needed_keys
+            )
+            print(f"  MCP server  {server.name}: {server.target}{needs}")
+        for component in plugin.components:
+            if component.status == "unsupported":
+                print(f"  Not used    {component.item_count} {component.kind}")
+    if not _confirmed(args, f"Install {plugin.name}?"):
+        return 1
+    return _print_discovery(service.install(found.id), as_json=args.json)
+
+
+def _print_market(market: PluginMarket, words: list[str], *, as_json: bool) -> int:
+    entries = [
+        entry
+        for entry in market.entries
+        if all(
+            word in f"{entry.name} {entry.display_name} {entry.description}".casefold()
+            for word in words
+        )
+    ]
+    if as_json:
+        print(
+            json.dumps(
+                plugin_market_view(PluginMarket(market.catalogs, tuple(entries))),
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    for catalog in market.catalogs:
+        if catalog.error:
+            print(f"warning: {catalog.name}: {catalog.error}", file=sys.stderr)
+    for entry in entries:
+        mark = "installed  " if entry.installed_id else ""
+        print(f"{entry.catalog_id}:{entry.name}\n  {mark}{entry.description}")
+    if not entries:
+        print("No Plugins found.")
+    return 0
+
+
 def _print_discovery(discovery: PluginDiscovery, *, as_json: bool) -> int:
     if as_json:
         print(
             json.dumps(
                 {
                     "revision": discovery.revision,
-                    "plugins": [_plugin_view(plugin) for plugin in discovery.plugins],
+                    "plugins": [
+                        plugin_info_view(plugin) for plugin in discovery.plugins
+                    ],
                     "diagnostics": [
-                        _diagnostic_view(item) for item in discovery.diagnostics
+                        plugin_diagnostic_view(item) for item in discovery.diagnostics
                     ],
                 },
                 ensure_ascii=False,
@@ -131,46 +242,6 @@ def _print_discovery(discovery: PluginDiscovery, *, as_json: bool) -> int:
         if plugin.error:
             print(f"  error: {plugin.error}")
     return 0
-
-
-def _plugin_view(plugin: PluginInfo) -> dict:
-    return {
-        "id": plugin.id,
-        "name": plugin.name,
-        "version": plugin.version,
-        "description": plugin.description,
-        "status": plugin.status,
-        "enabled": plugin.enabled,
-        "source": plugin.source,
-        "path": plugin.path,
-        "schema": plugin.schema,
-        "manifestPath": plugin.manifest_path,
-        "manifestRevision": plugin.manifest_revision,
-        "components": [
-            {
-                "kind": component.kind,
-                "status": component.status,
-                "resource": component.resource,
-                "itemCount": component.item_count,
-                "diagnostics": [
-                    _diagnostic_view(item) for item in component.diagnostics
-                ],
-            }
-            for component in plugin.components
-        ],
-        "diagnostics": [_diagnostic_view(item) for item in plugin.diagnostics],
-        "error": plugin.error,
-    }
-
-
-def _diagnostic_view(diagnostic) -> dict:
-    return {
-        "code": diagnostic.code,
-        "severity": diagnostic.severity,
-        "message": diagnostic.message,
-        "component": diagnostic.component,
-        "resource": diagnostic.resource,
-    }
 
 
 if __name__ == "__main__":

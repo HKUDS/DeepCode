@@ -24,7 +24,8 @@ export interface ServerFolderPickerProps {
 const TYPING_DELAY_MS = 400;
 
 /**
- * Choose a project folder on the machine running the service.
+ * Choose a folder on the machine running the service: a project to open, a
+ * Skill or a plugin to add.
  *
  * A browser cannot show a native picker for that machine, so the service lists
  * its folders and this dialog lets the user click through them or type a path.
@@ -95,23 +96,8 @@ export function ServerFolderPicker({
       );
   };
 
-  let contents;
-  if (status === "error") {
-    contents = (
-      <p className={styles.browserNote} role="alert">
-        {t(
-          "browser.picker.unreadable",
-          "DeepCode can't open this folder. Check that it exists and that you may read it.",
-        )}
-      </p>
-    );
-  } else if (!listing) {
-    contents = (
-      <p className={styles.browserNote}>
-        {t("browser.picker.loading", "Loading folders…")}
-      </p>
-    );
-  } else {
+  let contents = null;
+  if (listing) {
     contents = (
       <>
         {listing.parent && (
@@ -148,6 +134,12 @@ export function ServerFolderPicker({
         )}
       </>
     );
+  } else if (status !== "error") {
+    contents = (
+      <p className={styles.browserNote}>
+        {t("browser.picker.loading", "Loading folders…")}
+      </p>
+    );
   }
 
   return (
@@ -167,7 +159,7 @@ export function ServerFolderPicker({
       }}
     >
       <h2 id="directory-title">
-        {t("browser.picker.title", "Open a project")}
+        {t("browser.picker.title", "Choose a folder")}
       </h2>
       <p>
         {t(
@@ -176,14 +168,14 @@ export function ServerFolderPicker({
         )}
       </p>
       <label htmlFor="server-folder">
-        {t("browser.picker.folder", "Project folder")}
+        {t("browser.picker.folder", "Folder")}
       </label>
       <input
         id="server-folder"
         autoFocus
         value={path}
         onChange={(event) => type(event.target.value)}
-        placeholder="/path/to/project"
+        placeholder="/path/to/folder"
       />
       <div
         className={styles.browser}
@@ -191,6 +183,14 @@ export function ServerFolderPicker({
         aria-label={t("browser.picker.folders", "Folders")}
         aria-busy={status === "loading"}
       >
+        {status === "error" ? (
+          <p className={styles.browserNote} role="alert">
+            {t(
+              "browser.picker.unreadable",
+              "DeepCode can't open this folder. Check that it exists and that you may read it.",
+            )}
+          </p>
+        ) : null}
         {contents}
       </div>
       <footer>
@@ -198,7 +198,7 @@ export function ServerFolderPicker({
           {t("browser.picker.cancel", "Cancel")}
         </button>
         <button className={styles.primary} disabled={!path.trim()} type="submit">
-          {t("browser.picker.open", "Open project")}
+          {t("browser.picker.open", "Choose")}
         </button>
       </footer>
     </Dialog>

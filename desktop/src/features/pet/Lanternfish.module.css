@@ -1,0 +1,211 @@
+/* The lamp is the Session's state; the body is whose fish it is. */
+.fish {
+  --lamp: #19c3d8;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.fish[data-state="waiting"] {
+  --lamp: #ffa620;
+}
+
+.fish[data-state="done"] {
+  --lamp: #35c667;
+}
+
+.fish[data-state="failed"] {
+  --lamp: #ff5a48;
+}
+
+.fish[data-state="asleep"] {
+  --lamp: #8a979f;
+}
+
+.shine {
+  stop-color: color-mix(in oklab, var(--body), #6ff3ff 42%);
+}
+
+.middle {
+  stop-color: var(--body);
+}
+
+.shade {
+  stop-color: color-mix(in oklab, var(--body), #062a5c 38%);
+}
+
+.fins {
+  fill: color-mix(in oklab, var(--body), #062a5c 24%);
+}
+
+.belly {
+  fill: #d9fbff;
+  opacity: 0.5;
+}
+
+.ink {
+  fill: #0b2540;
+}
+
+.line {
+  fill: none;
+  stroke: #0b2540;
+  stroke-linecap: round;
+  stroke-width: 3;
+}
+
+.line[data-mouth="round"] {
+  fill: #0b2540;
+}
+
+.cheek {
+  fill: #ff8fa3;
+  opacity: 0.5;
+}
+
+.stalk {
+  fill: none;
+  stroke: color-mix(in oklab, var(--body), #062a5c 24%);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 3.4;
+}
+
+.glow {
+  fill: var(--lamp);
+  opacity: 0.28;
+}
+
+.bulb {
+  fill: var(--lamp);
+}
+
+.glow,
+.bulb {
+  transition: fill 400ms ease;
+}
+
+.strap {
+  fill: none;
+  stroke: #22303c;
+  stroke-linecap: round;
+  stroke-width: 4;
+}
+
+.glass {
+  fill: rgb(190 240 255 / 26%);
+  stroke: #22303c;
+  stroke-width: 3.4;
+}
+
+.trim,
+.trimFill {
+  fill: #f2604a;
+}
+
+.pupils {
+  transform: translate(calc(var(--look-x, 0) * 2.8px), calc(var(--look-y, 0) * 3px));
+  transition: transform 120ms ease-out;
+}
+
+/* Movement: slow at rest, quick at work, none when asked for none. */
+.all {
+  transform-origin: 60px 62px;
+  animation: bob 3.4s ease-in-out infinite;
+}
+
+.tail {
+  transform-origin: 28px 64px;
+  animation: wag 1.6s ease-in-out infinite;
+}
+
+.fin {
+  transform-origin: 58px 76px;
+  animation: paddle 1.6s ease-in-out infinite;
+}
+
+.lure {
+  transform-origin: 72px 34px;
+  animation: sway 3.4s ease-in-out infinite;
+}
+
+.fish[data-state="working"] .all {
+  animation-duration: 1.3s;
+}
+
+.fish[data-state="working"] .tail,
+.fish[data-state="held"] .tail {
+  animation-duration: 420ms;
+}
+
+.fish[data-state="working"] .fin,
+.fish[data-state="held"] .fin {
+  animation-duration: 480ms;
+}
+
+.fish[data-state="waiting"] .all,
+.fish[data-state="happy"] .all {
+  animation: hop 1.5s ease-in-out infinite;
+}
+
+.fish[data-state="waiting"] .glow {
+  transform-origin: 99px 12px;
+  animation: call 1.5s ease-in-out infinite;
+}
+
+.fish[data-state="failed"] .all {
+  transform: rotate(7deg);
+  animation: none;
+}
+
+.fish[data-state="asleep"] :is(.all, .tail, .fin, .lure) {
+  animation-duration: 6s;
+}
+
+.fish[data-still] * {
+  animation: none !important;
+}
+
+@keyframes bob {
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes hop {
+  0%,
+  60%,
+  100% {
+    transform: none;
+  }
+
+  30% {
+    transform: translateY(-9px) rotate(-4deg);
+  }
+}
+
+@keyframes wag {
+  50% {
+    transform: scaleX(0.72) rotate(5deg);
+  }
+}
+
+@keyframes paddle {
+  50% {
+    transform: rotate(-20deg);
+  }
+}
+
+@keyframes sway {
+  50% {
+    transform: rotate(6deg);
+  }
+}
+
+@keyframes call {
+  50% {
+    transform: scale(1.5);
+    opacity: 0.12;
+  }
+}

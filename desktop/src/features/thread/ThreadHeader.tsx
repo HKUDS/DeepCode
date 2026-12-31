@@ -1,18 +1,23 @@
 import {
   ChevronDown,
   FolderX,
+  AppWindow,
   GitFork,
+  Palette,
   PanelRight,
   ScrollText,
   ShieldCheck,
   ShieldAlert,
+  X,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { isRecoveredHistoryProject } from "../../app/projectPresentation";
 import type { Project, Thread } from "../../generated/app-server";
+import { EMBEDDED } from "../../app/sessionAddress";
 import { sessionTitle } from "../../app/sessionTitle";
+import { closeBeside, SessionWindowsContext } from "../../app/sessionWindows";
 import { Dialog } from "../../components/Dialog";
 import { TranscriptModePicker } from "../execution/TranscriptModePicker";
 import type { TranscriptMode } from "./transcriptMode";
@@ -28,6 +33,7 @@ interface ThreadHeaderProps {
   onForkThread(): void;
   onCreatePaperThread(): void;
   onToggleInspector(): void;
+  onCustomize(): void;
   transcriptMode: TranscriptMode;
   onTranscriptModeChange(mode: TranscriptMode): void;
   /** Focus returns here when the floating review panel closes. */
@@ -52,12 +58,15 @@ export function ThreadHeader({
   onForkThread,
   onCreatePaperThread,
   onToggleInspector,
+  onCustomize,
   transcriptMode,
   onTranscriptModeChange,
   reviewButtonId,
 }: ThreadHeaderProps) {
   const { t } = useTranslation();
+  const { openWindow } = useContext(SessionWindowsContext);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const recoveredHistory = isRecoveredHistoryProject(project);
   const title = thread
@@ -95,6 +104,7 @@ export function ThreadHeader({
         {thread ? (
           <div className={styles.menuRoot} ref={menuRef}>
             <button
+              ref={menuButtonRef}
               type="button"
               className={styles.menuButton}
               aria-label={t("thread.options", "Session options")}
@@ -109,6 +119,7 @@ export function ThreadHeader({
               <Dialog
                 className={styles.menu}
                 label={t("thread.options", "Session options")}
+                anchor={menuButtonRef}
                 dismissOnPressOutside={menuRef}
                 onClose={() => setMenuOpen(false)}
               >
@@ -136,6 +147,16 @@ export function ThreadHeader({
                     ) : null}
                   </>
                 ) : null}
+                {openWindow ? (
+                  <button type="button" onClick={run(() => openWindow(thread.id))}>
+                    <AppWindow size={16} />
+                    {t("session.openWindow", "Open in a new window")}
+                  </button>
+                ) : null}
+                <button type="button" onClick={run(onCustomize)}>
+                  <Palette size={16} />
+                  {t("thread.customize", "Customize this page")}
+                </button>
                 <TranscriptModePicker
                   mode={transcriptMode}
                   onChange={onTranscriptModeChange}
@@ -185,6 +206,17 @@ export function ThreadHeader({
             title={inspectorOpen ? t("thread.closeReview", "Close review panel") : t("thread.openReview", "Open review panel")}
           >
             <PanelRight size={17} strokeWidth={1.7} />
+          </button>
+        ) : null}
+        {EMBEDDED ? (
+          <button
+            className={styles.reviewAction}
+            type="button"
+            onClick={closeBeside}
+            aria-label={t("session.closeBeside", "Close this side")}
+            title={t("session.closeBeside", "Close this side")}
+          >
+            <X size={17} strokeWidth={1.7} />
           </button>
         ) : null}
       </div>

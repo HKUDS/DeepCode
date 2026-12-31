@@ -402,6 +402,9 @@
         "canonicalPath": {
           "type": "string"
         },
+        "folderExists": {
+          "type": "boolean"
+        },
         "displayName": {
           "type": "string"
         },
@@ -427,6 +430,7 @@
       "required": [
         "id",
         "canonicalPath",
+        "folderExists",
         "displayName",
         "trustState",
         "settings",
@@ -550,6 +554,18 @@
         },
         "status": {
           "$ref": "#/$defs/ThreadStatus"
+        },
+        "queued": {
+          "type": "boolean",
+          "description": "A Turn waits to start and none is at work. The status is running already. Absent in events stored by older versions."
+        },
+        "blocked": {
+          "type": "boolean",
+          "description": "The last run of its Automation stopped and needs someone. Absent in events stored by older versions."
+        },
+        "agentPreset": {
+          "type": ["string", "null"],
+          "description": "The agent preset the Session was given, or null. Absent in events stored by older versions."
         },
         "model": {
           "type": [
@@ -1362,6 +1378,9 @@
         "agents": {
           "$ref": "#/$defs/JsonObject"
         },
+        "userAgents": {
+          "$ref": "#/$defs/JsonObject"
+        },
         "security": {
           "$ref": "#/$defs/JsonObject"
         },
@@ -1411,6 +1430,60 @@
             }
           ]
         },
+        "userDefaultPreset": {
+          "description": "The preset for new Sessions in the user's own file; null when it names none.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectDefaultPreset": {
+          "description": "The preset for new Sessions in the project's file: empty for none, null when the user's choice counts.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "userCompletionVerifier": {
+          "description": "goal.completionVerifier in the user's own file; null when it is not set there.",
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "off",
+                "rule",
+                "reviewer"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectCompletionVerifier": {
+          "description": "goal.completionVerifier in the project's file; null when the user's choice counts.",
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "off",
+                "rule",
+                "reviewer"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "resolvedDefaultSecurityProfile": {
           "$ref": "#/$defs/ExecutionSecurityProfile"
         },
@@ -1452,10 +1525,15 @@
         "configPath",
         "configRevision",
         "agents",
+        "userAgents",
         "security",
         "permissionModeExplicit",
         "userAccessPreset",
         "projectAccessPreset",
+        "userDefaultPreset",
+        "projectDefaultPreset",
+        "userCompletionVerifier",
+        "projectCompletionVerifier",
         "resolvedDefaultSecurityProfile",
         "resolvedDefaultSecuritySource",
         "ignoredProjectSecurity",
@@ -1665,6 +1743,10 @@
         "configPath": {
           "type": "string"
         },
+        "configRevision": {
+          "type": "string",
+          "minLength": 1
+        },
         "credentialPath": {
           "type": "string"
         }
@@ -1673,6 +1755,7 @@
         "connections",
         "templates",
         "configPath",
+        "configRevision",
         "credentialPath"
       ]
     },
@@ -1698,6 +1781,10 @@
         "configPath": {
           "type": "string"
         },
+        "configRevision": {
+          "type": "string",
+          "minLength": 1
+        },
         "credentialPath": {
           "type": "string"
         }
@@ -1707,6 +1794,7 @@
         "connections",
         "templates",
         "configPath",
+        "configRevision",
         "credentialPath"
       ]
     },
@@ -1892,9 +1980,7 @@
           ]
         }
       },
-      "required": [
-        "connectionId"
-      ]
+      "required": []
     },
     "ModelListParams": {
       "type": "object",
@@ -2439,6 +2525,33 @@
         "enabled"
       ]
     },
+    "McpKeysSetParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "pattern": "^proj_"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "keys": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "required": [
+        "name",
+        "keys"
+      ]
+    },
     "McpOAuthStartParams": {
       "type": "object",
       "additionalProperties": false,
@@ -2918,6 +3031,317 @@
         "enabled"
       ]
     },
+    "PluginCatalogParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "refresh": {
+          "type": "boolean"
+        }
+      },
+      "required": []
+    },
+    "PluginCatalogIdentityParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "catalogId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "catalogId"
+      ]
+    },
+    "PluginPreviewParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "catalogId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pluginId": {
+          "type": "string",
+          "pattern": "^plg_[0-9a-f]{24}$"
+        }
+      },
+      "required": []
+    },
+    "PetInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(own|codex):.+"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "own",
+            "codex"
+          ]
+        },
+        "mediaType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "version": {
+          "type": "string"
+        },
+        "frame": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "columns": {
+                  "type": "integer"
+                },
+                "rows": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "columns",
+                "rows"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "animations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "frames": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "fps": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "frames",
+              "fps"
+            ]
+          }
+        },
+        "problem": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "source",
+        "mediaType",
+        "size",
+        "version",
+        "frame",
+        "animations",
+        "problem"
+      ]
+    },
+    "PetIdentityParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "petId": {
+          "type": "string",
+          "pattern": "^(own|codex):.+"
+        }
+      },
+      "required": [
+        "petId"
+      ]
+    },
+    "PetReadParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "petId": {
+          "type": "string",
+          "pattern": "^(own|codex):.+"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "petId"
+      ]
+    },
+    "PetUploadParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "description": "One part of the picture in base64, in order.",
+          "type": "string",
+          "minLength": 1
+        },
+        "uploadId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "PetUploadResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "uploadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uploadId"
+      ]
+    },
+    "ApprovalListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "approvals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Approval"
+          }
+        }
+      },
+      "required": [
+        "approvals"
+      ]
+    },
+    "PetSaveParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "petId": {
+          "type": "string",
+          "pattern": "^(own|codex):.+"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "uploadId": {
+          "description": "The uploaded picture or zipped pet. Left out: the pet keeps its picture.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "PetListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PetInfo"
+          }
+        }
+      },
+      "required": [
+        "pets"
+      ]
+    },
+    "PetReadResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "mediaType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": "string"
+        },
+        "next": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "data",
+        "mediaType",
+        "version",
+        "next"
+      ]
+    },
+    "PetSaveResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pet": {
+          "$ref": "#/$defs/PetInfo"
+        }
+      },
+      "required": [
+        "pet"
+      ]
+    },
+    "PluginInstallParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "previewId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "previewId"
+      ]
+    },
     "PluginDiagnostic": {
       "type": "object",
       "additionalProperties": false,
@@ -2944,6 +3368,11 @@
           "enum": [
             "skills",
             "mcp",
+            "commands",
+            "agents",
+            "hooks",
+            "lsp",
+            "apps",
             null
           ]
         },
@@ -2970,7 +3399,12 @@
           "type": "string",
           "enum": [
             "skills",
-            "mcp"
+            "mcp",
+            "commands",
+            "agents",
+            "hooks",
+            "lsp",
+            "apps"
           ]
         },
         "status": {
@@ -3040,7 +3474,11 @@
           "type": "boolean"
         },
         "source": {
-          "const": "linked-directory"
+          "type": "string",
+          "enum": [
+            "linked-directory",
+            "downloaded"
+          ]
         },
         "path": {
           "type": "string"
@@ -3052,6 +3490,8 @@
           ],
           "enum": [
             "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "claude-plugin",
+            "codex-plugin",
             null
           ]
         },
@@ -3082,6 +3522,113 @@
             "string",
             "null"
           ]
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "homepage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ]
+          }
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "transport": {
+                "type": "string",
+                "enum": [
+                  "stdio",
+                  "sse",
+                  "streamableHttp"
+                ]
+              },
+              "target": {
+                "type": "string"
+              },
+              "neededKeys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "transport",
+              "target",
+              "neededKeys"
+            ]
+          }
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "url": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "commit": {
+                  "type": "string"
+                },
+                "catalogId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "url",
+                "path",
+                "commit",
+                "catalogId"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3098,7 +3645,13 @@
         "manifestRevision",
         "components",
         "diagnostics",
-        "error"
+        "error",
+        "displayName",
+        "homepage",
+        "prompts",
+        "skills",
+        "servers",
+        "origin"
       ]
     },
     "PluginCatalogResult": {
@@ -3126,6 +3679,157 @@
         "plugins",
         "diagnostics",
         "revision"
+      ]
+    },
+    "PluginPreview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "change": {
+          "type": "string",
+          "enum": [
+            "new",
+            "update",
+            "same"
+          ]
+        },
+        "plugin": {
+          "$ref": "#/$defs/PluginInfo"
+        }
+      },
+      "required": [
+        "id",
+        "change",
+        "plugin"
+      ]
+    },
+    "PluginPreviewResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "preview": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginPreview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "catalogId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "preview",
+        "catalogId"
+      ]
+    },
+    "PluginMarketEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "catalogId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "homepage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pluginId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "catalogId",
+        "name",
+        "displayName",
+        "description",
+        "category",
+        "homepage",
+        "pluginId"
+      ]
+    },
+    "PluginMarketResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "catalogs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "fetchedAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "removable": {
+                "type": "boolean"
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "url",
+              "fetchedAt",
+              "removable",
+              "error"
+            ]
+          }
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginMarketEntry"
+          }
+        }
+      },
+      "required": [
+        "catalogs",
+        "entries"
       ]
     },
     "HookInfo": {
@@ -3391,6 +4095,12 @@
             "type": "string"
           }
         },
+        "savedKeyNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "credentialEnvKeys": {
           "type": "array",
           "items": {
@@ -3524,6 +4234,7 @@
         "forwardedEnvKeys",
         "requiredEnvKeys",
         "missingEnvKeys",
+        "savedKeyNames",
         "credentialEnvKeys",
         "credentialEnv",
         "headerKeys",
@@ -3783,6 +4494,9 @@
             "string",
             "null"
           ]
+        },
+        "needsLogin": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -3794,7 +4508,8 @@
         "resourceCount",
         "promptCount",
         "elapsedSeconds",
-        "error"
+        "error",
+        "needsLogin"
       ]
     },
     "McpOAuthFlow": {
@@ -4631,6 +5346,24 @@
         "accessPreset"
       ]
     },
+    "ThreadDeleteParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "removeWorktree": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "threadId"
+      ]
+    },
     "ThreadForkParams": {
       "type": "object",
       "additionalProperties": false,
@@ -4647,6 +5380,184 @@
       },
       "required": [
         "threadId"
+      ]
+    },
+    "ThreadRewindPreviewParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "turnId": {
+          "type": "string",
+          "pattern": "^turn_"
+        }
+      },
+      "required": [
+        "threadId",
+        "turnId"
+      ]
+    },
+    "ThreadRewindParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "turnId": {
+          "type": "string",
+          "pattern": "^turn_"
+        },
+        "lastTurnId": {
+          "type": "string",
+          "pattern": "^turn_"
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The files that go back too, each with its RewindFile revision."
+        }
+      },
+      "required": [
+        "threadId",
+        "turnId",
+        "lastTurnId",
+        "files"
+      ]
+    },
+    "ThreadRewindUndoParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "rewindId": {
+          "type": "string",
+          "pattern": "^rewind_"
+        }
+      },
+      "required": [
+        "threadId",
+        "rewindId"
+      ]
+    },
+    "RewindFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "effect": {
+          "type": "string",
+          "enum": [
+            "revert",
+            "recreate",
+            "delete"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "command",
+            "changed_since",
+            "not_ours",
+            null
+          ]
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "effect",
+        "note",
+        "revision"
+      ]
+    },
+    "RewindPreview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "turnCount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RewindFile"
+          }
+        },
+        "unrecordedFiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "incomplete": {
+          "type": "boolean"
+        },
+        "lastTurnId": {
+          "type": "string",
+          "pattern": "^turn_"
+        }
+      },
+      "required": [
+        "turnCount",
+        "files",
+        "unrecordedFiles",
+        "incomplete",
+        "lastTurnId"
+      ]
+    },
+    "Rewind": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rewindId": {
+          "type": "string",
+          "pattern": "^rewind_"
+        },
+        "turnIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "keptFiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "rewindId",
+        "turnIds",
+        "files",
+        "keptFiles"
       ]
     },
     "Goal": {
@@ -4988,6 +5899,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2000
+        },
+        "reasonCode": {
+          "description": "Why the runtime stopped the Goal: the failed Turn's stop reason, or a stop of the Goal's own. Null or absent for any other outcome.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "source": {
           "type": "string",
@@ -6660,6 +7578,33 @@
         "plugins/remove": {
           "$ref": "#/$defs/PluginIdentityParams"
         },
+        "plugins/catalog": {
+          "$ref": "#/$defs/PluginCatalogParams"
+        },
+        "plugins/catalog/remove": {
+          "$ref": "#/$defs/PluginCatalogIdentityParams"
+        },
+        "plugins/preview": {
+          "$ref": "#/$defs/PluginPreviewParams"
+        },
+        "plugins/install": {
+          "$ref": "#/$defs/PluginInstallParams"
+        },
+        "pets/list": {
+          "$ref": "#/$defs/EmptyParams"
+        },
+        "pets/read": {
+          "$ref": "#/$defs/PetReadParams"
+        },
+        "pets/upload": {
+          "$ref": "#/$defs/PetUploadParams"
+        },
+        "pets/save": {
+          "$ref": "#/$defs/PetSaveParams"
+        },
+        "pets/remove": {
+          "$ref": "#/$defs/PetIdentityParams"
+        },
         "hooks/list": {
           "$ref": "#/$defs/ProjectReadParams"
         },
@@ -6686,6 +7631,9 @@
         },
         "mcp/probe": {
           "$ref": "#/$defs/McpIdentityParams"
+        },
+        "mcp/keys/set": {
+          "$ref": "#/$defs/McpKeysSetParams"
         },
         "mcp/tool-changes/accept": {
           "$ref": "#/$defs/McpToolChangesAcceptParams"
@@ -6745,10 +7693,19 @@
           "$ref": "#/$defs/ThreadArchiveParams"
         },
         "thread/delete": {
-          "$ref": "#/$defs/ThreadReadParams"
+          "$ref": "#/$defs/ThreadDeleteParams"
         },
         "thread/fork": {
           "$ref": "#/$defs/ThreadForkParams"
+        },
+        "thread/rewind/preview": {
+          "$ref": "#/$defs/ThreadRewindPreviewParams"
+        },
+        "thread/rewind": {
+          "$ref": "#/$defs/ThreadRewindParams"
+        },
+        "thread/rewind/undo": {
+          "$ref": "#/$defs/ThreadRewindUndoParams"
         },
         "thread/goal/get": {
           "$ref": "#/$defs/ThreadReadParams"
@@ -6815,6 +7772,9 @@
         },
         "artifact/read": {
           "$ref": "#/$defs/ArtifactReadParams"
+        },
+        "approval/list": {
+          "$ref": "#/$defs/EmptyParams"
         },
         "approval/respond": {
           "$ref": "#/$defs/ApprovalRespondParams"
@@ -6940,6 +7900,15 @@
         "plugins/add",
         "plugins/set-enabled",
         "plugins/remove",
+        "plugins/catalog",
+        "plugins/catalog/remove",
+        "plugins/preview",
+        "plugins/install",
+        "pets/list",
+        "pets/read",
+        "pets/upload",
+        "pets/save",
+        "pets/remove",
         "hooks/list",
         "hooks/approve",
         "mcp/list",
@@ -6949,6 +7918,7 @@
         "mcp/preset/add",
         "mcp/set-enabled",
         "mcp/probe",
+        "mcp/keys/set",
         "mcp/tool-changes/accept",
         "mcp/oauth/start",
         "mcp/oauth/cancel",
@@ -6971,6 +7941,9 @@
         "thread/archive",
         "thread/delete",
         "thread/fork",
+        "thread/rewind/preview",
+        "thread/rewind",
+        "thread/rewind/undo",
         "thread/goal/get",
         "thread/goal/set",
         "thread/goal/pause",
@@ -6993,6 +7966,7 @@
         "workflow/respond",
         "artifact/list",
         "artifact/read",
+        "approval/list",
         "approval/respond",
         "event/replay",
         "file/list",
@@ -7275,6 +8249,33 @@
             "plugin"
           ]
         },
+        "plugins/catalog": {
+          "$ref": "#/$defs/PluginMarketResult"
+        },
+        "plugins/catalog/remove": {
+          "$ref": "#/$defs/PluginMarketResult"
+        },
+        "plugins/preview": {
+          "$ref": "#/$defs/PluginPreviewResult"
+        },
+        "plugins/install": {
+          "$ref": "#/$defs/PluginCatalogResult"
+        },
+        "pets/list": {
+          "$ref": "#/$defs/PetListResult"
+        },
+        "pets/read": {
+          "$ref": "#/$defs/PetReadResult"
+        },
+        "pets/upload": {
+          "$ref": "#/$defs/PetUploadResult"
+        },
+        "pets/save": {
+          "$ref": "#/$defs/PetSaveResult"
+        },
+        "pets/remove": {
+          "$ref": "#/$defs/PetListResult"
+        },
         "hooks/list": {
           "$ref": "#/$defs/HookCatalogResult"
         },
@@ -7301,6 +8302,9 @@
         },
         "mcp/probe": {
           "$ref": "#/$defs/McpProbeResult"
+        },
+        "mcp/keys/set": {
+          "$ref": "#/$defs/McpInventory"
         },
         "mcp/tool-changes/accept": {
           "$ref": "#/$defs/McpInventory"
@@ -7605,6 +8609,15 @@
             "thread"
           ]
         },
+        "thread/rewind/preview": {
+          "$ref": "#/$defs/RewindPreview"
+        },
+        "thread/rewind": {
+          "$ref": "#/$defs/Rewind"
+        },
+        "thread/rewind/undo": {
+          "$ref": "#/$defs/Rewind"
+        },
         "thread/goal/get": {
           "$ref": "#/$defs/GoalResult"
         },
@@ -7753,6 +8766,9 @@
             "truncated",
             "directory"
           ]
+        },
+        "approval/list": {
+          "$ref": "#/$defs/ApprovalListResult"
         },
         "approval/respond": {
           "type": "object",
@@ -8082,6 +9098,15 @@
         "plugins/add",
         "plugins/set-enabled",
         "plugins/remove",
+        "plugins/catalog",
+        "plugins/catalog/remove",
+        "plugins/preview",
+        "plugins/install",
+        "pets/list",
+        "pets/read",
+        "pets/upload",
+        "pets/save",
+        "pets/remove",
         "hooks/list",
         "hooks/approve",
         "mcp/list",
@@ -8091,6 +9116,7 @@
         "mcp/preset/add",
         "mcp/set-enabled",
         "mcp/probe",
+        "mcp/keys/set",
         "mcp/tool-changes/accept",
         "mcp/oauth/start",
         "mcp/oauth/cancel",
@@ -8113,6 +9139,9 @@
         "thread/archive",
         "thread/delete",
         "thread/fork",
+        "thread/rewind/preview",
+        "thread/rewind",
+        "thread/rewind/undo",
         "thread/goal/get",
         "thread/goal/set",
         "thread/goal/pause",
@@ -8135,6 +9164,7 @@
         "workflow/respond",
         "artifact/list",
         "artifact/read",
+        "approval/list",
         "approval/respond",
         "event/replay",
         "file/list",
@@ -8173,6 +9203,20 @@
       "properties": {
         "thread.updated": {
           "$ref": "#/$defs/Event"
+        },
+        "thread.deleted": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "threadId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          },
+          "required": [
+            "threadId"
+          ]
         },
         "turn.started": {
           "$ref": "#/$defs/Event"
@@ -8317,6 +9361,11 @@
             "configRevision"
           ]
         },
+        "projects.changed": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        },
         "mcp.changed": {
           "type": "object",
           "additionalProperties": false,
@@ -8346,6 +9395,7 @@
       },
       "required": [
         "thread.updated",
+        "thread.deleted",
         "turn.started",
         "turn.updated",
         "turn.completed",
@@ -8368,6 +9418,7 @@
         "skills.changed",
         "plugins.changed",
         "settings.changed",
+        "projects.changed",
         "mcp.changed",
         "server.warning"
       ]

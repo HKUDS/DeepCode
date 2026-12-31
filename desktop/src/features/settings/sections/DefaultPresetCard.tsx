@@ -7,20 +7,14 @@
 
 import { useEffect, useState } from "react";
 
-import type { AgentPresetEntry, SettingsSnapshot } from "../../../generated/app-server";
+import type { AgentPresetEntry } from "../../../generated/app-server";
 import type { SettingsSectionProps } from "../settingsSections";
 import { useTranslation } from "react-i18next";
 import { SettingRow } from "../SettingRow";
 import { presetText, presetTrustLabel } from "../../presets/presetPresentation";
 
-function configuredDefaultPreset(settings: SettingsSnapshot | null): string {
-  const agents = settings?.agents;
-  if (typeof agents !== "object" || agents === null) return "";
-  const defaults = (agents as Record<string, unknown>).defaults;
-  if (typeof defaults !== "object" || defaults === null) return "";
-  const value = (defaults as Record<string, unknown>).defaultPreset;
-  return typeof value === "string" ? value : "";
-}
+/** Not a name a preset can have. */
+const INHERIT = "*";
 
 export function DefaultPresetCard({
   runtime,
@@ -54,7 +48,10 @@ export function DefaultPresetCard({
   }, [projectId, runtime]);
 
   const entries = roster?.projectId === projectId ? roster.entries : [];
-  const selection = configuredDefaultPreset(settings);
+  const inProject = scope === "project";
+  const selection = inProject
+    ? (settings?.projectDefaultPreset ?? INHERIT)
+    : (settings?.userDefaultPreset ?? "");
   // The configured id may name a preset this project cannot see; keep it
   // selectable so the row shows the truth instead of silently blanking.
   const known = entries.some((entry) => entry.id === selection);
@@ -71,16 +68,24 @@ export function DefaultPresetCard({
         <select
           id={id}
           value={selection}
-          disabled={busy || !settings}
-          onChange={(event) =>
-            void onUpdate(
-              { agents: { defaults: { defaultPreset: event.target.value || null } } },
-              scope,
-            )
-          }
+          disabled={!settings}
+          aria-busy={busy}
+          onChange={(event) => {
+            // An empty name in a project's file says "none here"; null leaves
+            // the choice out of the file.
+            const { value } = event.target;
+            const defaultPreset =
+              value === INHERIT || (!value && !inProject) ? null : value;
+            void onUpdate({ agents: { defaults: { defaultPreset } } }, scope);
+          }}
         >
+          {inProject ? (
+            <option value={INHERIT}>
+              {t("settings.permissions.inherit", "Inherit user default")}
+            </option>
+          ) : null}
           <option value="">{t("settings.preset.none", "None")}</option>
-          {selection && !known ? (
+          {selection && selection !== INHERIT && !known ? (
             <option value={selection}>
               {t("settings.preset.notFound", "{{id}} · not found here", {
                 id: selection,

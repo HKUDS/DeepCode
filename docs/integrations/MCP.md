@@ -3,7 +3,7 @@
 DeepCode has one MCP client system shared by Agent sessions, Desktop, the
 interactive TUI, the management CLI, and the App Server protocol. A server
 definition is configuration; it does not start a process until an Agent
-session needs it or the user explicitly runs a connection test.
+session needs it or its connection is tested.
 
 ## Bundled preset catalog
 
@@ -13,11 +13,18 @@ catalog currently includes Browserbase, Playwright, Context7, Firecrawl,
 Parallel Search, Exa, Microsoft Learn, AWS Documentation, Brave Search,
 Postman, Figma, Xmind, Notion, Linear, GitHub, and Supabase.
 
-"Bundled" means the configuration templates are available locally. DeepCode
-does not silently execute `npx`, `uvx`, or Docker, download a package, contact
-a remote endpoint, or enable a server. **Add** copies an ordinary user-scoped
-MCP definition in a disabled state. Test it, inspect its capabilities, and then
-enable it explicitly.
+"Bundled" means the configuration templates are available locally. Nothing
+runs until you add one.
+
+In Desktop or the browser, open **Extensions → MCP** and choose **Add server**.
+DeepCode saves the definition and tries the connection at once: for a local
+server this runs its command (`npx`, `uvx` or Docker), which may download a
+package first. If that works, the server is turned on. If it needs a key or a
+sign-in, its row asks for it, and the test follows. If it fails, the server stays
+off and its row says why.
+
+On the command line and in the TUI, each step is yours. `add` copies the
+definition in a disabled state:
 
 ```console
 deepcode mcp presets
@@ -35,17 +42,19 @@ The same flow is available in the TUI:
 /mcp enable context7
 ```
 
-In Desktop, open **Extensions → MCP**, choose **Add server**, then **Test
-connection**, and finally **Enable**. The page shows configuration,
-authorization, and runtime state separately. A passing test is one-shot: it
+A passing test is one-shot: it
 discovers capabilities and closes. Only an enabled server is connected for an
 Agent turn and offered to the model.
 
 ## Authentication and environment
 
-Templates never contain literal credentials. A template may require an
-environment variable; export it before starting DeepCode and the MCP page will
-report whether it is missing. Custom user-scoped servers may instead reference
+Templates never contain literal credentials. When a server needs a key, type it
+in the server's row in **Extensions → MCP**. DeepCode keeps it in the private
+file `~/.deepcode/auth/mcp-keys.json`, gives it only to that server, and never
+shows it again. It is tied to the server's command or address: if that changes,
+the key is asked for again. **Forget** in the server's details deletes it. You
+can also export the variable before starting DeepCode; a typed key is used first.
+Keys are not kept for the servers of a project. Custom user-scoped servers may instead reference
 a credential held in DeepCode's private provider store.
 
 OAuth-capable HTTP servers use an explicit browser flow:
@@ -99,8 +108,8 @@ DeepCode keeps three states distinct:
   reserved for a server owned by a live Agent session.
 
 `deepcode mcp test <name>`, `/mcp test <name>`, and Desktop **Test
-connection** all call the
-same one-shot probe. A successful test performs MCP initialization and bounded
+connection** all call the same one-shot probe. It gives a local server up to two
+minutes, because a first start may download the package. A successful test performs MCP initialization and bounded
 capability discovery, then closes the connection. Enabled servers are started
 again with session-owned lifecycle when an Agent turn needs its tools.
 

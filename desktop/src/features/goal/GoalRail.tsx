@@ -35,6 +35,7 @@ import type { GoalDefinitionInput } from "../../app/useWorkspaceController";
 import {
   deriveGoalPresentation,
   goalStatusLabel,
+  outcomeReason,
   reviewResultLabel,
 } from "./goalPresentation";
 import { skillOriginLabel } from "../extensions/skillPresentation";
@@ -75,6 +76,8 @@ interface GoalRailProps {
 }
 
 const MAX_GOAL_SKILLS = 8;
+// GOAL_OBJECTIVE_INPUT_MAX_CHARS in core/domain/thread_goal.py.
+const MAX_OBJECTIVE_LENGTH = 4000;
 
 export function GoalRail({
   ref,
@@ -109,15 +112,8 @@ export function GoalRail({
     [skills],
   );
   const presentation = useMemo(
-    () =>
-      goal
-        ? deriveGoalPresentation(
-            goal,
-            turns,
-            outcome?.decidedByTurnId ?? null,
-          )
-        : null,
-    [goal, outcome?.decidedByTurnId, turns],
+    () => (goal ? deriveGoalPresentation(goal, turns, outcome) : null),
+    [goal, outcome, turns],
   );
 
   const latestReview = reviews.length ? reviews[reviews.length - 1] : null;
@@ -127,13 +123,44 @@ export function GoalRail({
 
   const openEditor = (resume = false, written = "") => {
     setResumeAfterSave(resume);
-    setObjective(written || (goal?.objective ?? ""));
-    setTokenBudget(goal?.tokenBudget ? String(goal.tokenBudget) : "");
-    setTimeLimitMinutes(
-      goal?.timeBudgetSeconds ? String(Math.ceil(goal.timeBudgetSeconds / 60)) : "",
-    );
-    setSkillIds(goal ? [...goal.skillIds] : []);
+    if (goal) {
+      setObjective(goal.objective);
+      setTokenBudget(goal.tokenBudget ? String(goal.tokenBudget) : "");
+      setTimeLimitMinutes(
+        goal.timeBudgetSeconds ? String(Math.ceil(goal.timeBudgetSeconds / 60)) : "",
+      );
+      setSkillIds([...goal.skillIds]);
+    }
+    // A new Goal's form still holds what was typed and not started.
+    if (written) setObjective(written);
     setEditorOpen(true);
+  };
+  /** After a save or Cancel: the next form starts empty. */
+  const finishEditing = () => {
+    setEditorOpen(false);
+    setObjective("");
+    setTokenBudget("");
+    setTimeLimitMinutes("");
+    setSkillIds([]);
+  };
+  /** Escape and X never lose what was typed without a question. */
+  const dismissEditor = async () => {
+    if (!goal) {
+      setEditorOpen(false);
+      return;
+    }
+    if (
+      objective === goal.objective ||
+      (await confirmAction(
+        t("goal.discardConfirm", "Discard what you changed in this Goal?"),
+        {
+          confirmLabel: t("goal.discard", "Discard"),
+          cancelLabel: t("goal.cancel", "Cancel"),
+        },
+      ))
+    ) {
+      finishEditing();
+    }
   };
   useImperativeHandle(ref, () => ({
     openEditor: (objective) => openEditor(false, objective),
@@ -171,7 +198,7 @@ export function GoalRail({
       resume: resumeAfterSave,
     });
     if (!saved) return;
-    setEditorOpen(false);
+    finishEditing();
     setExpanded(false);
   };
 
@@ -217,6 +244,11 @@ export function GoalRail({
                   </>
                 ) : null}
               </small>
+              {outcome && presentation?.status === "stopped" && !expanded ? (
+                <small className={styles.stopReason} title={outcomeReason(outcome, t)}>
+                  {outcomeReason(outcome, t)}
+                </small>
+              ) : null}
             </span>
             {goal.tokenBudget ? (
               <progress
@@ -262,13 +294,15 @@ export function GoalRail({
                   {t("goal.pause", "Pause")}
                 </button>
               </>
-            ) : goal.status === "complete" ? (
+            ) : goal.status === "complete" || goal.status === "budget_limited" ? (
               <button
                 type="button"
                 onClick={() => openEditor(true)}
                 disabled={!enabled || busy}
               >
-                {t("goal.editReopen", "Edit & reopen")}
+                {goal.status === "complete"
+                  ? t("goal.editReopen", "Edit & reopen")
+                  : t("goal.raiseLimit", "Raise the limit")}
               </button>
             ) : (
               <>
@@ -282,7 +316,7 @@ export function GoalRail({
                 </button>
                 <button
                   type="button"
-                  onClick={() => openEditor(goal.status === "complete")}
+                  onClick={() => openEditor()}
                   disabled={!enabled || busy}
                 >
                   {t("goal.edit", "Edit")}
@@ -393,7 +427,7 @@ export function GoalRail({
           busy={busy}
           // The menu item that opened a new Goal is gone by now.
           returnFocus={goal ? undefined : openerRef}
-          onClose={() => setEditorOpen(false)}
+          onClose={() => void dismissEditor()}
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
@@ -410,16 +444,27 @@ export function GoalRail({
             </div>
             <button
               type="button"
-              onClick={() => setEditorOpen(false)}
+              onClick={() => void dismissEditor()}
               aria-label={t("goal.closeEditor", "Close Goal editor")}
             >
               <X size={14} />
             </button>
           </header>
           <label>
-            <span>{t("goal.outcome", "Outcome")}</span>
+            <span>
+              {t("goal.outcome", "Outcome")}
+              {objective.length >= MAX_OBJECTIVE_LENGTH ? (
+                <small>
+                  {" "}
+                  {t("goal.outcomeLimit", "at most {{limit}} characters", {
+                    limit: MAX_OBJECTIVE_LENGTH,
+                  })}
+                </small>
+              ) : null}
+            </span>
             <textarea
               value={objective}
+              maxLength={MAX_OBJECTIVE_LENGTH}
               onChange={(event) => setObjective(event.target.value)}
               placeholder={t("goal.describeOutcome", "Describe the complete outcome DeepCode should achieve.")}
               rows={4}
@@ -495,7 +540,7 @@ export function GoalRail({
             </fieldset>
           ) : null}
           <footer>
-            <button type="button" onClick={() => setEditorOpen(false)}>
+            <button type="button" onClick={finishEditing}>
               {t("goal.cancel", "Cancel")}
             </button>
             <button

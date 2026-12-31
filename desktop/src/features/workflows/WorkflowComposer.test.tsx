@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { WorkflowRun } from "../../generated/app-server";
@@ -29,9 +29,12 @@ const waiting: WorkflowRun = {
   errorMessage: null,
 };
 
-function composer(workflow: WorkflowRun | null) {
+function composer(workflow: WorkflowRun | null, threadId = "thread-1") {
   return (
     <WorkflowComposer
+      key={threadId}
+      threadId={threadId}
+      editable
       enabled
       busy={false}
       workflow={workflow}
@@ -63,5 +66,15 @@ describe("WorkflowComposer", () => {
     expect(screen.getByText("第 2 次尝试")).toBeTruthy();
     expect(screen.getByText("看一下计划")).toBeTruthy();
     expect(screen.getByRole("button", { name: "同意，开始写" })).toBeTruthy();
+  });
+
+  it("keeps what is written for each paper Session", () => {
+    const { rerender } = render(composer(null, "paper-a"));
+    fireEvent.click(screen.getByRole("tab", { name: "In your words" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "for A" } });
+    rerender(composer(null, "paper-b"));
+    expect(screen.queryByDisplayValue("for A")).toBeNull();
+    rerender(composer(null, "paper-a"));
+    expect(screen.getByDisplayValue("for A")).toBeTruthy();
   });
 });

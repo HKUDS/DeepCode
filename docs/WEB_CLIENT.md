@@ -20,9 +20,9 @@ The launcher prints the actual URL, including a single-use ticket valid for
 exchanges it for a browser session. No DeepCode account is required. The page
 keeps the session in its own site storage rather than in a cookie, because a
 browser sends cookies to every port on `127.0.0.1` and so to any other local
-server you visit. A session lasts 12 hours and is shared by tabs of the same
-address; after expiration or service restart, run `deepcode web` again. Sign
-out revokes that browser session without stopping admitted tasks.
+server you visit. A session is shared by tabs of the same address and lasts while
+a page is open, and 12 hours after the last one is closed; after that, or after a
+service restart, run `deepcode web` again.
 The service binds to `127.0.0.1` only; use the printed host and port. Public
 hosting and arbitrary reverse-proxy origins are not supported.
 
@@ -63,18 +63,33 @@ recovery rules; it does not restore old OS terminal processes or promise to
 resume an interrupted shell command. Terminal limits and receipt semantics are
 specified in [SERVICE_RUNTIME.md](SERVICE_RUNTIME.md).
 
+## Windows, addresses and frames
+
+The address of a page names its Session (`#session=…`, and `&beside=…` for a
+second one), so a reload or a second window keeps its own. The fragment never
+reaches the service or a log. A Session beside another is the same page in a
+frame of the same origin: the page's policy is `frame-ancestors 'self'`, so no
+other site can frame DeepCode. System notices come from the open page, after the
+person has allowed them; there is no push service.
+
 ## Files and host capabilities
 
 Browser uploads become files in the selected, trusted server workspace. Returned
 server paths are attached to the task; browser-local paths are never submitted
-as if the server could read them. Each selection accepts up to eight files,
-10 MiB each. Transfers share four slots; upload quota checks are serialized. The
+as if the server could read them. Files can be chosen, pasted or dropped on the
+message box; each time accepts up to eight files, 10 MiB each. Copies go to
+`.deepcode/uploads/` in the workspace, which its own `.gitignore` keeps out of
+Git; the folder is refused when it, or `.deepcode`, is a link. Taking a file off
+a message before sending deletes its copy.
+
+Transfers share four slots; upload quota checks are serialized. The
 workspace upload budget is 64 MiB, including unfinished staging files. Uploads
 use private staging files and are published only after the full body is written;
 interruption cleans up the staging file. Crash leftovers count against the
 budget. Remove unused `deepcode-upload-*` files and orphan
-`.deepcode-upload-*.part` files from the workspace when no upload is active.
-There is no automatic retention policy for these workspace files.
+`.deepcode-upload-*.part` files from that folder when no upload is active.
+There is no automatic retention policy for files that were sent. Older versions
+put these copies into the workspace's top folder; those stay where they are.
 
 Files can be downloaded from the inspector with authenticated, workspace-confined
 requests, capped at 32 MiB. Symlinks escaping the workspace and non-regular files

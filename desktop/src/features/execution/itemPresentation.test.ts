@@ -68,6 +68,7 @@ const GOAL_STATUSES = Object.keys({
   finishing: true,
   paused: true,
   blocked: true,
+  stopped: true,
   budget_limited: true,
   complete: true,
 } satisfies Record<GoalPresentationStatus, true>) as GoalPresentationStatus[];

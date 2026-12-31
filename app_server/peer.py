@@ -22,10 +22,11 @@ from app_server.protocol.models import Request, Response, notification
 from app_server.protocol.timeouts import SLOW_METHOD_TIMEOUTS
 from core.application.application import DeepCodeApplication
 from core.config import ConfigError
-from core.application.errors import ApplicationError
+from core.application.errors import ApplicationError, ThreadNotFoundError
 from core.application.event_service import DeliveryBatch
 from core.application.live_items import LiveDelta
 from core.application.views import event_view
+from core.sessions.thread_goal_store import ThreadGoalSessionNotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +168,8 @@ class RpcPeer:
             return exc
         if isinstance(exc, ApplicationError):
             return from_application_error(exc)
+        if isinstance(exc, ThreadGoalSessionNotFoundError):
+            return from_application_error(ThreadNotFoundError(str(exc)))
         if isinstance(exc, ConfigError):
             # A setting the user must fix, not a fault in DeepCode.
             return RpcError(-32000, str(exc), stable_code="CONFIG_INVALID")
@@ -234,11 +237,13 @@ class RpcPeer:
                     },
                 )
             )
-        for message in pending:
-            self._write_notification(message)
         token = self.connection.subscription_token
         if token is not None:
             self._write_batch(self.application.broker.drain(token))
+        # After the events that came before them: the last word on a deleted
+        # Session has to be that it is gone.
+        for message in pending:
+            self._write_notification(message)
 
     def _write_batch(self, batch: DeliveryBatch) -> None:
         """Write one already-drained live batch while the caller owns the sink lock."""

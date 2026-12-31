@@ -3,25 +3,29 @@ from __future__ import annotations
 import subprocess
 import shutil
 import threading
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
-from core.application import DeepCodeApplication
+from core.application import DeepCodeApplication, test_service
 from core.application.errors import (
     ConflictError,
     FileChangedError,
+    FileNotFoundApplicationError,
     GitUnavailableError,
     TerminalNotFoundError,
     WorkspaceOutOfScopeError,
 )
 from core.application.file_service import MAX_READ_LIMIT
 from core.application.git_service import DiffLine
+from core.application.worktree_service import WorktreeService
 from core.domain import TrustState
 from core.domain.item import ItemKind, ItemStatus
 from core.domain.turn import Turn, TurnStatus
 from core.persistence.execution_repository import TurnRepository
+from tests.app_server.support import PausedFactory
 
 
 def _git(workspace: Path, *arguments: str) -> str:
@@ -181,6 +185,13 @@ def test_file_tree_read_and_optimistic_edit_stay_inside_workspace(
             )
         with pytest.raises(WorkspaceOutOfScopeError):
             application.files.read(thread_id, "escape/secret.txt")
+        # The editor creates a file again when it was deleted meanwhile.
+        (workspace / "src" / "main.py").unlink()
+        with pytest.raises(FileNotFoundApplicationError):
+            application.files.read(thread_id, "src/main.py")
+        application.files.write(
+            thread_id, "src/main.py", "answer = 44\n", expected_sha256=None
+        )
     finally:
         application.close()
 
@@ -296,7 +307,9 @@ def test_git_diff_handles_unborn_repositories_renames_and_deletions(
 
 
 def test_worktree_lifecycle_requires_explicit_dirty_cleanup(tmp_path: Path) -> None:
-    workspace = tmp_path / "repository"
+    # A Mac app writes an accent as a letter and a mark; Git joins them.
+    workspace = tmp_path / unicodedata.normalize("NFD", "Café") / "repository"
+    workspace.parent.mkdir()
     _repository(workspace)
     application, thread_id = _application(tmp_path, workspace)
     try:
@@ -324,6 +337,269 @@ def test_worktree_lifecycle_requires_explicit_dirty_cleanup(tmp_path: Path) -> N
         assert restored.worktree_path is None
         assert restored.workspace_path == str(workspace)
         _git(workspace, "show-ref", "--verify", f"refs/heads/{created.branch}")
+    finally:
+        application.close()
+
+
+def test_a_session_stays_in_its_worktree_through_every_read(tmp_path: Path) -> None:
+    workspace = tmp_path / "repository"
+    _repository(workspace)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    factory = PausedFactory()
+    factory.release.set()
+    application = DeepCodeApplication.open(
+        tmp_path / "state.sqlite3", session_factory=factory
+    )
+    try:
+        project = application.projects.add(
+            str(workspace), trust_state=TrustState.TRUSTED
+        )
+        thread_id = application.threads.start(project.id, title="Isolated").id
+        created = application.worktrees.create(thread_id)
+
+        application.threads.list()
+        # The CLI resumes a Session in the directory it was started in.
+        application.threads.resume(thread_id, workspace_path=str(elsewhere))
+        thread = application.threads.read(thread_id)
+        assert thread.workspace_path == thread.worktree_path == created.path
+        assert thread.project_id == project.id
+        assert application.workspaces.resolve(thread_id).root == Path(created.path)
+
+        application.turns.start(thread_id, prompt="work")
+        assert factory.finished.wait(5)
+        assert (Path(created.path) / "completed.txt").is_file()
+        assert not (workspace / "completed.txt").exists()
+    finally:
+        application.close()
+
+
+def test_removing_a_worktree_returns_a_session_resumed_in_it_to_the_project(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "repository"
+    _repository(workspace)
+    application, thread_id = _application(tmp_path, workspace)
+    try:
+        created = application.worktrees.create(thread_id)
+        project_id = application.threads.read(thread_id).project_id
+        # The CLI was started in the Session's own folder.
+        application.threads.resume(thread_id, workspace_path=created.path)
+        application.threads.rename(thread_id, "Renamed meanwhile")
+        application.worktrees.remove(thread_id, disposition="clean")
+
+        thread = application.threads.read(thread_id)
+        assert thread.workspace_path == str(workspace)
+        assert (thread.project_id, thread.title) == (project_id, "Renamed meanwhile")
+        assert application.workspaces.resolve(thread_id).root == workspace
+    finally:
+        application.close()
+
+
+def _while_git_removes(monkeypatch, action) -> None:
+    """Run ``action`` in place of Git's deletion of a worktree folder."""
+
+    git = WorktreeService._git
+
+    def patched(cwd, *arguments, **options):
+        if arguments[:2] == ("worktree", "remove"):
+            action(lambda: git(cwd, *arguments, **options))
+        return git(cwd, *arguments, **options)
+
+    monkeypatch.setattr(WorktreeService, "_git", staticmethod(patched))
+
+
+def test_nothing_starts_in_a_worktree_that_is_being_deleted(
+    tmp_path: Path, monkeypatch
+) -> None:
+    workspace = tmp_path / "repository"
+    _repository(workspace)
+    factory = PausedFactory()
+    factory.release.set()
+    application = DeepCodeApplication.open(
+        tmp_path / "state.sqlite3", session_factory=factory
+    )
+    try:
+        project = application.projects.add(
+            str(workspace), trust_state=TrustState.TRUSTED
+        )
+        thread_id = application.threads.start(project.id, title="Isolated").id
+        application.worktrees.create(thread_id)
+
+        def meanwhile(_remove) -> None:
+            with pytest.raises(ConflictError) as refused:
+                application.terminals.create(thread_id, columns=80, rows=24)
+            assert "being removed" in refused.value.user_message
+            application.turns.start(thread_id, prompt="work")
+            assert factory.finished.wait(5)
+
+        _while_git_removes(monkeypatch, meanwhile)
+        application.worktrees.remove(thread_id, disposition="clean", force=True)
+
+        # The Turn worked where its files last, not in the folder on its way out.
+        assert (workspace / "completed.txt").is_file()
+        assert application.threads.read(thread_id).workspace_path == str(workspace)
+    finally:
+        application.close()
+
+
+def test_a_worktree_something_works_in_is_not_removed(
+    tmp_path: Path, monkeypatch
+) -> None:
+    workspace = tmp_path / "repository"
+    _repository(workspace)
+    (workspace / "tests").mkdir()
+    (workspace / "tests" / "test_ok.py").write_text("def test_ok(): pass\n")
+    application, thread_id = _application(tmp_path, workspace)
+    try:
+        folder = Path(application.worktrees.create(thread_id).path)
+
+        def refused(target: str = thread_id) -> None:
+            with pytest.raises(ConflictError, match="in use") as error:
+                application.worktrees.remove(target, disposition="clean", force=True)
+            assert "terminal, the CLI, a test run" in error.value.user_message
+
+        # A terminal and the CLI hold the Session like this.
+        with application.session_store.acquire_activity_lease(thread_id):
+            refused()
+
+        now = datetime.now(timezone.utc)
+        turn = Turn(
+            thread_id=thread_id,
+            ordinal=1,
+            prompt="verify",
+            status=TurnStatus.COMPLETED,
+            stop_reason="completed",
+            started_at=now,
+            completed_at=now,
+        )
+        with application.database.transaction() as connection:
+            TurnRepository(connection).add(turn)
+        verify = test_service.run_verification
+
+        def verification(*args, **kwargs):
+            refused()
+            return verify(*args, **kwargs)
+
+        monkeypatch.setattr(test_service, "run_verification", verification)
+        assert application.tests.run(thread_id, turn.id, "pytest").exit_code == 0
+
+        # A fork that is being filled from it needs it as well.
+        copy = application.worktrees._copy_uncommitted
+
+        def copying(source, target):
+            assert source == folder
+            refused()
+            copy(source, target)
+
+        monkeypatch.setattr(application.worktrees, "_copy_uncommitted", copying)
+        fork = application.threads.fork(thread_id)
+        forked = Path(application.worktrees.create(fork.id).path)
+        assert (forked / "tests" / "test_ok.py").is_file()
+    finally:
+        application.close()
+
+
+def test_a_failing_git_leaves_the_session_in_a_folder_that_is_there(
+    tmp_path: Path, monkeypatch
+) -> None:
+    workspace = tmp_path / "repository"
+    _repository(workspace)
+    application, thread_id = _application(tmp_path, workspace)
+    try:
+        folder = Path(application.worktrees.create(thread_id).path)
+        (folder / "unsaved.txt").write_text("work", encoding="utf-8")
+
+        # Git refuses before it deletes anything: the Session stays.
+        _git(workspace, "worktree", "lock", str(folder))
+        with pytest.raises(GitUnavailableError, match="locked"):
+            application.worktrees.remove(thread_id, disposition="clean", force=True)
+        thread = application.threads.read(thread_id)
+        assert thread.workspace_path == thread.worktree_path == str(folder)
+        assert (folder / "unsaved.txt").is_file()
+        _git(workspace, "worktree", "unlock", str(folder))
+
+        # Git gives up half way: what is left is no folder to work in.
+        def fails(remove) -> None:
+            remove()
+            folder.mkdir()
+            (folder / "stuck.txt").write_text("in the way", encoding="utf-8")
+            raise GitUnavailableError(
+                "failed to delete: Permission denied", details={"exitCode": 255}
+            )
+
+        _while_git_removes(monkeypatch, fails)
+        with pytest.raises(GitUnavailableError) as failed:
+            application.worktrees.remove(thread_id, disposition="clean", force=True)
+        assert str(folder) in failed.value.user_message
+        thread = application.threads.read(thread_id)
+        assert (thread.workspace_path, thread.worktree_path) == (str(workspace), None)
+    finally:
+        application.close()
+
+
+def test_a_fork_starts_with_its_parents_uncommitted_files(tmp_path: Path) -> None:
+    workspace = tmp_path / "repository"
+    _repository(workspace)
+    (workspace / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    (workspace / "folder").mkdir()
+    (workspace / "folder" / "old.txt").write_text("old\n", encoding="utf-8")
+    _git(workspace, "add", ".")
+    _git(workspace, "commit", "-q", "-m", "more")
+    (workspace / "tracked.txt").write_text("changed\n", encoding="utf-8")
+    (workspace / "secondary.txt").unlink()
+    shutil.rmtree(workspace / "folder")
+    (workspace / "folder").write_text("a file now\n", encoding="utf-8")
+    (workspace / "new dir").mkdir()
+    (workspace / "new dir" / "caf\u00e9.txt").write_text("new\n", encoding="utf-8")
+    (workspace / "link").symlink_to(tmp_path)
+    (workspace / "debug.log").write_text("ignored\n", encoding="utf-8")
+    _repository(workspace / "nested")
+    application, thread_id = _application(tmp_path, workspace)
+    try:
+        first = application.threads.fork(thread_id)
+        copy = Path(application.worktrees.create(first.id).path)
+        assert (copy / "tracked.txt").read_text(encoding="utf-8") == "changed\n"
+        assert not (copy / "secondary.txt").exists()
+        assert (copy / "folder").read_text(encoding="utf-8") == "a file now\n"
+        assert (copy / "new dir" / "caf\u00e9.txt").is_file()
+        assert (copy / "link").is_symlink()
+        assert not (copy / "debug.log").exists()
+        assert not (copy / "nested").exists()
+
+        # A fork of that fork continues from what it did, committed or not.
+        _git(copy, "add", "tracked.txt")
+        _git(copy, "commit", "-q", "-m", "in the fork")
+        (copy / "later.txt").write_text("later\n", encoding="utf-8")
+        second = application.threads.fork(first.id)
+        again = Path(application.worktrees.create(second.id).path)
+        assert _git(again, "log", "-1", "--format=%s").strip() == "in the fork"
+        assert (again / "later.txt").is_file()
+        assert not (workspace / "later.txt").exists()
+    finally:
+        application.close()
+
+
+def test_a_worktree_that_cannot_be_filled_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "repository"
+    _repository(workspace)
+    (workspace / "new.txt").write_text("new\n", encoding="utf-8")
+    application, thread_id = _application(tmp_path, workspace)
+
+    def full(*_args: object, **_kwargs: object) -> None:
+        raise OSError("no space left on device")
+
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(shutil, "copy2", full)
+            with pytest.raises(ConflictError, match="no space left"):
+                application.worktrees.create(thread_id)
+        assert application.threads.read(thread_id).worktree_path is None
+        assert "deepcode/" not in _git(workspace, "branch", "--list")
+        created = application.worktrees.create(thread_id)
+        assert (Path(created.path) / "new.txt").is_file()
     finally:
         application.close()
 
@@ -521,6 +797,43 @@ def test_allowlisted_test_run_creates_durable_test_result_item(tmp_path: Path) -
         snapshot = application.turns.read(turn.id)
         assert snapshot.items[-1].id == result.item.id
         assert application.events.replay(thread_id)[-1].item_id == result.item.id
+    finally:
+        application.close()
+
+
+def test_a_second_test_run_in_the_folder_waits_for_the_first(
+    tmp_path: Path, monkeypatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "tests").mkdir()
+    (workspace / "tests" / "test_ok.py").write_text(
+        "def test_ok():\n    pass\n", encoding="utf-8"
+    )
+    application, thread_id = _application(tmp_path, workspace)
+    now = datetime.now(timezone.utc)
+    with application.database.transaction() as connection:
+        turn = Turn(
+            thread_id=thread_id,
+            ordinal=TurnRepository(connection).next_ordinal(thread_id),
+            prompt="verify",
+            status=TurnStatus.COMPLETED,
+            stop_reason="completed",
+            started_at=now,
+            completed_at=now,
+        )
+        TurnRepository(connection).add(turn)
+    original = test_service.run_verification
+
+    def overlapping(*args, **kwargs):
+        with pytest.raises(ConflictError, match="already running"):
+            application.tests.run(thread_id, turn.id, "pytest")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(test_service, "run_verification", overlapping)
+    try:
+        for _ in range(2):  # the folder is free again after a run
+            assert application.tests.run(thread_id, turn.id, "pytest").exit_code == 0
     finally:
         application.close()
 

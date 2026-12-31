@@ -1,0 +1,184 @@
+.lead {
+  max-width: 62ch;
+  margin: 2px 0 14px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.stage {
+  display: flex;
+  min-height: 176px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 34px;
+  padding: 20px 28px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--surface-canvas), #2aa6d6 7%),
+    color-mix(in oklab, var(--surface-canvas), #0c4f86 26%)
+  );
+}
+
+.actor {
+  display: grid;
+  place-items: center;
+}
+
+.states {
+  display: flex;
+  flex: 1 1 220px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.states button {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--surface-raised) 70%, transparent);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.states button[aria-pressed="true"] {
+  background: var(--text-primary);
+  color: var(--text-inverse);
+}
+
+.pets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  align-items: start;
+  gap: 14px 12px;
+  padding: 16px 0;
+}
+
+.pets > button,
+.own > button:first-child {
+  display: grid;
+  width: 100%;
+  gap: 7px;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+}
+
+.pets button > span {
+  display: grid;
+  height: 84px;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.pets button > span > * {
+  width: 62px;
+  height: 58px;
+}
+
+.pets button:hover > span {
+  border-color: var(--border-emphasis);
+}
+
+.pets button[aria-pressed="true"] {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.pets button[aria-pressed="true"] > span {
+  border-color: var(--text-primary);
+  box-shadow: 0 0 0 1px var(--text-primary);
+}
+
+.own {
+  position: relative;
+  text-align: center;
+}
+
+.own small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  background: var(--surface-raised);
+  color: var(--text-tertiary);
+  opacity: 0;
+}
+
+.own:is(:hover, :focus-within) .remove {
+  opacity: 1;
+}
+
+.remove:hover {
+  color: var(--danger);
+}
+
+@media (hover: none) {
+  .remove {
+    opacity: 1;
+  }
+}
+
+.make {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.make button,
+.file {
+  position: relative;
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: var(--text-sm);
+}
+
+.make button:hover,
+.file:hover {
+  background: var(--surface-hover);
+}
+
+.file[data-busy] {
+  opacity: 0.6;
+}
+
+.file:focus-within {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+.file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 0;
+}
+
+.pets button > span > svg:global(.lucide) {
+  width: 26px;
+  color: var(--text-tertiary);
+}

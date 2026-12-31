@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   PluginCatalogResult,
   PluginInfo,
+  PluginMarketResult,
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
 
@@ -80,13 +81,15 @@ export function usePluginCatalog(runtime: ClientRuntime) {
       try {
         const result = await operation();
         if (generation.current === requestGeneration) replace(result);
+        return result;
       } catch (error: unknown) {
-        if (generation.current !== requestGeneration) return;
+        if (generation.current !== requestGeneration) return null;
         setState((current) => ({
           ...current,
           loading: false,
           error: message(error),
         }));
+        return null;
       }
     },
     [replace],
@@ -95,6 +98,12 @@ export function usePluginCatalog(runtime: ClientRuntime) {
   const add = useCallback(
     (path: string) =>
       mutate(() => runtime.request("plugins/add", { path })),
+    [mutate, runtime],
+  );
+  /** Installs what a preview showed; the new list, or null if it failed. */
+  const install = useCallback(
+    (previewId: string) =>
+      mutate(() => runtime.request("plugins/install", { previewId })),
     [mutate, runtime],
   );
   const setEnabled = useCallback(
@@ -133,7 +142,51 @@ export function usePluginCatalog(runtime: ClientRuntime) {
     select: setSelectedId,
     refresh: load,
     add,
+    install,
     setEnabled,
     remove,
   };
+}
+
+/**
+ * What the catalogs offer. `installed` changes when a plugin comes or goes, so
+ * the list says again which are installed; null while that is not known yet.
+ */
+export function usePluginMarket(runtime: ClientRuntime, installed: string | null) {
+  const [state, setState] = useState<
+    PluginMarketResult & { loading: boolean; error: string | null }
+  >({ catalogs: [], entries: [], loading: true, error: null });
+  const generation = useRef(0);
+
+  const run = useCallback(async (operation: () => Promise<PluginMarketResult>) => {
+    const requestGeneration = ++generation.current;
+    setState((current) => ({ ...current, loading: true, error: null }));
+    try {
+      const market = await operation();
+      if (generation.current !== requestGeneration) return;
+      setState({ ...market, loading: false, error: null });
+    } catch (error: unknown) {
+      if (generation.current !== requestGeneration) return;
+      setState((current) => ({ ...current, loading: false, error: message(error) }));
+    }
+  }, []);
+
+  const load = useCallback(
+    (refresh = false) => run(() => runtime.request("plugins/catalog", { refresh })),
+    [run, runtime],
+  );
+  const removeCatalog = useCallback(
+    (catalogId: string) =>
+      run(() => runtime.request("plugins/catalog/remove", { catalogId })),
+    [run, runtime],
+  );
+
+  useEffect(() => {
+    if (installed !== null) void load();
+    return () => {
+      generation.current += 1;
+    };
+  }, [installed, load]);
+
+  return { ...state, load, removeCatalog };
 }

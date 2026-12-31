@@ -289,7 +289,8 @@ Pending approvals wait for you.
   Reuse [Skills and memory](docs/guide/skills-and-memory.md) across tasks.
   Eight bundled Skills include a Skill creator.
 - **Tools and agents.** Connect [MCP servers](docs/integrations/MCP.md),
-  install [local plugins](docs/LOCAL_PLUGINS.md) and use [agent presets](docs/guide/configuration.md#agent-presets)
+  install [plugins](docs/LOCAL_PLUGINS.md), including those made for Claude Code
+  and Codex, and use [agent presets](docs/guide/configuration.md#agent-presets)
   to limit tools. Sub-agents can work in separate Git worktrees.
 - **Models and input.** Choose from 14 [provider templates](docs/guide/models.md),
   a custom endpoint or a local model. Adjust reasoning per session or

@@ -104,7 +104,9 @@ export function PermissionCard({
           <select
             id={id}
             value={accessPreset ?? ""}
-            disabled={busy || !settings}
+            // Not while busy: a disabled control loses the keyboard focus.
+            disabled={!settings}
+            aria-busy={busy}
             onChange={(event) =>
               void choose(
                 (event.target.value as ExecutionAccessPreset | "") || null,
@@ -114,11 +116,13 @@ export function PermissionCard({
             <option value="">
               {scope === "project"
                 ? t("settings.permissions.inherit", "Inherit user default")
-                : t(
-                    "settings.permissions.fallback",
-                    "Default · {{label}}",
-                    { label: defaultAccessLabel },
-                  )}
+                : settings?.userAccessPreset || source?.startsWith("project")
+                  ? t("settings.permissions.fallbackPlain", "Default")
+                  : t(
+                      "settings.permissions.fallback",
+                      "Default · {{label}}",
+                      { label: defaultAccessLabel },
+                    )}
             </option>
             {ACCESS_PRESET_OPTIONS.map((option) => {
               // A project's settings file comes with its repository, so it

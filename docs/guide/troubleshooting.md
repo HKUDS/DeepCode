@@ -84,7 +84,7 @@ deepcode web
 ```
 
 Use the link within 60 seconds. Each link works once; the resulting browser
-session lasts up to 12 hours. Restarting the service also requires a fresh link.
+session lasts while a page is open and 12 hours after that. Restarting the service also requires a fresh link.
 You do not need a DeepCode account.
 
 If the service is stopped, start it and try again:

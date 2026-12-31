@@ -3,6 +3,7 @@ import type {
   MethodParams,
   MethodResults,
 } from "../generated/app-server";
+import { serviceText } from "../app/serviceText";
 import type {
   AnyRpcNotification,
   BridgeError,
@@ -33,7 +34,7 @@ export class BrowserRuntimeError extends Error implements BridgeError {
     readonly retryable = false,
     readonly data?: unknown,
   ) {
-    super(message);
+    super(serviceText(message));
   }
 }
 
@@ -82,6 +83,7 @@ export class BrowserRuntime implements ClientRuntime {
       history.replaceState(null, "", location.pathname + location.search);
     window.addEventListener("online", this.wake);
     document.addEventListener("visibilitychange", this.wake);
+    window.addEventListener("storage", this.stored);
   }
 
   private wake = () => {
@@ -93,6 +95,11 @@ export class BrowserRuntime implements ClientRuntime {
       this.reconnectAttempt = 0;
       void this.connect().catch(() => this.scheduleReconnect());
     }
+  };
+
+  /** Another tab opened a fresh access link: this one may go on too. */
+  private stored = (event: StorageEvent) => {
+    if (event.key === SESSION_KEY && event.newValue) this.wake();
   };
 
   private emitStatus(
@@ -176,18 +183,26 @@ export class BrowserRuntime implements ClientRuntime {
 
   private async open(): Promise<void> {
     this.emitStatus("starting", "Connecting to the local service…");
+    // Another tab may have opened a fresh access link meanwhile.
+    this.session = storedSession() ?? this.session;
     if (this.ticket) {
-      const ticket = this.ticket;
-      this.ticket = null;
-      const response = await this.http("/auth/exchange", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ticket }),
-      });
-      this.remember((await response.json()).session ?? null);
-    } else {
-      // Another tab may have opened a fresh access link meanwhile.
-      this.session = storedSession() ?? this.session;
+      try {
+        const response = await this.http("/auth/exchange", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ticket: this.ticket }),
+        });
+        this.remember((await response.json()).session ?? null);
+        this.ticket = null;
+      } catch (error) {
+        // A link works once. A used one takes no access away: the service
+        // says next whether the session this browser holds is still good.
+        // Without that answer the link is kept for the next try.
+        const used =
+          error instanceof BrowserRuntimeError && error.code === "AUTH_REQUIRED";
+        if (used) this.ticket = null;
+        if (!used || !this.session) throw error;
+      }
     }
     await this.http("/api/session");
     if (this.stopped) return;
@@ -536,6 +551,7 @@ export class BrowserRuntime implements ClientRuntime {
   private async upload(
     threadId: string | undefined,
     multiple: boolean,
+    onUpload?: (names: string[]) => void,
   ): Promise<string[]> {
     if (!threadId)
       throw new BrowserRuntimeError(
@@ -543,25 +559,42 @@ export class BrowserRuntime implements ClientRuntime {
         "Select a trusted workspace before uploading files",
       );
     const files = await this.chooseFiles(multiple);
+    onUpload?.(files.map((file) => file.name));
+    return this.uploadFiles(threadId, files);
+  }
+  async uploadFiles(threadId: string, files: File[]): Promise<string[]> {
     if (files.length > 8 || files.some((file) => file.size > 10 * 1024 * 1024))
       throw new BrowserRuntimeError(
         "UPLOAD_TOO_LARGE",
         "Choose up to 8 files, each at most 10 MiB",
       );
     const paths: string[] = [];
-    for (const file of files) {
-      const query = new URLSearchParams({ threadId, name: file.name });
-      const response = await this.http(`/api/uploads?${query}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/octet-stream" },
-        body: file,
-      });
-      paths.push((await response.json()).path);
+    try {
+      for (const file of files) {
+        const query = new URLSearchParams({ threadId, name: file.name });
+        const response = await this.http(`/api/uploads?${query}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: file,
+        });
+        paths.push((await response.json()).path);
+      }
+    } catch (error) {
+      for (const path of paths)
+        void this.discardUpload(threadId, path).catch(() => {});
+      throw error;
     }
     return paths;
   }
-  async pickContextFiles(threadId?: string): Promise<string[]> {
-    return this.upload(threadId, true);
+  async discardUpload(threadId: string, path: string): Promise<void> {
+    const query = new URLSearchParams({ threadId, path });
+    await this.http(`/api/uploads?${query}`, { method: "DELETE" });
+  }
+  async pickContextFiles(
+    threadId?: string,
+    onUpload?: (names: string[]) => void,
+  ): Promise<string[]> {
+    return this.upload(threadId, true, onUpload);
   }
   async pickFile(threadId?: string): Promise<string | null> {
     return (await this.upload(threadId, false))[0] ?? null;
@@ -604,25 +637,12 @@ export class BrowserRuntime implements ClientRuntime {
       "Update the service installation on its host machine",
     );
   }
-  async logout(): Promise<void> {
-    try {
-      await this.http("/auth/logout", { method: "POST" });
-    } finally {
-      // Signing out forgets the session even if the service was unreachable.
-      this.remember(null);
-    }
-    this.dispose();
-    this.emitStatus(
-      "stopped",
-      "Run deepcode web in your terminal to open a new browser access link. No DeepCode account is needed.",
-      "AUTH_REQUIRED",
-    );
-  }
   dispose(): void {
     this.stopped = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.socket?.close();
     window.removeEventListener("online", this.wake);
     document.removeEventListener("visibilitychange", this.wake);
+    window.removeEventListener("storage", this.stored);
   }
 }

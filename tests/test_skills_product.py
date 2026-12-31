@@ -189,6 +189,8 @@ def test_structured_and_text_selection_share_snapshot_and_preserve_order(
     finally:
         runtime.end_turn(explicit_token)
 
+    assert runtime.catalog().text_mentions("请用$alpha，再看看") == (alpha,)
+    assert runtime.catalog().text_mentions("cost$alpha $$alpha") == ()
     mentioned, mentioned_token = runtime.begin_turn("Use $alpha")
     try:
         assert mentioned.snapshot.records == (alpha,)
@@ -812,6 +814,7 @@ def test_bundled_core_skills_load_with_resources_and_fixed_provenance(
     expected = {
         "frontend-design",
         "mcp-builder",
+        "pet-maker",
         "review-agent",
         "security-best-practices",
         "security-ownership-map",
@@ -866,7 +869,10 @@ def test_bundled_core_skills_load_with_resources_and_fixed_provenance(
     manifest = bundled_root / "UPSTREAM_SOURCES.json"
     sources = json.loads(manifest.read_text(encoding="utf-8"))["skills"]
     assert set(sources) == expected
-    assert all(len(source["revision"]) == 40 for source in sources.values())
+    # Brought from elsewhere: pinned. DeepCode's own live in this repository.
+    own = {name for name, source in sources.items() if "revision" not in source}
+    assert own == {"pet-maker"}
+    assert all(len(sources[name]["revision"]) == 40 for name in expected - own)
     for name in sorted(expected):
         strict = read_skill_candidate(
             root=bundled_root,
@@ -1052,11 +1058,17 @@ def test_local_manager_import_policy_delete_and_symlink_rejection(
     assert enabled.get(imported.id).status is SkillStatus.ACTIVE
     manager.delete(imported.id)
     assert manager.catalog(force=True).get(imported.id) is None
+    assert not list(workspace.rglob("*.lock"))
 
     unsafe = _write_skill(source, "unsafe")
     (unsafe / "secret-link").symlink_to(tmp_path / "outside")
     with pytest.raises(SkillValidationError, match="symlinks"):
         manager.import_directory(unsafe, target_scope=SkillScope.PROJECT)
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(SkillValidationError, match="^This folder has no SKILL.md$"):
+        manager.import_directory(empty, target_scope=SkillScope.PROJECT)
 
     source_alias = tmp_path / "source-alias"
     source_alias.symlink_to(source / "managed")

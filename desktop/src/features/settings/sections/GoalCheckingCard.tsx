@@ -46,7 +46,11 @@ export function GoalCheckingCard({
   onUpdate,
 }: GoalCheckingCardProps) {
   const { t } = useTranslation();
-  const current = settings?.goal?.completionVerifier ?? "off";
+  const inProject = scope === "project";
+  const own = inProject
+    ? settings?.projectCompletionVerifier
+    : settings?.userCompletionVerifier;
+  const current = own ?? settings?.userCompletionVerifier ?? "off";
   const selected = OPTIONS.find((option) => option.value === current) ?? OPTIONS[0];
   return (
     <SettingRow
@@ -56,15 +60,19 @@ export function GoalCheckingCard({
       {(id) => (
         <select
           id={id}
-          value={current}
-          disabled={busy || !settings}
-          onChange={(event) =>
-            void onUpdate(
-              { goal: { completionVerifier: event.target.value as Verifier } },
-              scope,
-            )
-          }
+          value={own ?? (inProject ? "" : current)}
+          disabled={!settings}
+          aria-busy={busy}
+          onChange={(event) => {
+            const completionVerifier = (event.target.value as Verifier | "") || null;
+            void onUpdate({ goal: { completionVerifier } }, scope);
+          }}
         >
+          {inProject ? (
+            <option value="">
+              {t("settings.permissions.inherit", "Inherit user default")}
+            </option>
+          ) : null}
           {OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>
               {t(`settings.goalChecking.${option.value}`, option.label)}

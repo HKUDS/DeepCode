@@ -1,5 +1,5 @@
 import type { Item, Turn } from "../../generated/app-server";
-import { wasStopped } from "../execution/itemPresentation";
+import { isWarning, wasStopped } from "../execution/itemPresentation";
 
 export interface TimelineItemEntry {
   type: "item";
@@ -63,6 +63,19 @@ export function goalPrompt(item: Item): GoalPrompt | null {
   }
   if (source !== "goal_continuation") return null;
   return client === "internal" ? "automatic" : "requested";
+}
+
+/** The latest Turn that began with a message of the user's own. */
+export function lastMessageTurn(
+  turns: readonly Turn[],
+  items: readonly Item[],
+): Turn | undefined {
+  const goals = new Set(
+    items.filter((item) => goalPrompt(item)).map((item) => item.turnId),
+  );
+  return [...turns]
+    .sort((left, right) => right.ordinal - left.ordinal)
+    .find((turn) => turn.prompt && !goals.has(turn.id));
 }
 
 /** How the backend described a tool call (`ToolActivity` in core/events/protocol.py). */
@@ -178,7 +191,8 @@ export function summarizeWork(items: readonly Item[]): WorkSummary {
   let end = Number.NEGATIVE_INFINITY;
   for (const item of items) {
     const tally = workTally(item);
-    if (tally) {
+    // A declined step was asked for, not done.
+    if (tally && item.status !== "declined") {
       counts.set(tally, (counts.get(tally) ?? 0) + 1);
       if (item.status === "failed" && !wasStopped(item)) failed += 1;
     }
@@ -200,6 +214,23 @@ export function summarizeWork(items: readonly Item[]): WorkSummary {
         ? Math.max(0, Math.round((end - start) / 1000))
         : null,
   };
+}
+
+/**
+ * A model's failure is recorded as its answer and as the Turn's error. The
+ * error is what it is, so the answer is left out.
+ */
+function withoutRepeatedErrors(items: Item[]): Item[] {
+  const errors = new Set(
+    items
+      .filter((item) => item.kind === "error" && !isWarning(item))
+      .map((item) => item.payload.message ?? item.summary),
+  );
+  return items.filter(
+    (item) =>
+      item.kind !== "assistant_message" ||
+      !errors.has(item.payload.text ?? item.summary),
+  );
 }
 
 export function buildConversationTurns(
@@ -256,7 +287,7 @@ export function buildConversationTurns(
       id: group.id,
       turn: group.turn,
       userMessages: group.userMessages,
-      timeline: compactTimeline(group.timelineItems),
+      timeline: compactTimeline(withoutRepeatedErrors(group.timelineItems)),
       completion: group.completion,
     }));
 }

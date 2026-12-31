@@ -406,7 +406,8 @@ def test_project_remove_after_session_write_discards_only_new_automation_session
         created_session_id = session.session_id
         assert session.metadata["kind"] == "automation"
         assert session.metadata["automation_id"]
-        application.projects.remove(project.id)
+        with application.database.transaction() as connection:
+            connection.execute("DELETE FROM projects WHERE id = ?", (project.id,))
         return session
 
     monkeypatch.setattr(
@@ -887,7 +888,7 @@ def test_interval_automation_coalesces_missed_runs_and_skips_when_busy(
         second_runs = application.automations.run_due(first_due + timedelta(seconds=61))
         assert len(second_runs) == 1
         assert second_runs[0].status is AutomationRunStatus.SKIPPED
-        assert "still active" in second_runs[0].detail
+        assert second_runs[0].detail == "The run before it is not finished"
         refreshed = application.automations.read(created.automation.id)
         assert refreshed.next_run_at == first_due + timedelta(seconds=120)
 

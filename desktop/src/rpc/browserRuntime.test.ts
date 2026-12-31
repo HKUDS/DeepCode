@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BrowserRuntime } from "./browserRuntime";
+import type { SidecarStatus } from "./contracts";
 
 const handshake = {
   protocolVersion: "1.0",
@@ -133,8 +134,6 @@ describe("BrowserRuntime connection and retry contract", () => {
       "deepcode.rpc",
       "deepcode.session.session-1",
     ]);
-    await runtime.logout();
-    expect(localStorage.getItem(SESSION_KEY)).toBeNull();
   });
 
   it("reconnects and retries a lost read with bounded attempts", async () => {
@@ -257,11 +256,45 @@ describe("BrowserRuntime connection and retry contract", () => {
     expect(requests).toEqual([]);
   });
 
-  it("clears the authorization error when another tab stores a valid session", async () => {
+  it("keeps an access link until the service has answered for it", async () => {
+    runtime.dispose();
+    history.replaceState(null, "", "/#ticket=one-time");
+    runtime = new BrowserRuntime({ chooseDirectory: async () => null, reconnectDelays: [1] });
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    expect((await runtime.status()).errorCode).toBe("CONNECTION_LOST");
+    await vi.advanceTimersByTimeAsync(10);
+    expect((await runtime.status()).phase).toBe("ready");
+    expect(localStorage.getItem(SESSION_KEY)).toBe("session-1");
+    await runtime.restart();
+    expect(
+      vi.mocked(fetch).mock.calls.filter(([path]) => path === "/auth/exchange"),
+    ).toHaveLength(2);
+  });
+
+  it("goes on with the session it has when an access link was used before", async () => {
+    runtime.dispose();
+    localStorage.setItem(SESSION_KEY, "still-good");
+    history.replaceState(null, "", "/#ticket=used");
+    runtime = new BrowserRuntime({ chooseDirectory: async () => null });
+    vi.mocked(fetch).mockResolvedValueOnce(new Response("used", { status: 401 }));
+    expect((await runtime.status()).phase).toBe("ready");
+    expect(sockets.at(-1)?.protocols).toContain("deepcode.session.still-good");
+  });
+
+  it("goes on by itself when another tab stores a valid session", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response("expired", { status: 401 }));
     expect((await runtime.status()).errorCode).toBe("AUTH_REQUIRED");
     localStorage.setItem(SESSION_KEY, "from-another-tab");
-    expect(await runtime.restart()).toMatchObject({ phase: "ready", errorCode: null, message: null });
+    const statuses: SidecarStatus[] = [];
+    await runtime.onStatus((status) => statuses.push(status));
+    const stored = (key: string, newValue: string | null) =>
+      window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
+    stored("something.else", "x");
+    stored(SESSION_KEY, null);
+    expect(statuses).toEqual([]);
+    stored(SESSION_KEY, "from-another-tab");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses.at(-1)).toMatchObject({ phase: "ready", errorCode: null, message: null });
     expect(sockets.at(-1)?.protocols).toContain(
       "deepcode.session.from-another-tab",
     );
@@ -272,12 +305,6 @@ describe("BrowserRuntime connection and retry contract", () => {
     expect(await runtime.status()).toMatchObject({ phase: "stopped", errorCode: "CONNECTION_LOST" });
     await vi.advanceTimersByTimeAsync(10);
     expect(await runtime.status()).toMatchObject({ phase: "ready", errorCode: null });
-  });
-
-  it("reports sign-out as browser authorization rather than a stopped service", async () => {
-    await runtime.status();
-    await runtime.logout();
-    expect(await runtime.status()).toMatchObject({ phase: "stopped", errorCode: "AUTH_REQUIRED" });
   });
 
   it("rejects an incompatible frontend build", async () => {
@@ -343,4 +370,23 @@ describe("BrowserRuntime connection and retry contract", () => {
       requests.filter((frame) => frame.method === "terminal/create"),
     ).toHaveLength(1);
   });
+});
+
+it("takes back the copies of an upload that fails halfway", async () => {
+  const calls: string[] = [];
+  vi.mocked(fetch).mockImplementation(async (path, init) => {
+    if (!String(path).startsWith("/api/uploads"))
+      return new Response(JSON.stringify({ authenticated: true }));
+    calls.push(`${init?.method} ${path}`);
+    return String(path).includes("b.md")
+      ? new Response("{}", { status: 413 })
+      : new Response(JSON.stringify({ path: "/work/a.md" }));
+  });
+  const files = [new File(["a"], "a.md"), new File(["b"], "b.md")];
+  await expect(runtime.uploadFiles("thread", files)).rejects.toThrow();
+  expect(calls).toEqual([
+    "POST /api/uploads?threadId=thread&name=a.md",
+    "POST /api/uploads?threadId=thread&name=b.md",
+    "DELETE /api/uploads?threadId=thread&path=%2Fwork%2Fa.md",
+  ]);
 });

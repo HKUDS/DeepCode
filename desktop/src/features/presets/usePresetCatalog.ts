@@ -5,7 +5,6 @@ import type { ClientRuntime } from "../../rpc/contracts";
 
 export interface PresetCatalogState {
   entries: AgentPresetEntry[];
-  current: string | null;
   busy: boolean;
   error: string | null;
 }
@@ -15,11 +14,11 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
-/** Roster + current selection for the agent-preset picker.
+/** Roster for the agent-preset picker, and the way to choose from it.
  *
  * The roster is workspace-scoped (project roots override user and shipped
- * ones), so it reloads per project; the current selection is read from the
- * canonical session, so it reloads per thread. Selection errors — most
+ * ones), so it reloads per project; what is chosen comes with the Session
+ * itself (`agentPreset`), whichever window chose it. Selection errors — most
  * notably the server's "locked once the conversation has started" refusal —
  * surface on `error` for the control's tooltip rather than a dialog.
  *
@@ -35,10 +34,6 @@ export function usePresetCatalog(
   const [roster, setRoster] = useState<{
     projectId: string;
     entries: AgentPresetEntry[];
-  } | null>(null);
-  const [selection, setSelection] = useState<{
-    threadId: string;
-    current: string | null;
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{
@@ -63,33 +58,16 @@ export function usePresetCatalog(
     };
   }, [projectId, runtime]);
 
-  useEffect(() => {
-    if (!threadId) return;
-    let stale = false;
-    runtime
-      .request("preset/current", { threadId })
-      .then((result) => {
-        if (!stale) setSelection({ threadId, current: result.agentPreset });
-      })
-      .catch(() => {
-        if (!stale) setSelection({ threadId, current: null });
-      });
-    return () => {
-      stale = true;
-    };
-  }, [threadId, runtime]);
-
   const select = useCallback(
     async (presetId: string | null) => {
       if (!threadId) return;
       setBusy(true);
       setFailure(null);
       try {
-        const result = await runtime.request("preset/select", {
+        await runtime.request("preset/select", {
           threadId,
           agentPreset: presetId,
         });
-        setSelection({ threadId, current: result.agentPreset });
       } catch (cause) {
         setFailure({ threadId, message: errorMessage(cause) });
       } finally {
@@ -101,7 +79,6 @@ export function usePresetCatalog(
 
   return {
     entries: roster?.projectId === projectId ? roster.entries : [],
-    current: selection?.threadId === threadId ? selection.current : null,
     busy,
     error: failure?.threadId === threadId ? failure.message : null,
     select,

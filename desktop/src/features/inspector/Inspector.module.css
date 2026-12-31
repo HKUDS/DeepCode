@@ -78,8 +78,15 @@
 
 .panel {
   position: relative;
+  display: flex;
   min-height: 0;
+  flex-direction: column;
   overflow: hidden;
+}
+
+/* Each view is 100% high, and gives way when a message stands above it. */
+.panel > * {
+  min-height: 0;
 }
 
 .content {
@@ -112,13 +119,16 @@
   overflow-wrap: anywhere;
 }
 
-.error {
-  position: absolute;
-  z-index: 3;
-  top: 8px;
-  right: 10px;
-  left: 10px;
-  margin: 0;
+.error,
+.conflict {
+  /* Above the terminal's start view, which covers the whole panel. */
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 10px;
   padding: 8px 10px;
   border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--border-subtle));
   border-radius: var(--radius-sm);
@@ -126,6 +136,39 @@
   color: var(--danger);
   font-size: var(--text-2xs);
   line-height: 1.5;
+}
+
+.error span,
+.conflict span {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.error button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  color: inherit;
+}
+
+.conflict button {
+  min-height: 28px;
+  flex: 0 0 auto;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+}
+
+.error button:hover,
+.conflict button:hover:not(:disabled) {
+  background: var(--surface-hover);
 }
 
 .heading {
@@ -469,7 +512,7 @@
   display: grid;
   height: 100%;
   min-height: 0;
-  grid-template-rows: minmax(44px, auto) minmax(0, 1fr);
+  grid-template-rows: minmax(44px, auto) auto minmax(0, 1fr);
   background: var(--surface-raised);
 }
 
@@ -630,12 +673,25 @@
   font-weight: var(--weight-regular);
 }
 
+.testList small {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
 .testList code {
   overflow: hidden;
   color: var(--text-tertiary);
   font: var(--text-xs) var(--font-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.testList span {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--text-secondary);
 }
 
 .note {

@@ -5,11 +5,14 @@ import i18n, { type TFunction } from "i18next";
 
 import type {
   Automation,
+  AutomationRun,
   AutomationRunStatus,
   AutomationScheduleKind,
   Project,
   Thread,
 } from "../../generated/app-server";
+import { serviceText } from "../../app/serviceText";
+import { changedFields, confirmDiscard, useUnsavedEdits } from "../../app/useUnsavedEdits";
 import { Switch } from "../../components/Switch";
 import { confirmAction } from "../../platform/confirmAction";
 import type { ClientRuntime } from "../../rpc/contracts";
@@ -27,6 +30,7 @@ interface AutomationsPageProps {
   project: Project | null;
   onThreadCreated(thread: Thread): void;
   onOpenThread(threadId: string): void;
+  onDirtyChange(dirty: boolean): void;
 }
 
 interface AutomationDraft {
@@ -58,14 +62,40 @@ const INTERVAL_ERROR_KEYS: Record<string, string> = {
   "Interval must not exceed 366 days.": "automations.interval.tooLong",
 };
 
+/** A form as the service saves it. */
+function savedFields(form: AutomationDraft) {
+  const { intervalSeconds } = automationIntervalSeconds({
+    value: form.intervalValue,
+    unit: form.intervalUnit,
+  });
+  return {
+    name: form.name.trim(),
+    prompt: form.prompt.trim(),
+    scheduleKind: form.scheduleKind,
+    ...(form.scheduleKind === "interval" && intervalSeconds !== null
+      ? { intervalSeconds }
+      : {}),
+    status:
+      form.scheduleKind === "interval" && !form.enabled
+        ? ("paused" as const)
+        : ("enabled" as const),
+  };
+}
+
 export function AutomationsPage({
   runtime,
   project,
   onThreadCreated,
   onOpenThread,
+  onDirtyChange,
 }: AutomationsPageProps) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<AutomationDraft | null>(null);
+  // The form as it was opened: what differs from it is not saved.
+  const [opened, setOpened] = useState<AutomationDraft | null>(null);
+  const dirty =
+    draft !== null && JSON.stringify(draft) !== JSON.stringify(opened);
+  useUnsavedEdits(dirty, onDirtyChange);
   const [expandedRuns, setExpandedRuns] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const automations = useAutomations(
@@ -85,10 +115,15 @@ export function AutomationsPage({
     [automations.inventory?.latestRuns],
   );
 
-  const edit = (automation: Automation) => {
+  const openForm = (form: AutomationDraft) => {
     setFormError(null);
+    setOpened(form);
+    setDraft(form);
+  };
+
+  const edit = (automation: Automation) => {
     const interval = automationIntervalInput(automation.intervalSeconds);
-    setDraft({
+    openForm({
       id: automation.id,
       name: automation.name,
       prompt: automation.prompt,
@@ -115,19 +150,14 @@ export function AutomationsPage({
       }
       intervalSeconds = interval.intervalSeconds;
     }
-    if (draft.id) {
-      const updated = await automations.update({
-        automationId: draft.id,
-        name: draft.name.trim(),
-        prompt: draft.prompt.trim(),
-        scheduleKind: draft.scheduleKind,
-        ...(intervalSeconds !== undefined ? { intervalSeconds } : {}),
-        status:
-          draft.scheduleKind === "interval" && !draft.enabled
-            ? "paused"
-            : "enabled",
-      });
-      if (updated) setDraft(null);
+    if (draft.id && opened) {
+      const changes = changedFields(savedFields(opened), savedFields(draft));
+      if (
+        !Object.keys(changes).length ||
+        (await automations.update({ automationId: draft.id, ...changes }))
+      ) {
+        setDraft(null);
+      }
       return;
     }
     const created = await automations.create({
@@ -155,11 +185,17 @@ export function AutomationsPage({
   const remove = async (automation: Automation) => {
     if (
       !(await confirmAction(
-        t(
-          "automations.removeConfirm",
-          "Remove the automation “{{name}}”? Its Goal Session and its history will be kept.",
-          { name: automation.name },
-        ),
+        latestRuns.get(automation.id)?.status === "blocked"
+          ? t(
+              "automations.removeBlockedConfirm",
+              "Remove the automation “{{name}}”? Its last run is not finished and ends here. Its Goal Session and its history will be kept.",
+              { name: automation.name },
+            )
+          : t(
+              "automations.removeConfirm",
+              "Remove the automation “{{name}}”? Its Goal Session and its history will be kept.",
+              { name: automation.name },
+            ),
         {
           confirmLabel: t("automations.removeAutomation", "Remove automation"),
         },
@@ -174,9 +210,12 @@ export function AutomationsPage({
   };
 
   if (draft) {
+    const leave = async () => {
+      if (!dirty || (await confirmDiscard(t))) setDraft(null);
+    };
     return (
       <section className={styles.page} aria-labelledby="automations-title">
-        <button type="button" className={styles.back} onClick={() => setDraft(null)}>
+        <button type="button" className={styles.back} onClick={() => void leave()}>
           <ChevronLeft size={15} aria-hidden="true" />
           {t("automations.title", "Automations")}
         </button>
@@ -331,10 +370,7 @@ export function AutomationsPage({
             className={styles.primaryButton}
             type="button"
             disabled={!project || !canExecute}
-            onClick={() => {
-              setFormError(null);
-              setDraft({ ...emptyDraft });
-            }}
+            onClick={() => openForm(emptyDraft)}
           >
             {t("automations.newAutomation", "New automation")}
           </button>
@@ -416,6 +452,16 @@ export function AutomationsPage({
                             })
                           : t("automations.notRunYet", "Not run yet")}
                       </span>
+                      {latest?.status === "blocked" || latest?.status === "waiting" ? (
+                        <span>
+                          <button
+                            type="button"
+                            onClick={() => onOpenThread(latest.threadId)}
+                          >
+                            {t("automations.needsYou", "It needs you, go to its Session")}
+                          </button>
+                        </span>
+                      ) : null}
                     </p>
                   </div>
                   <div className={styles.headerActions}>
@@ -451,8 +497,15 @@ export function AutomationsPage({
                       className={styles.iconButton}
                       type="button"
                       aria-label={t("automations.remove", "Remove")}
-                      title={t("automations.remove", "Remove")}
-                      disabled={Boolean(latest && !isTerminal(latest.status))}
+                      title={
+                        atWork(latest)
+                          ? t(
+                              "automations.removeAtWork",
+                              "It is at work. Stop it first, or wait until it is done.",
+                            )
+                          : t("automations.remove", "Remove")
+                      }
+                      disabled={atWork(latest)}
                       onClick={() => void remove(automation)}
                     >
                       <Trash2 size={15} />
@@ -481,7 +534,7 @@ export function AutomationsPage({
                             {runStatusLabel(run.status, t)}
                           </span>
                           <time>{dateLabel(run.scheduledFor)}</time>
-                          <span>{run.detail}</span>
+                          <span>{runDetail(run, t)}</span>
                         </li>
                       ))}
                       {runHistory.length ? null : (
@@ -538,6 +591,18 @@ export function AutomationsPage({
   );
 }
 
+// The service says these in English; the page shows them.
+const RUN_DETAIL_KEYS: Record<string, string> = {
+  "The run before it is not finished": "automations.run.beforeOpen",
+  "Project is not trusted": "automations.run.untrusted",
+  "The automation was removed": "automations.run.removed",
+};
+
+function runDetail({ detail }: AutomationRun, t: TFunction): string {
+  const key = RUN_DETAIL_KEYS[detail];
+  return key ? t(key, detail) : serviceText(detail);
+}
+
 /** A run's state in words. */
 function runStatusLabel(status: AutomationRunStatus, t: TFunction): string {
   return t(`automations.run.${status}`, status);
@@ -564,6 +629,7 @@ function dateLabel(value: string): string {
   });
 }
 
-function isTerminal(status: string): boolean {
-  return ["completed", "failed", "interrupted", "skipped"].includes(status);
+/** A blocked run is open too, but nothing of it runs until someone goes on. */
+function atWork(run: AutomationRun | undefined): boolean {
+  return run !== undefined && ["queued", "running", "waiting"].includes(run.status);
 }

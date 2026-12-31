@@ -5,7 +5,7 @@ import type { GoalOutcome } from "../../generated/app-server";
 import { MarkdownContent } from "../thread/MarkdownContent";
 import { readableCommand, useSessionFolder } from "../thread/sessionFolder";
 import styles from "./GoalOutcomeView.module.css";
-import { formatOutcomeTime, outcomeDecider } from "./goalPresentation";
+import { formatOutcomeTime, outcomeDecider, outcomeReason } from "./goalPresentation";
 
 /**
  * How a Goal ended: who decided it and why, and the work behind it. The
@@ -44,13 +44,17 @@ export function GoalOutcomeView({
         <strong id={headingId}>
           {complete
             ? t("goal.reached.complete", "Goal complete")
-            : t("goal.reached.blocked", "Goal blocked")}
+            : outcome.source === "runtime"
+              ? t("goal.reached.stopped", "Goal stopped")
+              : t("goal.reached.blocked", "Goal blocked")}
         </strong>
         <small>
           {outcomeDecider(outcome.source, t)} · {formatOutcomeTime(outcome.decidedAt)}
         </small>
       </header>
-      {showReason ? <MarkdownContent compact>{outcome.reason}</MarkdownContent> : null}
+      {showReason ? (
+        <MarkdownContent compact>{outcomeReason(outcome, t)}</MarkdownContent>
+      ) : null}
       {activity.size ? (
         <details className={styles.related}>
           <summary>

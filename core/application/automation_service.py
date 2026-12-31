@@ -358,6 +358,8 @@ class AutomationService:
                 updated_at=now,
             )
             ThreadRepository(connection).add(thread)
+            # A project taken off the list comes back with new work in it.
+            ProjectRepository(connection).set_hidden(project.id, False)
             AutomationRevisionRepository(connection).add(revision)
             AutomationRepository(connection).add(automation)
             thread_event = EventRepository(connection).append(
@@ -451,6 +453,13 @@ class AutomationService:
                         raise ProjectNotTrustedError(
                             "project must be trusted before an automation is enabled"
                         )
+                on_schedule = (
+                    next_status is AutomationStatus.ENABLED
+                    and next_kind is AutomationScheduleKind.INTERVAL
+                )
+                if on_schedule:
+                    # A project taken off the list has nothing on a schedule.
+                    ProjectRepository(connection).set_hidden(current.project_id, False)
                 now = utc_now()
                 schedule_changed = (
                     next_kind is not current.schedule_kind
@@ -512,6 +521,8 @@ class AutomationService:
                     payload={"automation": automation_view(updated)},
                 )
             self.broker.publish(event)
+            if on_schedule:
+                self.projects.publish_change()
             self._wake_scheduler()
             return updated
 
@@ -519,6 +530,7 @@ class AutomationService:
         """Retire a definition without deleting its revisions or run history."""
 
         with self._operation_lock:
+            self._end_blocked_run(automation_id)
             with self.database.transaction() as connection:
                 definitions = AutomationRepository(connection)
                 current = definitions.get(automation_id, include_retired=True)
@@ -533,7 +545,8 @@ class AutomationService:
                 )
                 if open_run is not None:
                     raise ConflictError(
-                        "cannot retire an automation while its Goal is open"
+                        "This automation is at work. Stop it first, "
+                        "or wait until it is done."
                     )
                 retired = replace(
                     current,
@@ -561,6 +574,31 @@ class AutomationService:
             self.broker.publish(event)
             self._wake_scheduler()
             return True
+
+    def _end_blocked_run(self, automation_id: str) -> None:
+        """End the Run that waits for a person, together with its Goal."""
+
+        with self.database.read() as connection:
+            run = AutomationRunRepository(connection).open_for_automation(automation_id)
+        if run is None:
+            return
+        with self.goals.settlement_scope(run.thread_id):
+            if run.turn_id is not None:
+                run = self._reconcile_run(run)
+            if (
+                run.status is not AutomationRunStatus.BLOCKED
+                or self.turns.active_for_thread(run.thread_id) is not None
+            ):
+                return
+            goal = self.goals.read(run.thread_id)
+            if goal is not None and goal.id == run.goal_id:
+                self.goals.clear(run.thread_id, expected_goal_id=goal.id)
+            self._transition_run(
+                run,
+                status=AutomationRunStatus.INTERRUPTED,
+                detail="The automation was removed",
+                terminal=True,
+            )
 
     def list_runs(
         self,
@@ -811,9 +849,8 @@ class AutomationService:
                         )
                         is AutomationOverlapDecision.SKIP
                     ):
-                        assert open_run is not None
                         status = AutomationRunStatus.SKIPPED
-                        detail = f"Previous Goal Run {open_run.id} is still active/open"
+                        detail = "The run before it is not finished"
                     else:
                         status = AutomationRunStatus.QUEUED
                         detail = ""
@@ -1368,7 +1405,20 @@ class AutomationService:
                 desired.automation_id,
                 include_retired=True,
             )
-            event = EventRepository(connection).append(
+            events = EventRepository(connection)
+            thread = ThreadRepository(connection).get(desired.thread_id)
+            thread_event = None
+            if thread is not None and (
+                (current.status is AutomationRunStatus.BLOCKED)
+                is not (desired.status is AutomationRunStatus.BLOCKED)
+            ):
+                # Whether its Session needs someone has changed.
+                thread_event = events.append(
+                    thread_id=thread.id,
+                    type="thread.status_changed",
+                    payload={"thread": thread_view(thread)},
+                )
+            event = events.append(
                 thread_id=desired.thread_id,
                 turn_id=desired.turn_id,
                 type="automation.updated",
@@ -1381,6 +1431,8 @@ class AutomationService:
                     "run": automation_run_view(desired),
                 },
             )
+        if thread_event is not None:
+            self.broker.publish(thread_event)
         self.broker.publish(event)
         return desired
 

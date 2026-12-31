@@ -2394,7 +2394,7 @@ class AgentRunner:
         anything (nothing worth replacing).
         """
         if sum(1 for m in messages if m.get("role") != "system") < 4:
-            return None, "No compactable history yet."
+            return None, "This conversation is still too short to compact."
         summary = await self._summarize(spec, messages)
         if not summary:
             return None, (

@@ -324,6 +324,31 @@ class ServiceThreadClient:
     def retry_turn(self, turn_id):
         return self.turns.retry(turn_id, use_current_selection=True).turn
 
+    def list_turns(self):
+        return self.turns.list_for_thread(self.thread.id)
+
+    def rewind_preview(self, turn_id):
+        return self.rpc.call(
+            "thread/rewind/preview", {"threadId": self.thread.id, "turnId": turn_id}
+        )
+
+    def rewind(self, turn_id, last_turn_id, files):
+        return self.rpc.call(
+            "thread/rewind",
+            {
+                "threadId": self.thread.id,
+                "turnId": turn_id,
+                "lastTurnId": last_turn_id,
+                "files": files,
+            },
+        )
+
+    def undo_rewind(self, rewind_id):
+        return self.rpc.call(
+            "thread/rewind/undo",
+            {"threadId": self.thread.id, "rewindId": rewind_id},
+        )
+
     def interrupt(self):
         active = self.turns.active_for_thread(self.thread.id)
         return self.turns.interrupt(self.thread.id, active.id) if active else None

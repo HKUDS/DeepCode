@@ -23,6 +23,12 @@
   background: none;
 }
 
+/* Over a backdrop nothing is painted behind the box; the text fades out
+   above it instead (ThreadConversation). */
+:global([data-backdrop]) .region {
+  background: none;
+}
+
 /* The menus open from the box's own edges, so they stay on the page whatever
    control they belong to. */
 .composer {
@@ -88,6 +94,12 @@
 }
 
 /* What the next message runs with, on the right beside the send button. */
+.contextUse {
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
 .run {
   display: flex;
   min-width: 0;
@@ -147,6 +159,21 @@
 
 .addMenu button:hover:not(:disabled) {
   background: var(--surface-hover);
+}
+
+/* Files dragged over the window can be dropped on the box. */
+.drop {
+  position: absolute;
+  z-index: 43;
+  inset: -1px;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--signal);
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--surface-raised) 88%, var(--signal));
+  color: var(--signal);
+  font-size: var(--text-sm);
+  pointer-events: none;
 }
 
 .attachments {
@@ -394,6 +421,11 @@
   background: var(--surface-code);
   color: var(--text-secondary);
   font-size: var(--text-xs);
+}
+
+.attachments > span[data-uploading] {
+  padding-right: 9px;
+  color: var(--text-tertiary);
 }
 
 .attachments > span > svg {
@@ -671,6 +703,11 @@
 
   .toolbar {
     flex-wrap: nowrap;
+  }
+
+  /* Steer, Queue and Stop need the room; Stop above all stays in reach. */
+  .toolbar:has(.activeActions) {
+    flex-wrap: wrap;
   }
 
   .context {

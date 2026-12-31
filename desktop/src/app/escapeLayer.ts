@@ -11,13 +11,15 @@
 
 import { useEffect, useRef } from "react";
 
+import { isComposing } from "./composing";
+
 const layers: Array<() => void> = [];
 let listening = false;
 
 function dispatchEscape(event: KeyboardEvent): void {
   // A key an IME is composing, or one a control already handled (dictation
   // cancelling on Escape), is not a request to close anything.
-  if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+  if (event.key !== "Escape" || isComposing(event) || event.defaultPrevented) return;
   const top = layers[layers.length - 1];
   if (!top) return;
   event.stopPropagation();

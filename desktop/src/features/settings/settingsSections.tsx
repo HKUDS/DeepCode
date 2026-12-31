@@ -7,7 +7,7 @@
 
 import type { ComponentType } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Archive, Bot, Database, Info, Palette, Settings as SettingsIcon } from "lucide-react";
+import { Archive, Bot, Database, Fish, Info, Palette, Settings as SettingsIcon } from "lucide-react";
 
 import type {
   ConfigScope,
@@ -16,6 +16,7 @@ import type {
   SettingsSnapshot,
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { CompanionSettings } from "../pet/CompanionSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { AboutSection } from "./sections/AboutSection";
 import { ArchivedSection } from "./sections/ArchivedSection";
@@ -23,7 +24,7 @@ import { GeneralSection } from "./sections/GeneralSection";
 import { ModelsSection } from "./sections/ModelsSection";
 import { PresetsSection } from "./sections/PresetsSection";
 
-export type SettingsSectionId = "general" | "appearance" | "models" | "agent-presets" | "archived" | "about";
+export type SettingsSectionId = "general" | "appearance" | "companion" | "models" | "agent-presets" | "archived" | "about";
 
 /** Everything a section may need; each uses the subset it cares about. */
 export interface SettingsSectionProps {
@@ -39,7 +40,11 @@ export interface SettingsSectionProps {
     scope: ConfigScope,
     riskAcknowledged?: boolean,
   ): Promise<boolean>;
+  /** Whether leaving the section now would drop typed settings. */
+  onUnsaved(unsaved: boolean): void;
   onRestoreThread(threadId: string): Promise<void>;
+  /** Leave Settings for a new Session with this in its message box. */
+  onTry(prompt: string): void;
 }
 
 export interface SettingsSection {
@@ -80,6 +85,14 @@ const SECTIONS: readonly SettingsSection[] = [
     label: "Appearance",
     icon: Palette,
     component: AppearanceSettings,
+  },
+  {
+    id: "companion",
+    order: 6,
+    labelKey: "pet.title",
+    label: "Companion",
+    icon: Fish,
+    component: CompanionSettings,
   },
   {
     id: "agent-presets",

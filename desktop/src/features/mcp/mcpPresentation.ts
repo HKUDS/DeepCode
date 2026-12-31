@@ -25,6 +25,11 @@ export function mcpTransportLabel(transport: string, t: TFunction): string {
   }
 }
 
+/** An address as it can be shown: a key in it is named, not spelled out. */
+export function withoutKeys(url: string | null): string | null {
+  return url?.replace(/([?&][^=&#]*=)[^&#]*/g, "$1••••••").replace(/\/\/[^/?#@]*@/, "//••••••@") ?? null;
+}
+
 /**
  * What a server's configuration means for the user. The states with a fixed
  * meaning are said here; an invalid one keeps the service's explanation,
@@ -81,9 +86,14 @@ export function mcpApprovalLabel(
   }
 }
 
-/** The state shown on a server's badge: its runtime state, or disabled. */
+/**
+ * The state shown on a server's badge: its runtime state, or disabled. One
+ * that is off can still be connecting, while it is tested.
+ */
 export function mcpStatus(server: McpServerInfo): string {
-  return server.enabled ? server.runtimeState : "disabled";
+  return server.enabled || server.runtimeState === "connecting"
+    ? server.runtimeState
+    : "disabled";
 }
 
 /**
@@ -92,8 +102,9 @@ export function mcpStatus(server: McpServerInfo): string {
  * as it comes rather than as nothing.
  */
 export function mcpStatusLabel(server: McpServerInfo, t: TFunction): string {
-  if (!server.enabled) return t("mcp.status.disabled", "Disabled");
-  switch (server.runtimeState) {
+  switch (mcpStatus(server)) {
+    case "disabled":
+      return t("mcp.status.disabled", "Disabled");
     case "stopped":
       return t("mcp.status.stopped", "Not connected");
     case "connecting":
@@ -161,4 +172,18 @@ export function mcpToolChangeLabel(
   return t("mcp.toolChanges.changed", "{{parts}} changed", {
     parts: parts.join(t("mcp.toolChanges.and", " and ")),
   });
+}
+
+/** How much a server offers, in words. */
+export function capabilitySummary(
+  t: TFunction,
+  toolCount: number,
+  resourceCount: number,
+  promptCount: number,
+): string {
+  return t(
+    "mcp.capabilitySummary",
+    "{{tools}} tools · {{resources}} resources · {{prompts}} prompts",
+    { tools: toolCount, resources: resourceCount, prompts: promptCount },
+  );
 }

@@ -1830,7 +1830,6 @@ async def execute_multi_agent_research_pipeline(
             task_kind="paper2code",
             task_id=task_id,
             progress_cb=progress_callback,
-            logger=logger,
             workspace_root=workflow_root,
         )
 

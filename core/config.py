@@ -28,6 +28,7 @@ Public API:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -50,6 +51,7 @@ from pydantic_settings import BaseSettings
 
 from core.agent_runtime.tools.mcp import MCPServerConfig
 from core.mcp.models import McpServerDefinition
+from core.observability.records import hide_url_secrets
 from core.providers.base import GenerationSettings, LLMProvider
 from core.providers.egress import (
     WARN,
@@ -849,6 +851,19 @@ def home_config_path() -> Path:
     return deepcode_home() / _DEFAULT_CONFIG_FILENAME
 
 
+def lock_file_for(path: Path) -> Path:
+    """The lock that serializes changes to ``path``.
+
+    Beside it inside DeepCode's home. Anywhere else is the person's own
+    folder, often a repository, so the lock is kept in the home instead.
+    """
+    home = deepcode_home()
+    if path.is_relative_to(home):
+        return path.with_name(f"{path.name}.lock")
+    digest = hashlib.sha256(os.fspath(path).encode("utf-8", "surrogatepass"))
+    return home / "locks" / f"{digest.hexdigest()[:24]}.lock"
+
+
 def _load_raw(path: Path) -> dict[str, Any]:
     """Read one config file into a dict; ``{}`` when it is absent."""
     if not path.exists():
@@ -1283,7 +1298,7 @@ def effective_config_layers(
             return f"({len(value)} entries)"
         if isinstance(value, list):
             return f"({len(value)} items)"
-        text = json.dumps(value, ensure_ascii=False, default=str)
+        text = hide_url_secrets(json.dumps(value, ensure_ascii=False, default=str))
         if len(text) > _LAYER_VALUE_PREVIEW_CHARS:
             return text[:_LAYER_VALUE_PREVIEW_CHARS] + "…"
         return text

@@ -178,8 +178,8 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
     .getByRole("button", { name: "Open project folder", exact: true })
     .first()
     .click();
-  await page.getByLabel("Project folder", { exact: true }).fill(workspace);
-  await page.getByRole("button", { name: "Open project", exact: true }).click();
+  await page.getByLabel("Folder", { exact: true }).fill(workspace);
+  await page.getByRole("button", { name: "Choose", exact: true }).click();
   await page.getByRole("button", { name: "Trust folder", exact: true }).click();
   // Trusting asks first, and says what access new Turns will get.
   const trustDialog = page.getByRole("alertdialog");
@@ -211,9 +211,10 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Add files", exact: true }).click();
   await (await chooser).setFiles(attachment);
-  await expect(page.getByLabel("Attached context files")).toContainText(
-    "context.txt",
-  );
+  // Its chip can be removed once the file is here; a message waits for that.
+  await expect(
+    page.getByRole("button", { name: "Remove context.txt", exact: true }),
+  ).toBeVisible();
 
   if (!installed && !standalone) {
     await composer.fill(
@@ -379,19 +380,14 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
   expect(errors).toEqual([]);
   // No component's styles reach into another's (e2e/cssLeaks.ts).
   expect([...leaks]).toEqual([]);
-  await page
-    .getByRole("button", { name: "Projects and Sessions", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("Browser access required");
 });
 
 
-test("browser access: missing and used links, sign-out, and fresh-link recovery", async ({ page, context }) => {
+test("browser access: missing and used links, and fresh-link recovery", async ({ page, context }) => {
   const accessLink = link();
   const base = new URL(accessLink).origin;
   await page.goto(base);
-  const notice = page.getByRole("alert");
+  const notice = page.getByRole("alertdialog");
   await expect(notice).toContainText("Browser access required");
   await expect(notice).toContainText("deepcode web");
   await expect(notice).not.toContainText("APP_SERVER_OFFLINE");
@@ -407,13 +403,6 @@ test("browser access: missing and used links, sign-out, and fresh-link recovery"
   await page.evaluate(() => localStorage.clear());
   await page.goto(accessLink);
   await expect(notice).toContainText("Browser access required");
-  await page.goto(link());
-  await expect(page.getByRole("button", { name: "Open project folder", exact: true }).first()).toBeEnabled();
-  await expect(notice).toHaveCount(0);
-
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(notice).toContainText("Browser access required");
-  await expect(notice.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
   await page.goto(link());
   await expect(page.getByRole("button", { name: "Open project folder", exact: true }).first()).toBeEnabled();
   await expect(notice).toHaveCount(0);

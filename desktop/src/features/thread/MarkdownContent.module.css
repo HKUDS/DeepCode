@@ -87,15 +87,23 @@
   margin-bottom: 0;
 }
 
-.markdown a {
+.markdown a,
+.fileLink {
   color: var(--signal);
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--signal) 35%, transparent);
   text-underline-offset: 3px;
 }
 
-.markdown a:hover {
+.markdown a:hover,
+.fileLink:hover {
   text-decoration-color: currentColor;
+}
+
+.fileLink {
+  padding: 0;
+  font: inherit;
+  text-align: inherit;
 }
 
 .markdown :not(pre) > code {
@@ -105,6 +113,13 @@
   color: var(--text-primary);
   font: 0.86em/1 var(--font-mono);
   letter-spacing: -0.01em;
+}
+
+/* A link to nowhere reads as code, also when its text was code already. */
+.markdown code code {
+  padding: 0;
+  background: none;
+  font-size: 1em;
 }
 
 .markdown table {

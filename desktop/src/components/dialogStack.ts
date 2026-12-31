@@ -36,6 +36,10 @@ export function popDialog(panel: HTMLElement): void {
   if (index >= 0) openDialogs.splice(index, 1);
 }
 
+export function isDialogOpen(): boolean {
+  return openDialogs.length > 0;
+}
+
 export function isTopDialog(panel: HTMLElement): boolean {
   return openDialogs[openDialogs.length - 1] === panel;
 }

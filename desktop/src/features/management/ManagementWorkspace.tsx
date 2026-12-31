@@ -17,6 +17,9 @@ interface ManagementWorkspaceProps {
   onThreadCreated(thread: Thread): void;
   onOpenThread(threadId: string): void;
   onCreateSkill(skill: SkillInfo): Promise<void>;
+  onTry(prompt: string): void;
+  /** A form here holds something that is not saved. */
+  onDirtyChange(dirty: boolean): void;
 }
 
 export function ManagementWorkspace({
@@ -27,6 +30,8 @@ export function ManagementWorkspace({
   onThreadCreated,
   onOpenThread,
   onCreateSkill,
+  onTry,
+  onDirtyChange,
 }: ManagementWorkspaceProps) {
   const { t } = useTranslation();
   if (destination === "automations") {
@@ -37,6 +42,7 @@ export function ManagementWorkspace({
         project={project}
         onThreadCreated={onThreadCreated}
         onOpenThread={onOpenThread}
+        onDirtyChange={onDirtyChange}
       />
     );
   }
@@ -66,9 +72,14 @@ export function ManagementWorkspace({
           onCreateSkill={onCreateSkill}
         />
       ) : destination === "plugins" ? (
-        <PluginsPage runtime={runtime} />
+        <PluginsPage runtime={runtime} project={project} onTry={onTry} />
       ) : (
-        <McpPage runtime={runtime} project={project} />
+        <McpPage
+          key={project?.id ?? "global"}
+          runtime={runtime}
+          project={project}
+          onDirtyChange={onDirtyChange}
+        />
       )}
     </div>
   );

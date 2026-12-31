@@ -54,3 +54,12 @@ def test_requests_that_wait_on_a_model_or_process_get_their_own_budget():
     assert timeouts.request_timeout("thread/context/compact") == 600.0
     # An MCP server may be configured to take up to 300s to start.
     assert timeouts.request_timeout("mcp/probe") > 300.0
+    # So may dictation (600s), and a test run asks for up to 1800s.
+    assert timeouts.request_timeout("dictation/transcribe") > 600.0
+    assert timeouts.request_timeout("test/run") > 1800.0
+    # Each of these runs several Git commands with a limit of 30s or more.
+    for method in ("git/status", "git/diff", "git/discard", "git/worktree/create"):
+        assert timeouts.request_timeout(method) > 60.0
+    # Git may take up to 300s to delete a Session's worktree.
+    for method in ("git/worktree/remove", "thread/delete"):
+        assert timeouts.request_timeout(method) > 300.0

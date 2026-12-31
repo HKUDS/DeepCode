@@ -1,6 +1,7 @@
 import os
 import shutil
 import sys
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,13 +9,22 @@ import pytest
 
 from core.application import DeepCodeApplication
 from core.application.errors import (
+    ConflictError,
     InvalidArgumentError,
     ThreadNotFoundError,
     ThreadUnreadableError,
     WorkspaceOutOfScopeError,
 )
 from core.application.event_service import EventBroker
-from core.domain import ThreadStatus, TrustState
+from core.application.views import project_view
+from core.domain import (
+    AutomationActivationStatus,
+    AutomationScheduleKind,
+    ThreadStatus,
+    TrustState,
+)
+from core.persistence.thread_repository import ThreadRepository
+from tests.app_server.support import PausedFactory
 
 
 def test_project_and_thread_survive_application_restart(tmp_path: Path) -> None:
@@ -43,6 +53,139 @@ def test_adding_same_canonical_project_is_idempotent(tmp_path: Path) -> None:
     assert second.id == first.id
     assert second.display_name == "First"
     assert len(application.projects.list()) == 1
+
+
+def test_a_removed_project_leaves_the_list_until_its_folder_is_opened_again(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    other = tmp_path / "other"
+    workspace.mkdir()
+    other.mkdir()
+    application = DeepCodeApplication.open(tmp_path / "state.sqlite3")
+    project = application.projects.add(
+        str(workspace), display_name="Renamed", trust_state=TrustState.TRUSTED
+    )
+    kept = application.projects.add(str(other))
+    thread = application.threads.start(project.id, title="Kept history")
+
+    application.projects.remove(project.id)
+
+    # Reading the Sessions from disk again does not bring the project back.
+    application.threads.reconcile()
+    assert [entry.id for entry in application.projects.list()] == [kept.id]
+    assert application.threads.list() == []
+    assert application.threads.list(project.id) == [thread]
+
+    opened = application.projects.add(str(workspace))
+    assert (opened.id, opened.display_name) == (project.id, "Renamed")
+    assert {entry.id for entry in application.projects.list()} == {
+        project.id,
+        kept.id,
+    }
+    assert application.threads.list() == [thread]
+
+
+@pytest.mark.parametrize("status", [ThreadStatus.RUNNING, ThreadStatus.WAITING])
+def test_a_project_with_work_going_on_stays_on_the_list(
+    tmp_path: Path, status: ThreadStatus
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    application = DeepCodeApplication.open(tmp_path / "state.sqlite3")
+    project = application.projects.add(str(workspace), trust_state=TrustState.TRUSTED)
+    thread = application.threads.start(project.id, title="At work")
+    with application.database.transaction() as connection:
+        ThreadRepository(connection).update(replace(thread, status=status))
+
+    with pytest.raises(ConflictError, match="running Session") as refused:
+        application.projects.remove(project.id)
+
+    assert "still at work" in refused.value.user_message
+    assert len(application.projects.list()) == 1
+
+
+def test_a_project_says_whether_its_folder_is_still_there(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    application = DeepCodeApplication.open(tmp_path / "state.sqlite3")
+    project = application.projects.add(str(workspace))
+    assert project_view(project)["folderExists"] is True
+
+    workspace.rename(tmp_path / "moved")
+
+    assert project_view(application.projects.list()[0])["folderExists"] is False
+
+
+def test_a_project_with_a_scheduled_automation_stays_on_the_list(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    application = DeepCodeApplication.open(tmp_path / "state.sqlite3")
+    project = application.projects.add(str(workspace), trust_state=TrustState.TRUSTED)
+    created = application.automations.create(
+        project_id=project.id,
+        name="Nightly",
+        prompt="Look after the repository",
+        schedule_kind=AutomationScheduleKind.INTERVAL,
+        interval_seconds=3600,
+    )
+
+    with pytest.raises(ConflictError, match="scheduled automation"):
+        application.projects.remove(project.id)
+
+    application.automations.update(
+        created.automation.id, status=AutomationActivationStatus.PAUSED
+    )
+    assert application.projects.remove(project.id)
+    # A new name is no reason to come back, a schedule is.
+    application.automations.update(created.automation.id, name="Renamed")
+    assert application.projects.list() == []
+    changed: list[bool] = []
+    application.projects.subscribe_changes(lambda: changed.append(True))
+    application.automations.update(
+        created.automation.id, status=AutomationActivationStatus.ENABLED
+    )
+    assert [entry.id for entry in application.projects.list()] == [project.id]
+    assert changed
+
+
+@pytest.mark.parametrize("work", ["session", "fork", "message", "automation"])
+def test_new_work_brings_a_removed_project_back(tmp_path: Path, work: str) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    factory = PausedFactory()
+    factory.release.set()
+    application = DeepCodeApplication.open(
+        tmp_path / "state.sqlite3", session_factory=factory
+    )
+    try:
+        project = application.projects.add(
+            str(workspace), trust_state=TrustState.TRUSTED
+        )
+        thread = application.threads.start(project.id, title="Opened elsewhere")
+        application.projects.remove(project.id)
+
+        # Another window still shows the Session, or the CLI works in the folder.
+        if work == "session":
+            application.threads.start(project.id, title="New")
+        elif work == "fork":
+            application.threads.fork(thread.id)
+        elif work == "message":
+            application.turns.start(thread.id, prompt="go on")
+            assert factory.finished.wait(5)
+        else:
+            application.automations.create(
+                project_id=project.id,
+                name="Nightly",
+                prompt="Look after the repository",
+                schedule_kind=AutomationScheduleKind.MANUAL,
+            )
+
+        assert [entry.id for entry in application.projects.list()] == [project.id]
+    finally:
+        application.close()
 
 
 def test_workspace_cannot_escape_project_through_symlink(tmp_path: Path) -> None:

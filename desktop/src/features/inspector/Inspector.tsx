@@ -11,6 +11,7 @@ import type {
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
+import { useUnsavedEdits } from "../../app/useUnsavedEdits";
 import { confirmAction } from "../../platform/confirmAction";
 import { TerminalPanel } from "../workbench/TerminalPanel";
 import { useCodeWorkbench } from "../workbench/useCodeWorkbench";
@@ -31,6 +32,9 @@ interface InspectorProps {
   artifacts: Artifact[];
   selectedItemId: string | null;
   tab: DesktopInspectorTab;
+  /** A file asked for from the conversation. */
+  requestedFile: string | null;
+  onFileOpened(): void;
   onSelectItem(itemId: string): void;
   onTabChange(tab: DesktopInspectorTab): void;
   onDirtyChange(dirty: boolean): void;
@@ -56,6 +60,8 @@ export function Inspector({
   artifacts,
   selectedItemId,
   tab,
+  requestedFile,
+  onFileOpened,
   onSelectItem,
   onTabChange,
   onDirtyChange,
@@ -88,8 +94,8 @@ export function Inspector({
   );
 
   // The panel shows the folder as the work leaves it: read it again after
-  // each file change, and when a Turn ends.
-  const progress = `${thread?.id}:${hasActiveTurn}:${
+  // each file change, when a Turn ends, and when some are taken back.
+  const progress = `${thread?.id}:${hasActiveTurn}:${turns.length}:${
     items.filter(
       (item) => item.kind === "file_change" && item.status === "completed",
     ).length
@@ -99,23 +105,9 @@ export function Inspector({
     if (seenProgress.current === progress) return;
     seenProgress.current = progress;
     void workbench.refresh();
-    if (workbench.file && !dirty) void workbench.openFile(workbench.file.path);
-  }, [dirty, progress, workbench]);
+  }, [progress, workbench]);
 
-  useEffect(() => {
-    if (!dirty) return;
-    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warnBeforeUnload);
-    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [dirty]);
-
-  useEffect(() => {
-    onDirtyChange(dirty);
-    return () => onDirtyChange(false);
-  }, [dirty, onDirtyChange]);
+  useUnsavedEdits(dirty, onDirtyChange);
 
   // Every way of opening a file goes through here: another file replaces
   // the editor draft, so ask first.
@@ -143,6 +135,12 @@ export function Inspector({
     onTabChange("files");
     void openFile(path);
   };
+
+  useEffect(() => {
+    if (requestedFile === null) return;
+    onFileOpened();
+    void openFile(requestedFile);
+  });
 
   const badge = (candidate: DesktopInspectorTab): number | null => {
     if (candidate === "changes") return workbench.diffs.length || null;
@@ -196,7 +194,19 @@ export function Inspector({
       </button>
 
       <div className={styles.panel}>
-        {workbench.error ? <p className={styles.error}>{workbench.error}</p> : null}
+        {workbench.error ? (
+          <div className={styles.error} role="alert">
+            <span>{workbench.error}</span>
+            <button
+              type="button"
+              onClick={workbench.dismissError}
+              aria-label={t("runtime.dismissError", "Dismiss error")}
+              title={t("runtime.dismissError", "Dismiss error")}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        ) : null}
         {tab === "changes" ? (
           <ChangesPanel
             thread={thread}

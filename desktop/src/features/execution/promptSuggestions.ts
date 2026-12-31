@@ -18,13 +18,14 @@ export function promptTokenAt(value: string, caret: number): PromptToken | null 
     return { kind: "/", start: 0, query: before.slice(1).toLocaleLowerCase() };
   }
   // Not inside a Latin word, so an e-mail address offers nothing; Chinese
-  // text runs into the sign without a space.
-  const [, sign, query] = /(?:^|[^\w.@$-])([@$])([^\s@$]*)$/.exec(before) ?? [];
-  return sign
+  // text runs into the sign without a space. A path with spaces is quoted.
+  const [, token, sign, quoted, word] =
+    /(?:^|[^\w.@$-])(([@$])(?:"([^"\n]*)|([^\s@$]*)))$/.exec(before) ?? [];
+  return token
     ? {
         kind: sign as PromptToken["kind"],
-        start: caret - query.length - 1,
-        query,
+        start: caret - token.length,
+        query: quoted ?? word,
       }
     : null;
 }

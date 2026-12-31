@@ -11,8 +11,11 @@ import type {
   GoalSetParams,
   JsonObject,
   Project,
+  Rewind,
+  SettingsSnapshot,
   Thread,
   ThreadMode,
+  Turn,
   TurnStartParams,
   WorkflowStartParams,
 } from "../generated/app-server";
@@ -31,14 +34,20 @@ import {
 import { ThreadEventStream } from "./threadEventStream";
 import {
   initialWorkspaceState,
+  rewoundTurns,
   workspaceReducer,
   type WorkspaceState,
 } from "./workspaceState";
 import { fileName } from "../features/execution/contextFiles";
+import { forgetPromptDraft } from "../features/execution/usePromptDraft";
+import { goalPrompt } from "../features/thread/conversationModel";
+import {
+  hasAddress,
+  rememberedProject,
+  rememberedSession,
+  rememberSession,
+} from "./sessionAddress";
 import { isBlankSession, UNTITLED_PAPER, UNTITLED_SESSION } from "./sessionTitle";
-
-const PROJECT_KEY = "deepcode.desktop.selectedProject";
-const THREAD_KEY = "deepcode.desktop.selectedThread";
 
 function normalizeError(error: unknown): BridgeError {
   if (typeof error === "object" && error !== null && "message" in error) {
@@ -81,13 +90,25 @@ export interface GoalDefinitionInput {
   resume?: boolean;
 }
 
+type ProjectChange = Partial<Pick<Project, "displayName" | "trustState">>;
+
+export interface Rewound {
+  rewind: Rewind;
+  /** The message it went back to before. */
+  turn: Turn;
+  /** The one of the step before that, which an undo leaves put away. */
+  earlier: Turn | null;
+}
+
 export interface WorkspaceController {
   state: WorkspaceState;
   selectedProject: Project | null;
   selectedThread: Thread | null;
-  openProject(): Promise<void>;
+  /** False when no folder was chosen, or it could not be opened. */
+  openProject(): Promise<boolean>;
   selectProject(projectId: string): Promise<void>;
-  trustProject(): Promise<void>;
+  updateProject(projectId: string, change: ProjectChange): Promise<void>;
+  removeProject(projectId: string): Promise<void>;
   createThread(mode?: ThreadMode, title?: string): Promise<Thread | undefined>;
   forkThread(): Promise<void>;
   selectThread(threadId: string): Promise<void>;
@@ -95,6 +116,8 @@ export interface WorkspaceController {
   archiveThread(threadId: string): Promise<void>;
   /** Bring an archived Session back into the list. */
   restoreThread(threadId: string): Promise<void>;
+  /** The same for the Session on the page; a failure is shown there. */
+  reopenThread(): Promise<void>;
   deleteThread(threadId: string): Promise<void>;
   registerThread(thread: Thread): void;
   setThreadModel(model: string | null): Promise<void>;
@@ -127,8 +150,17 @@ export interface WorkspaceController {
   ): Promise<InteractiveDelivery | null>;
   queueTurn(prompt: string, skillIds?: string[]): Promise<boolean>;
   retryTurn(turnId: string): Promise<void>;
+  /** What the model sees of the Session. False when it stayed as it was (the
+   * error is already shown). */
+  changeContext(change: "clear" | "compact"): Promise<boolean>;
+  /** The conversation was taken back, and nothing was said since. */
+  rewound: Rewound | null;
+  /** The service took it back, as asked from this window. */
+  showRewind(threadId: string, rewind: Rewind): void;
+  /** The files that did not come back, because they changed since; null when
+   * it failed (the error is already shown). */
+  undoRewind(): Promise<string[] | null>;
   interruptTurn(turnId: string): Promise<void>;
-  pickContextFiles(): Promise<string[]>;
   pickWorkflowFile(): Promise<string | null>;
   startWorkflow(
     sourceType: WorkflowStartParams["sourceType"],
@@ -149,12 +181,75 @@ export interface WorkspaceController {
   dismissError(): void;
 }
 
+/** The state with the conversation as it counts now: without the Turns that
+ * were taken back. */
+function useConversation(whole: WorkspaceState): WorkspaceState {
+  const { turns, items, approvals, workflows, artifacts, contextChanges } = whole;
+  const gone = useMemo(() => rewoundTurns(whole.rewinds), [whole.rewinds]);
+  const left = useMemo(() => {
+    const stays = ({ turnId }: { turnId?: string | null }) =>
+      !turnId || !gone.has(turnId);
+    return {
+      turns: turns.filter((turn) => !gone.has(turn.id)),
+      items: items.filter(stays),
+      approvals: approvals.filter(stays),
+      workflows: workflows.filter(stays),
+      artifacts: artifacts.filter(stays),
+      contextChanges: contextChanges.filter(stays),
+    };
+  }, [approvals, artifacts, contextChanges, gone, items, turns, workflows]);
+  return useMemo(
+    () =>
+      gone.size
+        ? {
+            ...whole,
+            ...left,
+            contextUse:
+              whole.contextUse && gone.has(whole.contextUse.turnId)
+                ? null
+                : whole.contextUse,
+            // What finished it was taken back, so there is work left again.
+            ...(whole.goal && gone.has(whole.goalOutcome?.decidedByTurnId ?? "")
+              ? {
+                  goal: { ...whole.goal, status: "paused" as const },
+                  goalOutcome: null,
+                  goalReviews: [],
+                }
+              : null),
+          }
+        : whole,
+    [gone, left, whole],
+  );
+}
+
 export function useWorkspaceController(runtime: ClientRuntime): WorkspaceController {
   const { t } = useTranslation();
-  const [state, dispatch] = useReducer(workspaceReducer, initialWorkspaceState);
+  const [whole, dispatch] = useReducer(workspaceReducer, initialWorkspaceState);
+  const state = useConversation(whole);
   const selectedThreadRef = useRef<string | null>(null);
   const loadedRuntimeRef = useRef(false);
   const eventStreamRef = useRef<ThreadEventStream | null>(null);
+  // What this window shows, for work that outlives the render it began in.
+  const shownRef = useRef(state);
+  useEffect(() => {
+    shownRef.current = state;
+  });
+  // Every move to another Session or Project counts one up: the last click
+  // wins, and a move that is still loading then stops where it is.
+  const moveRef = useRef(0);
+  /** Tells whether the window was sent somewhere since this call. */
+  const watchMoves = useCallback(() => {
+    const move = moveRef.current;
+    return () => move !== moveRef.current;
+  }, []);
+  const beginMove = useCallback(() => {
+    moveRef.current += 1;
+    return watchMoves();
+  }, [watchMoves]);
+  // Blank Sessions made in this window, and the Session it landed on without
+  // anyone choosing it: that one may be blank and in use in another window.
+  const madeHereRef = useRef(new Set<string>());
+  const landedOnRef = useRef<string | null>(null);
 
   const reportError = useCallback((error: unknown) => {
     dispatch({ type: "error", error: normalizeError(error) });
@@ -187,22 +282,32 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
     [reportError, runtime],
   );
 
+  // The config file as last read, known before the page has drawn it.
+  const configRevisionRef = useRef<string | undefined>(undefined);
+  const showSettings = useCallback(
+    (settings: SettingsSnapshot, projectId: string | null) => {
+      configRevisionRef.current = settings.configRevision;
+      dispatch({ type: "settings", settings, projectId });
+    },
+    [],
+  );
+
   const loadSettings = useCallback(
-    async (projectId?: string | null) => {
+    async (projectId: string | null) => {
       const result = await runtime.request("settings/read", {
         ...(projectId ? { projectId } : {}),
       });
-      dispatch({ type: "settings", settings: result.settings });
+      showSettings(result.settings, projectId);
     },
-    [runtime],
+    [runtime, showSettings],
   );
 
   const loadGoal = useCallback(
     async (threadId: string) => {
       const result = await runtime.request("thread/goal/get", { threadId });
-      if (selectedThreadRef.current !== threadId) return;
       dispatch({
         type: "goal",
+        threadId,
         goal: result.goal,
         outcome: result.outcome,
         reviews: result.reviews ?? [],
@@ -213,15 +318,19 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
 
   /** thread/resume; a Session whose file can't be read is shown as such. */
   const resumeThread = useCallback(
-    async (threadId: string): Promise<Thread | null> => {
+    async (
+      threadId: string,
+      overtaken: () => boolean,
+    ): Promise<Thread | null> => {
       try {
         const { thread } = await runtime.request("thread/resume", {
           sessionId: threadId,
         });
-        dispatch({ type: "thread-unreadable", threadId: null });
+        if (!overtaken()) dispatch({ type: "thread-unreadable", threadId: null });
         return thread;
       } catch (error) {
         if (normalizeError(error).code !== "THREAD_UNREADABLE") throw error;
+        if (overtaken()) return null;
         eventStreamRef.current?.stop();
         dispatch({ type: "trace-reset" });
         dispatch({ type: "thread-unreadable", threadId });
@@ -231,21 +340,71 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
     [runtime],
   );
 
+  /** A Session was deleted, but not from here: nothing of it stays. */
+  const dropDeleted = useCallback((threadId: string) => {
+    forgetPromptDraft(threadId);
+    if (threadId === selectedThreadRef.current) {
+      selectedThreadRef.current = null;
+      eventStreamRef.current?.stop();
+      rememberSession(null, shownRef.current.selectedProjectId);
+    }
+    dispatch({ type: "thread-remove", threadId, elsewhere: true });
+  }, []);
+
   const loadThreads = useCallback(
     async (
       projectId: string,
       preferredThreadId?: string | null,
-      allowCrossProjectPreferred = false,
+      /** Given when the window opens what its address names, in any of them. */
+      projects: readonly Project[] | null = null,
+      overtaken = beginMove(),
     ) => {
       const result = await runtime.request("thread/list", {
         includeArchived: false,
         limit: 500,
       });
-      const preferred = result.threads.find(
+      const listed = result.threads.find(
         (thread) =>
           thread.id === preferredThreadId &&
-          (allowCrossProjectPreferred || thread.projectId === projectId),
+          (projects !== null || thread.projectId === projectId),
       );
+      // The Session in this window's address may have been archived. It is read
+      // before the page changes, so that what is being edited beside it stays.
+      let unlisted: Thread | null = null;
+      if (
+        !listed &&
+        preferredThreadId &&
+        projects &&
+        hasAddress() &&
+        !overtaken()
+      ) {
+        try {
+          unlisted = await resumeThread(preferredThreadId, overtaken);
+          // Taken off the list with its project.
+          if (!projects.some(({ id }) => id === unlisted?.projectId)) unlisted = null;
+        } catch (error) {
+          const { code, retryable } = normalizeError(error);
+          const onPage = preferredThreadId === selectedThreadRef.current;
+          // The page keeps what it shows; an address that leads nowhere does
+          // not keep the window from opening another Session.
+          if (retryable || (onPage && code !== "THREAD_NOT_FOUND")) throw error;
+          if (onPage) {
+            // It is on the page: that says so, and opens no other one.
+            dropDeleted(preferredThreadId);
+            dispatch({
+              type: "threads",
+              threads: result.threads,
+              selectedThreadId: null,
+            });
+            return;
+          }
+        }
+      }
+      if (overtaken()) {
+        dispatch({ type: "threads", threads: result.threads });
+        return;
+      }
+      const preferred = listed ?? unlisted;
       const selectedThread =
         preferred ?? result.threads.find((thread) => thread.projectId === projectId) ?? null;
       const selected = selectedThread?.id ?? null;
@@ -253,22 +412,25 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       if (selectedThread && selectedThread.projectId !== projectId) {
         dispatch({ type: "select-project", projectId: selectedThread.projectId });
         dispatch({ type: "select-thread", threadId: selectedThread.id });
-        localStorage.setItem(PROJECT_KEY, selectedThread.projectId);
       }
       selectedThreadRef.current = selected;
-      if (!selected) eventStreamRef.current?.stop();
-      if (selected) {
-        localStorage.setItem(THREAD_KEY, selected);
-        const resumed = await resumeThread(selected);
-        if (!resumed) return selectedThread;
-        dispatch({ type: "thread-upsert", thread: resumed });
-        await replayThread(selected);
-        await loadGoal(selected);
-        return resumed;
+      if (!preferred || !hasAddress()) landedOnRef.current = selected;
+      const shownProject = selectedThread?.projectId ?? projectId;
+      rememberSession(selected, shownProject);
+      if (!selected) {
+        eventStreamRef.current?.stop();
+        return;
       }
-      return null;
+      // It is on the page by now: a click that stays on it, or on a Session
+      // that has not arrived, does not stop it from being read.
+      const left = () => selectedThreadRef.current !== selected;
+      const resumed = unlisted ?? (await resumeThread(selected, left));
+      if (left() || !resumed) return;
+      dispatch({ type: "thread-upsert", thread: resumed });
+      await replayThread(selected);
+      await loadGoal(selected);
     },
-    [loadGoal, replayThread, resumeThread, runtime],
+    [beginMove, dropDeleted, loadGoal, replayThread, resumeThread, runtime],
   );
 
   const loadProjects = useCallback(async () => {
@@ -278,28 +440,78 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
     loadedRuntimeRef.current = true;
     try {
       const result = await runtime.request("project/list", { limit: 500 });
-      const preferredProject = localStorage.getItem(PROJECT_KEY);
+      // After a lost connection the window stays where it was.
+      const preferredProject =
+        shownRef.current.selectedProjectId ?? rememberedProject();
       const selected =
         result.projects.find((project) => project.id === preferredProject)?.id ??
         result.projects[0]?.id ??
         null;
       dispatch({ type: "projects", projects: result.projects, selectedProjectId: selected });
-      if (selected) {
-        localStorage.setItem(PROJECT_KEY, selected);
-        const selectedThread = await loadThreads(
-          selected,
-          localStorage.getItem(THREAD_KEY),
-          true,
-        );
-        await loadSettings(selectedThread?.projectId ?? selected);
-      } else {
-        await loadSettings();
-      }
+      if (selected) await loadThreads(selected, rememberedSession(), result.projects);
     } catch (error) {
       loadedRuntimeRef.current = false;
       reportError(error);
     }
-  }, [loadSettings, loadThreads, reportError, runtime]);
+  }, [loadThreads, reportError, runtime]);
+
+  // The settings of the Project on the page, however the window got to it.
+  // They are read again with each Session: a project's own file can change
+  // without news of it.
+  const connected = state.runtime.phase === "ready";
+  const { loaded, selectedProjectId, selectedThreadId } = state;
+  useEffect(() => {
+    if (!connected || !loaded) return;
+    let left = false;
+    loadSettings(selectedProjectId).catch((error: unknown) => {
+      if (!left) reportError(error);
+    });
+    return () => {
+      left = true;
+    };
+  }, [
+    connected,
+    loadSettings,
+    loaded,
+    reportError,
+    selectedProjectId,
+    selectedThreadId,
+  ]);
+
+  /** Settings as they are now. It runs by itself, so it neither holds up the
+   * page nor touches the error shown; a failure leaves the settings as read,
+   * and is told only when there are none yet. */
+  const refreshSettings = useCallback(
+    () =>
+      loadSettings(shownRef.current.selectedProjectId).catch((error: unknown) => {
+        if (!shownRef.current.settings) reportError(error);
+      }),
+    [loadSettings, reportError],
+  );
+
+  const refreshProjects = useCallback(async () => {
+    const { projects } = await runtime.request("project/list", { limit: 500 });
+    const shown = shownRef.current.selectedProjectId;
+    if (shown && !projects.some((project) => project.id === shown)) {
+      // It was taken off the list elsewhere.
+      beginMove();
+      selectedThreadRef.current = null;
+      eventStreamRef.current?.stop();
+      dispatch({ type: "select-project", projectId: null });
+      dispatch({ type: "projects", projects, selectedProjectId: null });
+      return;
+    }
+    dispatch({ type: "projects-refreshed", projects });
+  }, [beginMove, runtime]);
+
+  /** The Sessions as they are now, after news of some was missed. */
+  const refreshThreads = useCallback(async () => {
+    const { threads } = await runtime.request("thread/list", {
+      includeArchived: true,
+      limit: 500,
+    });
+    for (const thread of threads) dispatch({ type: "thread-upsert", thread });
+  }, [runtime]);
 
   // A missed live delta leaves a gap in streamed text; the Turn's current
   // items have the text so far. One read per Turn at a time.
@@ -346,10 +558,37 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       if (notification.method === "server.warning") {
         if (notification.params.replayRequired === true) {
           void eventStreamRef.current?.recover().catch(reportError);
+          // This code means only live output was dropped, such as a noisy
+          // terminal's, which says nothing about the list.
+          if (notification.params.code !== "NOTIFICATION_QUEUE_OVERFLOW") {
+            void refreshThreads().catch(reportError);
+          }
         }
         return;
       }
+      if (notification.method === "settings.changed") {
+        void refreshSettings();
+        return;
+      }
+      if (notification.method === "projects.changed") {
+        // Best effort, like the settings: the next change reads them again.
+        void refreshProjects().catch(() => {});
+        return;
+      }
+      if (notification.method === "thread.deleted") {
+        dropDeleted(notification.params.threadId);
+        return;
+      }
       if (isEvent(notification.params)) {
+        const { thread } = notification.params.payload as { thread?: Thread };
+        if (
+          thread &&
+          !shownRef.current.projects.some(
+            (project) => project.id === thread.projectId,
+          )
+        ) {
+          void refreshProjects().catch(() => {});
+        }
         const threadId = selectedThreadRef.current;
         if (threadId === notification.params.threadId) {
           if (eventStreamRef.current?.threadId === threadId) {
@@ -391,7 +630,30 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       loadedRuntimeRef.current = false;
       for (const cleanup of cleanups) cleanup();
     };
-  }, [loadProjects, reportError, runtime]);
+  }, [
+    dropDeleted,
+    loadProjects,
+    refreshProjects,
+    refreshSettings,
+    refreshThreads,
+    reportError,
+    runtime,
+  ]);
+
+  /** Going to another Session or Project: the page stays usable meanwhile, and
+   * the next click calls the move off with all it would still show. */
+  const navigate = useCallback(
+    async (move: (overtaken: () => boolean) => Promise<void>) => {
+      const overtaken = beginMove();
+      dispatch({ type: "error", error: null });
+      try {
+        await move(overtaken);
+      } catch (error) {
+        if (!overtaken()) reportError(error);
+      }
+    },
+    [beginMove, reportError],
+  );
 
   const withBusy = useCallback(
     async <Result,>(
@@ -412,36 +674,39 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
   );
 
   const openProject = useCallback(
-    () =>
-      withBusy(async () => {
+    async () =>
+      (await withBusy(async () => {
         const path = await runtime.pickDirectory();
-        if (!path) return;
+        if (!path) return false;
+        const overtaken = watchMoves();
         const result = await runtime.request("project/add", {
           path,
           trustState: "untrusted",
         });
         dispatch({ type: "project-upsert", project: result.project });
+        if (overtaken()) return true;
         dispatch({ type: "select-project", projectId: result.project.id });
         selectedThreadRef.current = null;
         eventStreamRef.current?.stop();
-        localStorage.setItem(PROJECT_KEY, result.project.id);
         await loadThreads(result.project.id);
-        await loadSettings(result.project.id);
-      }),
-    [loadSettings, loadThreads, runtime, withBusy],
+        return true;
+      })) === true,
+    [loadThreads, runtime, watchMoves, withBusy],
   );
 
   const selectProject = useCallback(
     (projectId: string) =>
-      withBusy(async () => {
+      navigate(async (overtaken) => {
         dispatch({ type: "select-project", projectId });
         selectedThreadRef.current = null;
         eventStreamRef.current?.stop();
-        localStorage.setItem(PROJECT_KEY, projectId);
-        await loadThreads(projectId, localStorage.getItem(THREAD_KEY));
-        await loadSettings(projectId);
+        // Its folder may have been moved since the list was read.
+        const { project } = await runtime.request("project/read", { projectId });
+        dispatch({ type: "project-upsert", project });
+        if (overtaken()) return;
+        await loadThreads(projectId, rememberedSession(), null, overtaken);
       }),
-    [loadSettings, loadThreads, withBusy],
+    [loadThreads, navigate, runtime],
   );
 
   const selectedProject =
@@ -449,50 +714,77 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
   const selectedThread =
     state.threads.find((thread) => thread.id === state.selectedThreadId) ?? null;
 
-  const trustProject = useCallback(
-    () =>
+  const updateProject = useCallback(
+    (projectId: string, change: ProjectChange) =>
       withBusy(async () => {
-        if (!selectedProject) return;
         const result = await runtime.request("project/update", {
-          projectId: selectedProject.id,
-          trustState: "trusted",
+          projectId,
+          ...change,
         });
         dispatch({ type: "project-upsert", project: result.project });
       }),
-    [runtime, selectedProject, withBusy],
+    [runtime, withBusy],
   );
 
+  const removeProject = useCallback(
+    (projectId: string) =>
+      withBusy(async () => {
+        await runtime.request("project/remove", { projectId });
+        dispatch({ type: "project-remove", projectId });
+        const shown = shownRef.current.selectedProjectId;
+        if (projectId !== state.selectedProjectId || (shown && shown !== projectId)) {
+          return;
+        }
+        // The open Session went with it: open what a new start would open.
+        dispatch({ type: "select-project", projectId: null });
+        selectedThreadRef.current = null;
+        eventStreamRef.current?.stop();
+        rememberSession(null, null);
+        loadedRuntimeRef.current = false;
+        await loadProjects();
+      }),
+    [loadProjects, runtime, state.selectedProjectId, withBusy],
+  );
+
+  /** Open one Session. One that is not in the list, because it is archived or
+   * the list is long, opens too. */
   const activateThread = useCallback(
-    async (target: Thread) => {
-      if (target.projectId !== state.selectedProjectId) {
+    async (threadId: string, overtaken = beginMove()) => {
+      const resumed = await resumeThread(threadId, overtaken);
+      const target =
+        resumed ??
+        shownRef.current.threads.find((thread) => thread.id === threadId);
+      if (overtaken() || !target) return;
+      if (target.projectId !== shownRef.current.selectedProjectId) {
         dispatch({ type: "select-project", projectId: target.projectId });
-        localStorage.setItem(PROJECT_KEY, target.projectId);
       }
-      const resumed = await resumeThread(target.id);
       if (resumed) dispatch({ type: "thread-upsert", thread: resumed });
-      dispatch({ type: "select-thread", threadId: target.id });
-      selectedThreadRef.current = target.id;
-      localStorage.setItem(THREAD_KEY, target.id);
+      dispatch({ type: "select-thread", threadId });
+      selectedThreadRef.current = threadId;
+      rememberSession(threadId, target.projectId);
       if (resumed) {
-        await replayThread(target.id);
-        await loadGoal(target.id);
+        await replayThread(threadId);
+        await loadGoal(threadId);
       }
-      await loadSettings(target.projectId);
     },
-    [loadGoal, loadSettings, replayThread, resumeThread, state.selectedProjectId],
+    [beginMove, loadGoal, replayThread, resumeThread],
   );
 
   const createThread = useCallback(
     (mode: ThreadMode = "code", title?: string) =>
       withBusy(async () => {
         if (!selectedProject) return;
-        // A plain new Session is the one still waiting for its first message.
+        // A plain new Session is the one still waiting for its first message,
+        // unless someone may be writing that message in another window.
         const blank =
           !title
             ? state.threads.find(
                 (thread) =>
                   thread.projectId === selectedProject.id &&
                   thread.mode === mode &&
+                  (madeHereRef.current.has(thread.id) ||
+                    (thread.id === selectedThread?.id &&
+                      thread.id !== landedOnRef.current)) &&
                   (isBlankSession(thread) ||
                     // Its model or access may have been chosen already.
                     (thread.id === selectedThread?.id &&
@@ -502,23 +794,29 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
               )
             : undefined;
         if (blank) {
-          if (blank.id !== selectedThreadRef.current) await activateThread(blank);
+          if (blank.id === selectedThreadRef.current) beginMove();
+          else await activateThread(blank.id);
           return blank;
         }
+        const overtaken = watchMoves();
         const result = await runtime.request("thread/start", {
           projectId: selectedProject.id,
           title: title ?? (mode === "paper" ? UNTITLED_PAPER : UNTITLED_SESSION),
           mode,
         });
+        madeHereRef.current.add(result.thread.id);
         dispatch({ type: "thread-upsert", thread: result.thread });
+        if (overtaken()) return result.thread;
+        beginMove();
         dispatch({ type: "select-thread", threadId: result.thread.id });
         selectedThreadRef.current = result.thread.id;
-        localStorage.setItem(THREAD_KEY, result.thread.id);
+        rememberSession(result.thread.id, result.thread.projectId);
         await replayThread(result.thread.id);
         return result.thread;
       }),
     [
       activateThread,
+      beginMove,
       replayThread,
       runtime,
       selectedProject,
@@ -526,6 +824,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       state.historyLoaded,
       state.threads,
       state.turns.length,
+      watchMoves,
       withBusy,
     ],
   );
@@ -534,30 +833,72 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
     () =>
       withBusy(async () => {
         if (!selectedThread) return;
-        const forked = await runtime.request("thread/fork", {
+        const overtaken = watchMoves();
+        let { thread } = await runtime.request("thread/fork", {
           threadId: selectedThread.id,
           title: `Fork of ${selectedThread.title}`,
         });
-        const isolated = await runtime.request("git/worktree/create", {
-          threadId: forked.thread.id,
-        });
-        dispatch({ type: "thread-upsert", thread: isolated.thread });
-        dispatch({ type: "select-thread", threadId: isolated.thread.id });
-        selectedThreadRef.current = isolated.thread.id;
-        localStorage.setItem(THREAD_KEY, isolated.thread.id);
-        await replayThread(isolated.thread.id);
+        let failure: BridgeError | null = null;
+        try {
+          ({ thread } = await runtime.request("git/worktree/create", {
+            threadId: thread.id,
+          }));
+        } catch (error) {
+          failure = normalizeError(error);
+          // Refused, so the fork stays in the folder it came from. A lost
+          // answer says nothing about the folder and keeps its own words.
+          if (!failure.retryable && failure.code !== "RESULT_UNKNOWN") {
+            failure = { ...failure, code: "FORK_SHARES_FOLDER" };
+          }
+        }
+        dispatch({ type: "thread-upsert", thread });
+        if (failure) reportError(failure);
+        if (overtaken()) return;
+        beginMove();
+        dispatch({ type: "select-thread", threadId: thread.id });
+        selectedThreadRef.current = thread.id;
+        rememberSession(thread.id, thread.projectId);
+        await replayThread(thread.id);
       }),
-    [replayThread, runtime, selectedThread, withBusy],
+    [
+      beginMove,
+      replayThread,
+      reportError,
+      runtime,
+      selectedThread,
+      watchMoves,
+      withBusy,
+    ],
   );
 
   const selectThread = useCallback(
     (threadId: string) =>
-      withBusy(async () => {
-        const target = state.threads.find((thread) => thread.id === threadId);
-        if (!target) return;
-        await activateThread(target);
+      navigate(async (overtaken) => {
+        if (
+          threadId === selectedThreadRef.current &&
+          threadId !== shownRef.current.unreadableThreadId
+        ) {
+          // It is still here: only a move that has not arrived is called off.
+          return;
+        }
+        try {
+          await activateThread(threadId, overtaken);
+        } catch (error) {
+          if (normalizeError(error).code === "THREAD_NOT_FOUND") {
+            dispatch({ type: "thread-remove", threadId });
+            if (threadId === selectedThreadRef.current) {
+              selectedThreadRef.current = null;
+            }
+            // A link to it may have put it in this window's address.
+            rememberSession(
+              selectedThreadRef.current,
+              shownRef.current.selectedProjectId,
+            );
+          }
+          throw error;
+        }
       }),
-    [activateThread, state.threads, withBusy],
+    [activateThread, navigate],
   );
 
   const renameThread = useCallback(
@@ -575,21 +916,22 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
   );
 
   const removeThreadLocally = useCallback(
-    async (target: Thread) => {
-      const wasSelected = selectedThreadRef.current === target.id;
+    async (target: Thread, wasShown: boolean, overtaken: () => boolean) => {
       const remaining = state.threads.filter((thread) => thread.id !== target.id);
       dispatch({ type: "thread-remove", threadId: target.id });
-      if (!wasSelected) return;
+      // The service's own notice may have taken it off the page already.
+      const shown = selectedThreadRef.current;
+      if (shown !== target.id && !(wasShown && shown === null)) return;
 
       selectedThreadRef.current = null;
       eventStreamRef.current?.stop();
-      localStorage.removeItem(THREAD_KEY);
+      rememberSession(null, target.projectId);
       const replacement =
         remaining
           .filter((thread) => thread.projectId === target.projectId)
           .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0] ??
         null;
-      if (replacement) await activateThread(replacement);
+      if (replacement && !overtaken()) await activateThread(replacement.id);
     },
     [activateThread, state.threads],
   );
@@ -599,10 +941,12 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       withBusy(async () => {
         const target = state.threads.find((thread) => thread.id === threadId);
         if (!target) return;
+        const wasShown = selectedThreadRef.current === threadId;
+        const overtaken = watchMoves();
         await runtime.request("thread/archive", { threadId });
-        await removeThreadLocally(target);
+        await removeThreadLocally(target, wasShown, overtaken);
       }),
-    [removeThreadLocally, runtime, state.threads, withBusy],
+    [removeThreadLocally, runtime, state.threads, watchMoves, withBusy],
   );
 
   const restoreThread = useCallback(
@@ -616,15 +960,31 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
     [runtime],
   );
 
+  const reopenThread = useCallback(
+    () =>
+      withBusy(async () => {
+        const threadId = selectedThreadRef.current;
+        if (threadId) await restoreThread(threadId);
+      }),
+    [restoreThread, withBusy],
+  );
+
   const deleteThread = useCallback(
     (threadId: string) =>
       withBusy(async () => {
         const target = state.threads.find((thread) => thread.id === threadId);
         if (!target) return;
-        await runtime.request("thread/delete", { threadId });
-        await removeThreadLocally(target);
+        const wasShown = selectedThreadRef.current === threadId;
+        const overtaken = watchMoves();
+        await runtime.request("thread/delete", {
+          threadId,
+          // The question said that its own folder goes too.
+          ...(target.worktreePath ? { removeWorktree: true } : {}),
+        });
+        forgetPromptDraft(threadId);
+        await removeThreadLocally(target, wasShown, overtaken);
       }),
-    [removeThreadLocally, runtime, state.threads, withBusy],
+    [removeThreadLocally, runtime, state.threads, watchMoves, withBusy],
   );
 
   const registerThread = useCallback((thread: Thread) => {
@@ -675,7 +1035,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       // config changed elsewhere (another window, an external editor)
       // surfaces as a conflict instead of being silently clobbered.
       const expectedRevision =
-        scope === "user" ? state.settings?.configRevision : undefined;
+        scope === "user" ? configRevisionRef.current : undefined;
       const result = await runtime.request("settings/update", {
         patch,
         scope,
@@ -683,9 +1043,9 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         ...(riskAcknowledged ? { riskAcknowledged: true } : {}),
         ...(expectedRevision ? { expectedRevision } : {}),
       });
-      dispatch({ type: "settings", settings: result.settings });
+      showSettings(result.settings, selectedProject?.id ?? null);
     },
-    [runtime, selectedProject, state.settings],
+    [runtime, selectedProject, showSettings],
   );
 
   const setAccessPreset = useCallback(
@@ -725,11 +1085,8 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
     [runtime, selectedThread, t, withBusy],
   );
 
-  const refreshSettings = useCallback(
-    () => withBusy(() => loadSettings(selectedProject?.id)),
-    [loadSettings, selectedProject?.id, withBusy],
-  );
-
+  // One save after another: each builds on what the one before it wrote.
+  const lastSaveRef = useRef<Promise<unknown>>(Promise.resolve());
   const updateSettings = useCallback(
     async (
       patch: JsonObject,
@@ -737,7 +1094,11 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       riskAcknowledged = false,
     ) => {
       const applied = await withBusy(async () => {
-        await applySettings(patch, scope, riskAcknowledged);
+        const save = lastSaveRef.current.then(() =>
+          applySettings(patch, scope, riskAcknowledged),
+        );
+        lastSaveRef.current = save.catch(() => {});
+        await save;
         return true;
       });
       return applied === true;
@@ -788,6 +1149,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         }
         dispatch({
           type: "goal",
+          threadId: selectedThread.id,
           goal: result.goal,
           outcome: result.outcome,
           reviews: result.reviews,
@@ -810,6 +1172,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         });
         dispatch({
           type: "goal",
+          threadId: selectedThread.id,
           goal: result.goal,
           outcome: result.outcome,
           reviews: result.reviews,
@@ -828,6 +1191,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         });
         dispatch({
           type: "goal",
+          threadId: selectedThread.id,
           goal: result.goal,
           outcome: result.outcome,
           reviews: result.reviews,
@@ -846,6 +1210,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         });
         dispatch({
           type: "goal",
+          threadId: selectedThread.id,
           goal: result.goal,
           outcome: result.outcome,
           reviews: result.reviews,
@@ -864,6 +1229,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         });
         dispatch({
           type: "goal",
+          threadId: selectedThread.id,
           goal: result.goal,
           outcome: result.outcome,
           reviews: result.reviews,
@@ -886,6 +1252,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         });
         dispatch({
           type: "goal",
+          threadId: selectedThread.id,
           goal: result.goal,
           outcome: result.outcome,
           reviews: result.reviews,
@@ -904,6 +1271,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         });
         dispatch({
           type: "goal",
+          threadId: selectedThread.id,
           goal: result.goal,
           outcome: result.outcome,
           reviews: result.reviews,
@@ -930,18 +1298,19 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       );
       if (!result) return null;
       if (result.delivery === "started" || result.delivery === "queued") {
-        dispatch({ type: "snapshot", snapshot: result.snapshot });
+        dispatch({ type: "snapshot", snapshot: result.snapshot, sent: true });
       } else {
         dispatch({
           type: "snapshot",
           snapshot: { turn: result.turn, items: [], approvals: [] },
+          sent: true,
         });
       }
       if (
         (result.delivery === "started" || result.delivery === "queued") &&
         firstMessage
       ) {
-        await nameSession(selectedThread, prompt);
+        void nameSession(selectedThread, prompt);
       }
       return result.delivery;
     },
@@ -955,17 +1324,35 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
   );
 
   const retryTurn = useCallback(
-    (turnId: string) =>
-      withBusy(async () => {
-        const turn = state.turns.find((candidate) => candidate.id === turnId);
+    (turnId: string) => {
+      const turn = state.turns.find((candidate) => candidate.id === turnId);
+      // The Goal this Turn worked for stopped with it. A plain retry would run
+      // outside the Goal; resuming sends the same instruction and counts.
+      const goalStopped =
+        turn?.goalId &&
+        turn.goalId === state.goal?.id &&
+        (state.goal.status === "blocked" || state.goal.status === "paused") &&
+        state.items.some((item) => item.turnId === turnId && goalPrompt(item));
+      if (goalStopped) return resumeGoal();
+      return withBusy(async () => {
         if (!turn || turn.threadId !== selectedThread?.id) return;
         const snapshot = await runtime.request("turn/retry", {
           turnId,
-          useCurrentSelection: false,
+          // The model and settings as they are now: they may be what was fixed.
+          useCurrentSelection: true,
         });
-        dispatch({ type: "snapshot", snapshot });
-      }),
-    [runtime, selectedThread?.id, state.turns, withBusy],
+        dispatch({ type: "snapshot", snapshot, sent: true });
+      });
+    },
+    [
+      resumeGoal,
+      runtime,
+      selectedThread?.id,
+      state.goal,
+      state.items,
+      state.turns,
+      withBusy,
+    ],
   );
 
   const queueTurn = useCallback(
@@ -980,7 +1367,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
             ? { skills: skillIds as TurnStartParams["skills"] }
             : {}),
         });
-        dispatch({ type: "snapshot", snapshot });
+        dispatch({ type: "snapshot", snapshot, sent: true });
         return true;
       });
       return accepted === true;
@@ -988,11 +1375,63 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
     [runtime, selectedThread, withBusy],
   );
 
-  const pickWorkflowFile = useCallback(() => runtime.pickFile(selectedThreadRef.current ?? undefined), [runtime]);
-  const pickContextFiles = useCallback(
-    () => runtime.pickContextFiles(selectedThreadRef.current ?? undefined),
-    [runtime],
+  // Not `withBusy`: a summary takes a while, and the page stays usable.
+  const changeContext = useCallback(
+    async (change: "clear" | "compact"): Promise<boolean> => {
+      if (!selectedThread) return false;
+      dispatch({ type: "error", error: null });
+      try {
+        await runtime.request(`thread/context/${change}`, {
+          threadId: selectedThread.id,
+        });
+        return true;
+      } catch (error) {
+        reportError(error);
+        return false;
+      }
+    },
+    [reportError, runtime, selectedThread],
   );
+
+  // Undone only while nothing was said since.
+  const lastRewind = whole.rewinds.at(-1) ?? null;
+  const rewound = useMemo((): Rewound | null => {
+    const [turn, earlier] = [-1, -2].map((at) => {
+      const rewind = whole.rewinds.at(at);
+      if (!rewind || rewind.settled) return null;
+      const [first] = whole.turns
+        .filter((candidate) => rewind.turnIds.includes(candidate.id))
+        .sort((left, right) => left.ordinal - right.ordinal);
+      return first ?? null;
+    });
+    return lastRewind &&
+      turn &&
+      state.turns.every((left) => left.ordinal < turn.ordinal)
+      ? { rewind: lastRewind, turn, earlier }
+      : null;
+  }, [lastRewind, state.turns, whole.rewinds, whole.turns]);
+
+  const showRewind = useCallback(
+    (threadId: string, rewind: Rewind) =>
+      dispatch({ type: "rewound", threadId, rewind }),
+    [],
+  );
+
+  const undoRewind = useCallback(
+    async () =>
+      (await withBusy(async () => {
+        if (!selectedThread || !lastRewind) return null;
+        const { files } = await runtime.request("thread/rewind/undo", {
+          threadId: selectedThread.id,
+          rewindId: lastRewind.rewindId,
+        });
+        dispatch({ type: "rewind-undone", rewindId: lastRewind.rewindId });
+        return lastRewind.files.filter((file) => !files.includes(file));
+      })) ?? null,
+    [lastRewind, runtime, selectedThread, withBusy],
+  );
+
+  const pickWorkflowFile = useCallback(() => runtime.pickFile(selectedThreadRef.current ?? undefined), [runtime]);
 
   const startWorkflow = useCallback(
     (
@@ -1133,13 +1572,15 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       selectedThread,
       openProject,
       selectProject,
-      trustProject,
+      updateProject,
+      removeProject,
       createThread,
       forkThread,
       selectThread,
       renameThread,
       archiveThread,
       restoreThread,
+      reopenThread,
       deleteThread,
       registerThread,
       setThreadModel,
@@ -1157,8 +1598,11 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       sendTurn,
       queueTurn,
       retryTurn,
+      changeContext,
+      rewound,
+      showRewind,
+      undoRewind,
       interruptTurn,
-      pickContextFiles,
       pickWorkflowFile,
       startWorkflow,
       retryWorkflow,
@@ -1173,12 +1617,12 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       createThread,
       archiveThread,
       restoreThread,
+      reopenThread,
       deleteThread,
       forkThread,
       interrupt,
       interruptTurn,
       openProject,
-      pickContextFiles,
       pickWorkflowFile,
       respondToApproval,
       respondToWorkflow,
@@ -1203,11 +1647,16 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       selectedProject,
       selectedThread,
       retryTurn,
+      changeContext,
+      rewound,
+      showRewind,
+      undoRewind,
       queueTurn,
       sendTurn,
       startWorkflow,
       state,
-      trustProject,
+      updateProject,
+      removeProject,
     ],
   );
 }

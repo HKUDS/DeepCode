@@ -1,4 +1,4 @@
-import { parse, printParseErrorCode, type ParseError } from "jsonc-parser";
+import { parse, type ParseError } from "jsonc-parser";
 
 export const IMPORTED_THEME_TOKEN_NAMES = [
   "--surface-shell",
@@ -45,7 +45,12 @@ export interface ImportedTheme {
 }
 
 export class ThemeImportError extends Error {
-  constructor(message: string) {
+  /** `key` and `values` find and fill the translation; `message` is English. */
+  constructor(
+    readonly key: string,
+    message: string,
+    readonly values: Record<string, string | number> = {},
+  ) {
     super(message);
     this.name = "ThemeImportError";
   }
@@ -150,8 +155,6 @@ const DIRECT_MAPPINGS: Partial<
   "--border-subtle": ["widget.border", "panel.border"],
   "--border-strong": ["panel.border", "contrastBorder"],
   "--border-emphasis": ["contrastBorder", "focusBorder"],
-  "--signal": ["focusBorder", "button.background"],
-  "--signal-strong": ["button.hoverBackground", "focusBorder"],
   "--success": [
     "testing.iconPassed",
     "gitDecoration.addedResourceForeground",
@@ -173,26 +176,37 @@ export function parseVsCodeTheme(
   }) as unknown;
   if (errors.length) {
     throw new ThemeImportError(
-      `Invalid JSONC: ${printParseErrorCode(errors[0].error)}`,
+      "settings.appearance.importSyntax",
+      "The theme file has a mistake on line {{line}}.",
+      { line: source.slice(0, errors[0].offset).split("\n").length },
     );
   }
   if (!isRecord(decoded)) {
-    throw new ThemeImportError("The theme file must contain a JSON object.");
+    throw new ThemeImportError(
+      "settings.appearance.importNotObject",
+      "The theme file must contain a JSON object.",
+    );
   }
   if ("include" in decoded) {
     throw new ThemeImportError(
+      "settings.appearance.importInclude",
       "Theme include chains are not supported yet; import one standalone color-theme file.",
     );
   }
   if (!isRecord(decoded.colors)) {
-    throw new ThemeImportError("The theme file must define a colors object.");
+    throw new ThemeImportError(
+      "settings.appearance.importNoColors",
+      "The theme file must define a colors object.",
+    );
   }
 
   const colors: Record<string, string> = {};
   for (const [name, value] of Object.entries(decoded.colors)) {
     if (typeof value !== "string" || !HEX_COLOR.test(value.trim())) {
       throw new ThemeImportError(
-        `Invalid color for ${name}; VS Code theme colors must use hexadecimal notation.`,
+        "settings.appearance.importBadColor",
+        "Invalid color for {{name}}; VS Code theme colors must use hexadecimal notation.",
+        { name },
       );
     }
     colors[name] = normalizeHex(value.trim());
@@ -207,8 +221,21 @@ export function parseVsCodeTheme(
     if (mapped) tokens[token] = mapped;
   }
 
-  const signal = firstColor(colors, ["focusBorder", "button.background"]);
+  // Many themes make focusBorder invisible, and links are drawn in the signal
+  // colour: one that cannot be made out on the canvas leaves the base's.
+  const readable = (names: readonly string[]) =>
+    names
+      .map((name) => colors[name])
+      .find((color) => color && contrast(color, tokens["--surface-canvas"]) >= 3);
+  const signal = readable([
+    "textLink.foreground",
+    "button.background",
+    "focusBorder",
+  ]);
   if (signal) {
+    tokens["--signal"] = signal;
+    tokens["--signal-strong"] =
+      readable(["button.hoverBackground", "focusBorder"]) ?? signal;
     tokens["--signal-soft"] = withAlpha(signal, 0.16);
     tokens["--signal-faint"] = withAlpha(signal, 0.08);
   }
@@ -308,6 +335,25 @@ function withAlpha(value: string, opacity: number): string {
     .toString(16)
     .padStart(2, "0");
   return `${rgb}${alpha}`;
+}
+
+/** The WCAG contrast of a colour, seen through its alpha, on a background. */
+function contrast(color: string, background: string): number {
+  const channels = (hex: string) =>
+    [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);
+  const luminance = (rgb: number[]) => {
+    const [r, g, b] = rgb.map((channel) =>
+      channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
+    );
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const alpha = color.length === 9 ? parseInt(color.slice(7), 16) / 255 : 1;
+  const behind = channels(background);
+  const [low, high] = [
+    luminance(channels(color).map((c, i) => c * alpha + behind[i] * (1 - alpha))),
+    luminance(behind),
+  ].sort((left, right) => left - right);
+  return (high + 0.05) / (low + 0.05);
 }
 
 function inferThemeBase(

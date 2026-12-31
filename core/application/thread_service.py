@@ -23,6 +23,7 @@ from core.application.errors import (
 )
 from core.application.event_service import EventBroker
 from core.application.execution_security_policy import ExecutionSecurityPolicy
+from core.application.session_deletion_service import AUTOMATION_ATTACHED_MESSAGE
 from core.application.views import item_view, thread_view, turn_view, workflow_view
 from core.domain.common import new_id, utc_now
 from core.domain.event import DomainEvent
@@ -39,7 +40,6 @@ from core.domain.execution_security import (
     parse_access_preset_override,
 )
 from core.domain.item import Item, ItemKind, ItemStatus
-from core.domain.message_provenance import TurnInputSource
 from core.domain.project import Project, TrustState
 from core.domain.runtime_coordination import ExecutionClass
 from core.domain.thread import Thread, ThreadMode, ThreadStatus
@@ -61,6 +61,7 @@ from core.sessions import Session, SessionMessage, SessionStore
 from core.sessions.transcript import (
     is_compaction_checkpoint as _is_compaction_checkpoint,
     is_context_note,
+    opens_turn,
 )
 
 logger = logging.getLogger(__name__)
@@ -335,7 +336,13 @@ class ThreadService:
         override = None
         if workspace_path is not None:
             override = self._existing_directory(workspace_path)
-            self._workspace_overrides[session_id] = override
+            with self.database.read() as connection:
+                existing = ThreadRepository(connection).get(session_id)
+            # A worktree stays the Session's folder, and when it is removed the
+            # Session goes back to its project: not to where it was resumed,
+            # which may be the removed worktree itself.
+            if existing is None or existing.worktree_path is None:
+                self._workspace_overrides[session_id] = override
         thread, _changed = self._ensure_projection(
             session,
             workspace_override=override,
@@ -510,10 +517,17 @@ class ThreadService:
                 include_archived=include_archived,
                 limit=100_000,
             )
+            # Asked for by project or folder, they are listed all the same.
+            hidden = (
+                ProjectRepository(connection).hidden_ids()
+                if project_id is None and cwd is None
+                else set()
+            )
         visible = [
             thread
             for thread in rows
-            if self._listable(thread.id)
+            if thread.project_id not in hidden
+            and self._listable(thread.id)
             and (project_id is None or thread.project_id == project_id)
             and (exact_cwd is None or thread.workspace_path == exact_cwd)
         ]
@@ -642,6 +656,25 @@ class ThreadService:
     def archive(self, thread_id: str, *, archived: bool = True) -> Thread:
         """Put a Session away, or bring it back with ``archived=False``."""
 
+        if archived:
+            with self.database.read() as connection:
+                automation = AutomationRepository(connection).get_for_thread(thread_id)
+                active = TurnRepository(connection).active_for_thread(thread_id)
+            if automation is not None:
+                # Its runs need the Session: no Turn starts in an archived one.
+                raise ConflictError(
+                    "Session cannot be archived while an Automation uses it",
+                    user_message=AUTOMATION_ATTACHED_MESSAGE,
+                    details={"threadId": thread_id},
+                )
+            if active is not None:
+                raise ConflictError(
+                    "Session cannot be archived while a Turn is active or queued",
+                    user_message=(
+                        "Stop the active or queued Turn before archiving this Session."
+                    ),
+                    details={"threadId": thread_id, "turnId": active.id},
+                )
         if not self.session_store.update_metadata(
             thread_id,
             {
@@ -748,6 +781,9 @@ class ThreadService:
             if exc.sqlite_errorcode != sqlite3.SQLITE_READONLY:
                 raise
         with self.database.transaction() as connection:
+            # Going back changes the file and the Turns in one transaction. Read
+            # before it, the file would bring back what was just taken away.
+            session = self.session_store.read_file(session.session_id) or session
             projected, events = self._reconcile_projection(
                 connection,
                 session,
@@ -782,27 +818,38 @@ class ThreadService:
         reasoning_effort = self._reasoning_for(metadata)
         context_window = self._context_window_for(metadata)
         access_preset_override = self._access_preset_for(metadata)
+        agent_preset = self._agent_preset_for(metadata)
         archived = bool(metadata.get("archived"))
         archived_at = (
             self._parse_time(str(metadata.get("archived_at"))) if archived else None
         )
         events: list[DomainEvent] = []
 
-        projects = ProjectRepository(connection)
-        project = self._project_for_workspace(
-            projects,
-            workspace,
-            project_hint=project_hint,
-        )
         threads = ThreadRepository(connection)
         existing = threads.get(session.session_id)
+        if existing is not None and existing.worktree_path is not None:
+            # The Session file does not know the worktree. It stays the
+            # Session's folder, in the Project it was made from, wherever the
+            # Session is resumed.
+            project_id = existing.project_id
+            workspace_path = existing.worktree_path
+        else:
+            project_id = self._project_for_workspace(
+                ProjectRepository(connection),
+                workspace,
+                project_hint=project_hint,
+            ).id
+            workspace_path = str(workspace)
+        if event_type == "thread.created":
+            # Started just now, not found on disk: its project is listed again.
+            ProjectRepository(connection).set_hidden(project_id, False)
         parent_id = self._parent_for(metadata, threads)
         title = session.title.strip() or f"Session {session.session_id}"
 
         if existing is None:
             projected = Thread(
                 id=session.session_id,
-                project_id=project.id,
+                project_id=project_id,
                 parent_thread_id=parent_id,
                 title=title,
                 mode=mode,
@@ -812,7 +859,8 @@ class ThreadService:
                 reasoning_effort=reasoning_effort,
                 context_window=context_window,
                 access_preset_override=access_preset_override,
-                workspace_path=str(workspace),
+                agent_preset=agent_preset,
+                workspace_path=workspace_path,
                 created_at=canonical_created,
                 updated_at=canonical_updated,
                 archived_at=archived_at,
@@ -840,7 +888,7 @@ class ThreadService:
             updated_at = max(existing.updated_at, canonical_updated)
             projected = replace(
                 existing,
-                project_id=project.id,
+                project_id=project_id,
                 parent_thread_id=parent_id,
                 title=title,
                 mode=mode,
@@ -850,7 +898,8 @@ class ThreadService:
                 reasoning_effort=reasoning_effort,
                 context_window=context_window,
                 access_preset_override=access_preset_override,
-                workspace_path=str(workspace),
+                agent_preset=agent_preset,
+                workspace_path=workspace_path,
                 updated_at=updated_at,
                 archived_at=archived_at,
             )
@@ -903,6 +952,20 @@ class ThreadService:
             and not _is_compaction_checkpoint(message)
         ]
         items = ItemRepository(connection)
+        # An empty checkpoint is a /clear. The reader is told so after the Turn
+        # it followed, also in a fork and when the projection is rebuilt.
+        shown = {id(message) for message in timeline}
+        cleared_after: set[int] = set()
+        last_shown: int | None = None
+        for message in session.messages:
+            if id(message) in shown:
+                last_shown = id(message)
+            elif (
+                last_shown is not None
+                and _is_compaction_checkpoint(message)
+                and not message.content
+            ):
+                cleared_after.add(last_shown)
         projected_items = _visible_conversation_items(
             items.conversation_for_thread(thread.id)
         )
@@ -943,8 +1006,30 @@ class ThreadService:
         if canonical_pairs == projected[: len(canonical_pairs)]:
             # The live SQLite stream may briefly be ahead of JSONL between the
             # assistant event and its canonical append. Never duplicate it.
+            if session.went_back:
+                # Or it went back where another database was in use. A finished
+                # Turn is in the file, unless it was taken back there.
+                turns = TurnRepository(connection)
+                extra = {
+                    item.turn_id for item in projected_items[len(canonical_pairs) :]
+                }
+                turns.drop_from_conversation(
+                    turn.id
+                    for turn in turns.list_for_thread(thread.id)
+                    if turn.id in extra and turn.status is TurnStatus.COMPLETED
+                )
             return []
         if projected != canonical_pairs[: len(projected)]:
+            if session.went_back:
+                # It went back where another database was in use: this one
+                # still has what was taken back there.
+                same = 0
+                while projected[same : same + 1] == canonical_pairs[same : same + 1]:
+                    same += 1
+                TurnRepository(connection).drop_from_conversation(
+                    {item.turn_id for item in projected_items[same:]}
+                )
+                return self._reconcile_transcript(connection, thread, session)
             # Preserve execution artifacts on disagreement. The next explicit
             # rebuild (delete projection DB) still deterministically follows
             # JSONL, while this event makes the conflict diagnosable.
@@ -979,18 +1064,7 @@ class ThreadService:
         missing = timeline[start:]
         groups: list[list[SessionMessage]] = []
         for message in missing:
-            # A compaction checkpoint is runtime bookkeeping that happens to
-            # ride a user-role record. Treating it as a prompt opened an empty
-            # Turn in the Desktop projection whose title was the summary
-            # preamble; it belongs to the Turn it closed, not to a new one.
-            # A Steer is user input to the Turn it was read in, not a prompt.
-            starts_turn = (
-                message.role == "user"
-                and not _is_compaction_checkpoint(message)
-                and (message.metadata or {}).get("source")
-                != TurnInputSource.STEER.value
-            )
-            if starts_turn or not groups:
+            if opens_turn(message) or not groups:
                 groups.append([message])
             else:
                 groups[-1].append(message)
@@ -1110,6 +1184,15 @@ class ThreadService:
                         item_id=item.id,
                         type="item.projected",
                         payload={"item": item_view(item)},
+                    )
+                )
+            if id(messages[-1]) in cleared_after:
+                events.append(
+                    event_repo.append(
+                        thread_id=thread.id,
+                        turn_id=turn.id,
+                        type="thread.context_cleared",
+                        payload={},
                     )
                 )
         return events
@@ -1716,6 +1799,11 @@ class ThreadService:
             return ExecutionSelection(context_window=value).normalized().context_window
         except ValueError as exc:
             raise InvalidArgumentError(str(exc)) from exc
+
+    @staticmethod
+    def _agent_preset_for(metadata: dict) -> str | None:
+        stored = metadata.get(PRESET_METADATA_KEY)
+        return stored.get("id") if isinstance(stored, dict) else None
 
     @staticmethod
     def _access_preset_for(metadata: dict) -> ExecutionAccessPreset | None:

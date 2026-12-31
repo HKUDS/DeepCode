@@ -94,6 +94,49 @@
   cursor: pointer;
 }
 
+.colors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.colors button,
+.colors input {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+
+.colors [data-none] {
+  border: 1.5px solid var(--border-emphasis);
+  background: linear-gradient(
+    to top right,
+    transparent 46%,
+    var(--border-emphasis) 46% 54%,
+    transparent 54%
+  );
+}
+
+.colors button[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2px var(--surface-raised),
+    0 0 0 4px var(--text-primary);
+}
+
+.colors input {
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: conic-gradient(#e2654a, #d99a00, #46a758, #0a93d2, #7c66dc, #d6589f, #e2654a);
+  cursor: pointer;
+}
+
+.colors input::-webkit-color-swatch-wrapper,
+.colors input::-webkit-color-swatch {
+  opacity: 0;
+}
+
 .range {
   display: flex;
   align-items: center;

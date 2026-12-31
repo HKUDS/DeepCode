@@ -16,6 +16,20 @@
      (see ThreadConversation), or its own scroll reads as the user's. */
 }
 
+/* Kept at the end by hand: the browser's own adjustment, when a step above
+   goes away, would read as the user scrolling up. */
+.conversationScroller[data-following="true"] {
+  overflow-anchor: none;
+}
+
+:global([data-backdrop]:not([data-fresh])) .conversationScroller {
+  mask-image: linear-gradient(
+    to top,
+    transparent calc(var(--composer-clearance, 160px) * 0.55),
+    #000 calc(var(--composer-clearance, 160px) + 8px)
+  );
+}
+
 .conversationScroller:focus-visible {
   outline: 3px solid var(--signal-soft);
   outline-offset: -3px;
@@ -24,7 +38,8 @@
 .conversation {
   width: var(--conversation-width);
   margin: 0 auto;
-  padding: 20px 16px calc(var(--composer-clearance, 160px) + 36px);
+  /* `--perch`: the companion sits on the message box (Companion). */
+  padding: 20px 16px calc(var(--composer-clearance, 160px) + max(36px, var(--perch, 0px)));
 }
 
 /* Quiet controls that reveal more of the transcript. */
@@ -56,6 +71,26 @@
   margin-bottom: 0;
 }
 
+/* From here on the model sees something else: a line across the page. */
+.contextChange {
+  display: flex;
+  margin: 24px 0;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-ui);
+  text-align: center;
+}
+
+.contextChange::before,
+.contextChange::after {
+  height: 1px;
+  min-width: 16px;
+  flex: 1;
+  background: var(--border-subtle);
+  content: "";
+}
+
 .userMessage {
   display: flex;
   align-items: flex-end;
@@ -67,6 +102,14 @@
   margin-block: 16px;
 }
 
+.userLine {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  flex-direction: row-reverse;
+  gap: 4px;
+}
+
 .userBubble {
   max-width: min(660px, 82%);
   padding: 9px 14px;
@@ -76,6 +119,43 @@
   color: var(--text-primary);
   font-size: var(--text-base);
   line-height: 1.62;
+  /* What was typed, as it was typed. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Out of the way until a message is pointed at or reached by keyboard. */
+.copyMessage {
+  display: flex;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.userMessage:hover .copyMessage,
+.assistantMessage:hover .copyMessage,
+.copyMessage:focus-within {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .copyMessage {
+    opacity: 1;
+  }
+}
+
+.copyMessage button {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  color: var(--text-tertiary);
+}
+
+.copyMessage button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .userMessage[data-queued="true"] .userBubble {

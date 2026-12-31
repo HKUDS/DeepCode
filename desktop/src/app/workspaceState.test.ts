@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type {
+  Approval,
   Event,
   Goal,
   GoalOutcome,
   Item,
   JsonValue,
+  Project,
+  SettingsSnapshot,
   Thread,
   Turn,
   WorkflowRun,
@@ -13,6 +16,8 @@ import type {
 import {
   initialWorkspaceState,
   workspaceReducer,
+  type WorkspaceAction,
+  type WorkspaceState,
 } from "./workspaceState";
 
 const turn: Turn = {
@@ -134,6 +139,97 @@ describe("workspace event projection", () => {
 
     expect(projected.goal).toEqual(goal);
     expect(projected.goalOutcome).toEqual(outcome);
+  });
+
+  it("counts a message sent in the open Session", () => {
+    const sent = workspaceReducer(
+      { ...initialWorkspaceState, selectedThreadId: turn.threadId },
+      { type: "snapshot", snapshot: { turn, items: [], approvals: [] }, sent: true },
+    );
+    expect(sent.sent).toBe(1);
+    expect(sent.turns).toEqual([turn]);
+  });
+
+  it("drops answers for a Session or a project that is no longer shown", () => {
+    const { threadId } = turn;
+    const shown = {
+      ...initialWorkspaceState,
+      selectedProjectId: "project-2",
+      selectedThreadId: "thread-2",
+    };
+    const late: WorkspaceAction[] = [
+      { type: "snapshot", snapshot: { turn, items: [], approvals: [] }, sent: true },
+      {
+        type: "workflow-snapshot",
+        snapshot: { workflow: { threadId } as WorkflowRun, turn, items: [], artifacts: [] },
+      },
+      { type: "approval-upsert", approval: { threadId } as Approval },
+      { type: "goal", threadId, goal: { id: "goal-1", threadId } as Goal, outcome: null },
+      { type: "settings", projectId: "project-1", settings: {} as SettingsSnapshot },
+    ];
+    for (const action of late) {
+      expect(workspaceReducer(shown, action), action.type).toBe(shown);
+    }
+  });
+
+  it("keeps the Goal when news of its Turn does not carry it", () => {
+    const goal = { id: "goal-1", objective: "Ship" } as Goal;
+    const next = workspaceReducer(
+      { ...initialWorkspaceState, goal },
+      {
+        type: "event",
+        event: {
+          ...event(8, item("completed", "")),
+          type: "goal.updated",
+          payload: { reviews: [] },
+        },
+      },
+    );
+    expect(next.goal).toBe(goal);
+  });
+
+  it("knows how full the model's view is, and when it was cleared", () => {
+    const news = (
+      sequence: number,
+      type: string,
+      payload: Event["payload"] = {},
+      threadId = "thread-1",
+    ) => ({
+      type: "event" as const,
+      event: { ...event(sequence, item("completed", "")), type, payload, threadId },
+    });
+    const open = { ...initialWorkspaceState, selectedThreadId: "thread-1" };
+    const used = workspaceReducer(
+      open,
+      news(1, "turn.usage.recorded", {
+        responseOrdinal: 1,
+        usage: { prompt_tokens: 900, completion_tokens: 100 },
+      }),
+    );
+    expect(used.contextUse).toEqual({ turnId: turn.id, tokens: 1000 });
+
+    // Another Session's news changes nothing here.
+    expect(
+      workspaceReducer(used, news(2, "thread.context_cleared", {}, "thread-2")).contextUse,
+    ).toEqual(used.contextUse);
+
+    const cleared = workspaceReducer(used, news(3, "thread.context_cleared"));
+    expect(cleared.contextUse).toBeNull();
+    expect(cleared.contextChanges).toEqual([{ turnId: turn.id, kind: "cleared" }]);
+
+    // What was taken back before that cannot be brought back any more.
+    const payload = { rewindId: "r1", turnIds: ["turn-2"], files: [], keptFiles: [] };
+    const rewound = workspaceReducer(used, news(3, "thread.rewound", payload));
+    expect(rewound.rewinds).toEqual([payload]);
+    // The answer to a request made in another Session changes nothing here.
+    const late = { type: "rewound", threadId: "thread-2", rewind: payload } as const;
+    expect(workspaceReducer(rewound, late)).toBe(rewound);
+    expect(
+      workspaceReducer(rewound, news(4, "thread.context_cleared")).rewinds,
+    ).toEqual([{ ...payload, settled: true }]);
+    expect(
+      workspaceReducer(rewound, news(4, "thread.rewind_undone", payload)).rewinds,
+    ).toEqual([]);
   });
 
   it("rebuilds streamed assistant text from compact delta events", () => {
@@ -342,7 +438,8 @@ describe("workspace event projection", () => {
   });
 
   it("does not let an older request snapshot overwrite a live update", () => {
-    const live = workspaceReducer(initialWorkspaceState, {
+    const shown = { ...initialWorkspaceState, selectedThreadId: turn.threadId };
+    const live = workspaceReducer(shown, {
       type: "event",
       event: event(20, item("completed", "final")),
     });
@@ -355,8 +452,41 @@ describe("workspace event projection", () => {
       },
     });
 
+    expect(snapshotted.turns).toEqual([turn]);
     expect(snapshotted.items[0].status).toBe("completed");
     expect(snapshotted.items[0].payload.text).toBe("final");
+  });
+
+  it("takes the list read after a gap over what was heard before it", () => {
+    const news = (state: WorkspaceState, status: Thread["status"], sequence: number) =>
+      workspaceReducer(state, {
+        type: "event",
+        event: {
+          ...event(sequence, item("completed", "")),
+          type: "thread.status_changed",
+          payload: { thread: { ...thread, status } as unknown as JsonValue },
+        },
+      });
+    const list = (state: WorkspaceState) =>
+      workspaceReducer(state, { type: "threads", threads: [thread] }).threads[0];
+    const heard = news(initialWorkspaceState, "waiting", 9);
+    expect(list(heard).status).toBe("waiting");
+
+    const phase = (state: WorkspaceState, value: "starting" | "ready") =>
+      workspaceReducer(state, {
+        type: "runtime",
+        status: { ...state.runtime, phase: value },
+      });
+    const back = phase(phase(heard, "starting"), "ready");
+    expect(list(back).status).toBe(thread.status);
+    // What arrives after the connection is back counts again.
+    expect(list(news(back, "running", 10)).status).toBe("running");
+    // With the connection the access is back; another error is still true.
+    for (const [code, left] of [["AUTH_REQUIRED", undefined], ["OTHER", "OTHER"]]) {
+      const error = { code: code!, message: "" } as WorkspaceState["error"];
+      expect(phase({ ...heard, error }, "starting").error?.code).toBe(code);
+      expect(phase({ ...heard, error }, "ready").error?.code).toBe(left);
+    }
   });
 
   it("projects workflow state from the same durable event stream", () => {
@@ -471,6 +601,21 @@ describe("workspace event projection", () => {
     expect(changed.selectedThreadId).toBeNull();
   });
 
+  it("puts a newly opened project first and leaves the others in place", () => {
+    const project = (id: string) => ({ id, displayName: id }) as Project;
+    const listed = {
+      ...initialWorkspaceState,
+      projects: [project("one"), project("two")],
+    };
+    const after = (id: string) =>
+      workspaceReducer(listed, {
+        type: "project-upsert",
+        project: project(id),
+      }).projects.map((entry) => entry.id);
+    expect(after("three")).toEqual(["three", "one", "two"]);
+    expect(after("two")).toEqual(["one", "two"]);
+  });
+
   it("takes a Session out of the list when news of its archiving arrives", () => {
     const listed = { ...initialWorkspaceState, threads: [thread] };
     const archived: Thread = { ...thread, status: "archived" };
@@ -480,6 +625,25 @@ describe("workspace event projection", () => {
     expect(
       workspaceReducer(initialWorkspaceState, { type: "thread-upsert", thread: archived }).threads,
     ).toEqual([]);
+  });
+
+  it("keeps the chosen Session at hand when it is archived elsewhere", () => {
+    const archived: Thread = { ...thread, status: "archived" };
+    const open = {
+      ...initialWorkspaceState,
+      threads: [thread],
+      selectedThreadId: thread.id,
+    };
+    const put = workspaceReducer(open, { type: "thread-upsert", thread: archived });
+    expect([put.threads, put.archivedThread]).toEqual([[], archived]);
+    const back = workspaceReducer(put, { type: "thread-upsert", thread });
+    expect([back.threads, back.archivedThread]).toEqual([[thread], null]);
+    for (const action of [
+      { type: "select-thread", threadId: "other" },
+      { type: "thread-remove", threadId: thread.id },
+    ] as const) {
+      expect(workspaceReducer(put, action).archivedThread).toBeNull();
+    }
   });
 
   it("clears only the selected Session trace when a Session is removed", () => {

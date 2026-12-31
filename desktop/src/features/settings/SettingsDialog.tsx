@@ -7,7 +7,13 @@
  */
 
 import { FileText, X } from "lucide-react";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -17,8 +23,10 @@ import type {
   SettingsSnapshot,
 } from "../../generated/app-server";
 import { configScopeLabel } from "../../app/configScope";
+import { confirmDiscard } from "../../app/useUnsavedEdits";
 import { Dialog } from "../../components/Dialog";
-import type { ClientRuntime } from "../../rpc/contracts";
+import { runtimeNoticeText } from "../../components/runtimeNoticeText";
+import type { BridgeError, ClientRuntime } from "../../rpc/contracts";
 import {
   SETTINGS_SECTIONS,
   type SettingsSectionId,
@@ -33,7 +41,7 @@ interface SettingsDialogProps {
   settings: SettingsSnapshot | null;
   busy: boolean;
   /** The app's latest error: behind the dialog nobody would see it. */
-  error: string | null;
+  error: BridgeError | null;
   onRefresh(): Promise<void>;
   onUpdate(
     patch: JsonObject,
@@ -41,6 +49,7 @@ interface SettingsDialogProps {
     riskAcknowledged?: boolean,
   ): Promise<boolean>;
   onRestoreThread: SettingsSectionProps["onRestoreThread"];
+  onTry: SettingsSectionProps["onTry"];
   onClose(): void;
   /** Where focus goes on close when the button that opened it is gone. */
   returnFocus?: RefObject<HTMLElement | null>;
@@ -56,6 +65,7 @@ export function SettingsDialog({
   onRefresh,
   onUpdate,
   onRestoreThread,
+  onTry,
   onClose,
   returnFocus,
 }: SettingsDialogProps) {
@@ -64,7 +74,9 @@ export function SettingsDialog({
   const openedRef = useRef<HTMLButtonElement | null>(null);
   const [scope, setScope] = useState<ConfigScope>("user");
   const [openError, setOpenError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [saveError, setSaveError] = useState<BridgeError | null>(null);
   const canWriteProject = project?.trustState === "trusted";
   const effectiveScope: ConfigScope =
     scope === "project" && canWriteProject ? "project" : "user";
@@ -73,59 +85,89 @@ export function SettingsDialog({
     SETTINGS_SECTIONS[0];
   const ActiveSection = active.component;
 
+  const unread = settings === null;
   useEffect(() => {
-    // The server pushes settings.changed when the config file moves under
-    // us (another window, an external editor). Refreshing only while the
-    // dialog is mounted is the dsh refresh-if-loaded rule: an unopened
-    // surface never fetches on background invalidations.
-    let disposed = false;
-    let unsubscribe: (() => void) | null = null;
-    void runtime
-      .onNotification((note) => {
-        if (note.method === "settings.changed") void onRefresh();
-      })
-      .then((dispose) => {
-        if (disposed) dispose();
-        else unsubscribe = dispose;
-      });
-    return () => {
-      disposed = true;
-      unsubscribe?.();
-    };
-  }, [runtime, onRefresh]);
+    // The reason may have been dismissed with the app's notice: ask again.
+    if (unread) void onRefresh();
+  }, [unread, onRefresh]);
 
+  // The app forgets its error at the next refresh; the reason a save failed
+  // stays here until the next save. A broken file is shown below as long as
+  // it is broken.
+  if (saveFailed && error) {
+    setSaveFailed(false);
+    if (error.code !== "CONFIG_INVALID") setSaveError(error);
+  }
   const update: typeof onUpdate = async (...change) => {
+    setSaveError(null);
     const saved = await onUpdate(...change);
     setSaveFailed(!saved);
     return saved;
   };
-  const shownError = openError ?? (saveFailed ? error : null);
+  const unsaved = useRef(false);
+  const noteUnsaved = useCallback((value: boolean) => {
+    unsaved.current = value;
+  }, []);
+  const leaveSection = async (go: () => void) => {
+    if (!unsaved.current || (await confirmDiscard(t))) go();
+  };
+  const errorText = ({ code, message }: BridgeError) =>
+    code === "CONFLICT"
+      ? t(
+          "settings.saveConflict",
+          "Not saved: the settings changed in the meantime. Try again.",
+        )
+      : code === "CONFIG_INVALID"
+        ? t(
+            "settings.configInvalid",
+            "The configuration needs a fix: {{message}}",
+            { message },
+          )
+        : runtimeNoticeText(
+            code,
+            message,
+            { serviceOffline: false, browser: runtime.host?.kind === "browser" },
+            t,
+          )[1];
+  const readError = unread || error?.code === "CONFIG_INVALID" ? error : null;
+  const failure = saveError ?? readError;
+  const shownError = openError ?? (failure ? errorText(failure) : null);
 
+  useEffect(() => {
+    if (!copied) return;
+    const timeout = window.setTimeout(() => setCopied(false), 1600);
+    return () => window.clearTimeout(timeout);
+  }, [copied]);
+
+  const copiesPath = runtime.host?.nativeOpen === false;
   const openConfigFile = async () => {
-    if (!settings?.configPath) return;
     setOpenError(null);
     try {
-      await runtime.openPath(settings.configPath);
+      // A file that cannot be read is the one to open, so ask for its path.
+      const path =
+        settings?.configPath ??
+        (await runtime.request("diagnostics/read", {})).diagnostics.userConfigPath;
+      await runtime.openPath(path);
+      setCopied(copiesPath);
     } catch (cause) {
       setOpenError(cause instanceof Error ? cause.message : String(cause));
     }
   };
 
-  const configLabel =
-    runtime.host?.nativeOpen === false
-      ? t("settings.copyConfigPath", "Copy configuration path")
-      : t("settings.openConfig", "Open configuration file");
+  const configLabel = copiesPath
+    ? t("settings.copyConfigPath", "Copy configuration path")
+    : t("settings.openConfig", "Open configuration file");
 
   return (
     // The dialog is the outermost Escape layer: a nested editor that opens
     // later takes the key first, so dismissing it never tears down the
-    // dialog around it. The agent model holds an unsaved draft, so a stray
-    // press on the backdrop does not close it.
+    // dialog around it. The agent model may hold an unsaved draft: a stray
+    // press on the backdrop does not close it, and other ways out ask first.
     <Dialog
       className={styles.dialog}
       backdropClassName={styles.backdrop}
       labelledBy="settings-dialog-title"
-      onClose={onClose}
+      onClose={() => void leaveSection(onClose)}
       returnFocus={returnFocus}
       initialFocus={openedRef}
     >
@@ -148,10 +190,12 @@ export function SettingsDialog({
               </select>
             </label>
           ) : null}
+          <span className={styles.scope} role="status">
+            {copied ? t("markdown.copied", "Copied") : null}
+          </span>
           <button
             className={styles.close}
             type="button"
-            disabled={!settings?.configPath}
             aria-label={configLabel}
             title={configLabel}
             onClick={() => void openConfigFile()}
@@ -162,7 +206,7 @@ export function SettingsDialog({
             className={styles.close}
             type="button"
             aria-label={t("settings.close", "Close settings")}
-            onClick={onClose}
+            onClick={() => void leaveSection(onClose)}
           >
             <X size={16} />
           </button>
@@ -187,7 +231,10 @@ export function SettingsDialog({
                 ref={section.id === active.id ? openedRef : undefined}
                 className={styles.railButton}
                 data-active={section.id === active.id}
-                onClick={() => setActiveId(section.id)}
+                onClick={() => {
+                  if (section.id === active.id) return;
+                  void leaveSection(() => setActiveId(section.id));
+                }}
               >
                 <Icon size={16} />
                 {t(section.labelKey, section.label)}
@@ -204,7 +251,9 @@ export function SettingsDialog({
             scope={effectiveScope}
             onRefresh={onRefresh}
             onUpdate={update}
+            onUnsaved={noteUnsaved}
             onRestoreThread={onRestoreThread}
+            onTry={onTry}
           />
         </div>
       </div>

@@ -9,8 +9,10 @@ import {
   mcpConfigurationText,
   mcpRuntimeText,
   mcpSourceLabel,
+  mcpStatus,
   mcpStatusLabel,
   mcpTransportLabel,
+  withoutKeys,
 } from "./mcpPresentation";
 
 type Server = McpServerInfo;
@@ -90,4 +92,19 @@ it("shows a runtime state the protocol does not know instead of nothing", () => 
 it("says that auto and approve add no checks over the Session's access", () => {
   const t = i18n.t.bind(i18n);
   expect(mcpApprovalLabel("approve", t)).toBe(mcpApprovalLabel("auto", t));
+});
+
+it("names a key in an address without showing it", () => {
+  expect(withoutKeys("https://u:pw@mcp.example/mcp?exaApiKey=SECRET&mode=fast")).toBe(
+    "https://••••••@mcp.example/mcp?exaApiKey=••••••&mode=••••••",
+  );
+  expect(withoutKeys("https://mcp.example/mcp")).toBe("https://mcp.example/mcp");
+});
+
+it("shows a server that is off as connecting while it is tested", () => {
+  const t = i18n.t.bind(i18n);
+  const tested = server({ enabled: false, runtimeState: "connecting" });
+  expect(mcpStatus(tested)).toBe("connecting");
+  expect(mcpStatusLabel(tested, t)).toBe("连接中");
+  expect(mcpStatus(server({ enabled: false, runtimeState: "tested" }))).toBe("disabled");
 });

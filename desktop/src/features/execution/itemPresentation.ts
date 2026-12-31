@@ -129,6 +129,30 @@ export function presentItem(item: Item, t: TFunction): ItemPresentation {
   }
 }
 
+/** Why the agent ended a Turn itself, in words; null for any other end. */
+export function agentStopText(
+  stopReason: string | null | undefined,
+  t: TFunction,
+): string | null {
+  switch (stopReason) {
+    case "error":
+      return t("turn.failed.error", "The agent stopped because of an error.");
+    case "empty_final_response":
+      return t("turn.failed.empty", "The model returned an empty answer.");
+    case "busy":
+      return t("turn.failed.busy", "The Session was busy with another Turn.");
+    case "invalid_skill":
+      return t("turn.failed.invalidSkill", "A selected skill could not be loaded.");
+    case "no_progress":
+      return t(
+        "turn.failed.noProgress",
+        "The agent stopped: its recent tool calls kept bringing nothing new.",
+      );
+    default:
+      return null;
+  }
+}
+
 /**
  * What a tool step did, in words. Built-in tools are named by their kind of
  * activity or, for DeepCode's own tools, by name; any other tool keeps the

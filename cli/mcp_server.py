@@ -93,7 +93,10 @@ async def _run_task(prompt: str, *, workspace=None, model=None, session_id=None)
 
     def on_event(event):
         nonlocal summary
-        if event.msg.type == "agent_message" and event.msg.phase.value == "final_answer":
+        if (
+            event.msg.type == "agent_message"
+            and event.msg.phase.value == "final_answer"
+        ):
             summary = event.msg.text
         elif event.msg.type == "task_complete":
             summary = event.msg.final_text or summary

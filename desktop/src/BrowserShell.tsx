@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { App } from "./App";
 import { ConfirmHost } from "./components/ConfirmHost";
 import { BrowserRuntime } from "./rpc/browserRuntime";
@@ -9,11 +8,9 @@ import styles from "./webShell.module.css";
 declare const __WEB_BUILD_ID__: string;
 
 export function BrowserShell() {
-  const { t } = useTranslation();
   const [picker, setPicker] = useState<{
     resolve(value: string | null): void;
   } | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [runtime] = useState(
     () =>
       new BrowserRuntime({
@@ -44,27 +41,9 @@ export function BrowserShell() {
     picker?.resolve(value);
     setPicker(null);
   };
-  const account = (
-    <>
-      <button
-        className={styles.signOut}
-        type="button"
-        onClick={() =>
-          void runtime.logout().catch((error) => setNotice(String(error)))
-        }
-      >
-        {t("browser.signOut", "Sign out")}
-      </button>
-      {notice ? (
-        <span className={styles.accountNotice} role="status">
-          {notice}
-        </span>
-      ) : null}
-    </>
-  );
   return (
     <div className={styles.shell}>
-      <App runtime={runtime} account={account} />
+      <App runtime={runtime} />
       {picker && (
         <ServerFolderPicker
           listDirectories={(path) =>

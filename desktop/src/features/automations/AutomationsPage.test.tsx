@@ -35,6 +35,7 @@ const timestamp = "2026-07-29T02:00:00Z";
 const project: Project = {
   id: "project-automation-test",
   canonicalPath: "/workspace/automation-test",
+  folderExists: true,
   displayName: "Automation test",
   trustState: "trusted",
   settings: {},
@@ -302,13 +303,16 @@ class AutomationRuntime implements ClientRuntime {
 function renderPage(
   runtime: AutomationRuntime,
   onThreadCreated = vi.fn(),
+  onOpenThread = vi.fn(),
+  onDirtyChange = vi.fn(),
 ) {
   return render(
     <AutomationsPage
       runtime={runtime}
       project={project}
       onThreadCreated={onThreadCreated}
-      onOpenThread={vi.fn()}
+      onOpenThread={onOpenThread}
+      onDirtyChange={onDirtyChange}
     />,
   );
 }
@@ -407,6 +411,26 @@ describe("AutomationsPage", () => {
     expect(runtime.count("automation/create")).toBe(0);
   });
 
+  it("asks before a half-written automation is left", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const onDirtyChange = vi.fn();
+    renderPage(new AutomationRuntime(), vi.fn(), vi.fn(), onDirtyChange);
+
+    await screen.findByRole("heading", { name: "Repository caretaker" });
+    fireEvent.click(screen.getByRole("button", { name: "New automation" }));
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    fireEvent.change(screen.getByLabelText("Goal prompt"), {
+      target: { value: "A long prompt" },
+    });
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "Automations" }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText("Goal prompt")).toHaveProperty(
+      "value",
+      "A long prompt",
+    );
+  });
+
   it("round-trips a 90-second definition while editing only its name", async () => {
     const runtime = new AutomationRuntime();
     runtime.automations = [
@@ -436,11 +460,10 @@ describe("AutomationsPage", () => {
     const update = runtime.requests.find(
       (request) => request.method === "automation/update",
     );
-    expect(update?.params).toMatchObject({
+    // What another window may have changed since is not sent back.
+    expect(update?.params).toEqual({
       automationId: "auto-automation-test",
       name: "Updated 90-second caretaker",
-      intervalSeconds: 90,
-      status: "paused",
     });
   });
 
@@ -482,6 +505,38 @@ describe("AutomationsPage", () => {
         screen.queryByRole("heading", { name: "Updated caretaker" }),
       ).toBeNull(),
     );
+  });
+
+  it("leads from a blocked run to its Session, and lets it be removed", async () => {
+    const runtime = new AutomationRuntime();
+    runtime.runs = [
+      { ...completedRun(runtime.automations[0]), status: "blocked", completedAt: null },
+    ];
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const onOpenThread = vi.fn();
+    renderPage(runtime, vi.fn(), onOpenThread);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "It needs you, go to its Session" }),
+    );
+    expect(onOpenThread).toHaveBeenCalledWith(goalThread().id);
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(runtime.count("automation/remove")).toBe(1));
+    expect(vi.mocked(window.confirm).mock.calls[0][0]).toContain(
+      "Its last run is not finished and ends here.",
+    );
+  });
+
+  it("says why an automation at work cannot be removed", async () => {
+    const runtime = new AutomationRuntime();
+    runtime.runs = [
+      { ...completedRun(runtime.automations[0]), status: "running", completedAt: null },
+    ];
+    renderPage(runtime);
+
+    const remove = await screen.findByRole("button", { name: "Remove" });
+    expect((remove as HTMLButtonElement).disabled).toBe(true);
+    expect(remove.title).toContain("It is at work.");
   });
 
   it("refreshes the visible Run history on automation.updated", async () => {
@@ -666,6 +721,7 @@ describe("AutomationsPage", () => {
         project={project}
         onThreadCreated={onThreadCreated}
         onOpenThread={onOpenThread}
+        onDirtyChange={vi.fn()}
       />,
     );
 
@@ -703,6 +759,7 @@ describe("AutomationsPage", () => {
         project={nextProject}
         onThreadCreated={onThreadCreated}
         onOpenThread={onOpenThread}
+        onDirtyChange={vi.fn()}
       />,
     );
 

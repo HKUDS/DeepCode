@@ -17,6 +17,7 @@ import {
   Sparkles,
   Target,
   TerminalSquare,
+  Undo2,
   Wrench,
   X,
 } from "lucide-react";
@@ -33,13 +34,16 @@ import type {
   Turn,
 } from "../../generated/app-server";
 import { fileName, splitContextFiles } from "../execution/contextFiles";
+import { serviceText } from "../../app/serviceText";
 import { sessionTitle } from "../../app/sessionTitle";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
+import { CopyButton } from "../../components/CopyButton";
 import { ApprovalCard } from "../execution/ApprovalCard";
 import { effortLabel } from "../execution/effortLabel";
 import { GoalOutcomeView } from "../goal/GoalOutcomeView";
 import {
   activityLabel,
+  agentStopText,
   approvalCategoryLabel,
   approvalOutcome,
   isWarning,
@@ -77,6 +81,10 @@ interface TurnBlockProps {
   /** A Paper2Code run is retried from its own box, not from the Turn. */
   paper?: boolean;
   busy: boolean;
+  /** Whether a Turn could start in this Session now. */
+  canRetry: boolean;
+  /** Why nothing can be taken back now, or null. */
+  noRewind: string | null;
   /** The Session this queued Turn stands behind, if one is known. */
   heldBy: Thread | null;
   onOpenThread(threadId: string): void;
@@ -86,9 +94,17 @@ interface TurnBlockProps {
   onRetryTurn(turnId: string): void;
   onOpenModelSettings(): void;
   onCancelQueuedTurn(turnId: string): void;
+  /** Go back to before this Turn's message. */
+  onRewind(turnId: string): void;
 }
 
 const activeTurnStatuses = new Set(["queued", "running", "waiting_approval"]);
+/** The Turn did not end itself, and nobody stopped it: DeepCode went away. */
+const serviceStops = new Set([
+  "application_restarted",
+  "worker_crashed",
+  "application_closed",
+]);
 const summaryVisibleItemKinds = new Set<Item["kind"]>([
   "file_change",
   "diff",
@@ -227,6 +243,7 @@ function ActivityItem({
   onOpenInspector,
   onRespondToApproval,
   transcriptMode,
+  following,
 }: {
   item: Item;
   approval: Approval | undefined;
@@ -236,11 +253,14 @@ function ActivityItem({
   onOpenInspector(tab?: DesktopInspectorTab): void;
   onRespondToApproval(approvalId: string, decision: ApprovalDecision): void;
   transcriptMode: TranscriptMode;
+  following: boolean;
 }) {
   const { t } = useTranslation();
   const folder = useSessionFolder();
   if (item.kind === "reasoning_summary") {
-    return <ReasoningBlock item={item} mode={transcriptMode} />;
+    return (
+      <ReasoningBlock item={item} mode={transcriptMode} following={following} />
+    );
   }
   if (item.kind === "approval_request" && approval) {
     if (approval.status === "pending") {
@@ -267,7 +287,11 @@ function ActivityItem({
   const warning = isWarning(item);
   const stopped = wasStopped(item);
   if (item.kind === "error" && !warning) {
-    return <p className={styles.runError}>{presentation.body ?? item.summary}</p>;
+    return (
+      <p className={styles.runError}>
+        {serviceText(presentation.body ?? item.summary)}
+      </p>
+    );
   }
   const body = presentation.body;
   const hasBody = Boolean(body && body.trim() && body.trim() !== item.summary.trim());
@@ -420,24 +444,9 @@ const tallyLabels: Record<WorkTally, [key: string, fallback: string]> = {
  * any other failure keeps the service's message.
  */
 function turnErrorText(turn: Turn, t: TFunction): string | null {
-  if (turn.errorCode !== "AGENT_TURN_FAILED") return turn.errorMessage;
-  switch (turn.stopReason) {
-    case "error":
-      return t("turn.failed.error", "The agent stopped because of an error.");
-    case "empty_final_response":
-      return t("turn.failed.empty", "The model returned an empty answer.");
-    case "busy":
-      return t("turn.failed.busy", "The Session was busy with another Turn.");
-    case "invalid_skill":
-      return t("turn.failed.invalidSkill", "A selected skill could not be loaded.");
-    case "no_progress":
-      return t(
-        "turn.failed.noProgress",
-        "The agent stopped: its recent tool calls kept bringing nothing new.",
-      );
-    default:
-      return turn.errorMessage;
-  }
+  const stopped =
+    turn.errorCode === "AGENT_TURN_FAILED" ? agentStopText(turn.stopReason, t) : null;
+  return stopped ?? (turn.errorMessage && serviceText(turn.errorMessage));
 }
 
 /** How a skill came into a Turn, in words; its revision hash is not for people. */
@@ -641,6 +650,8 @@ function AssistantMessage({ item }: { item: Item }) {
   const presentation = presentItem(item, t);
   const phase =
     item.payload.phase === "commentary" ? "commentary" : "final_answer";
+  const text = presentation.body ?? item.summary;
+  const streaming = item.status === "in_progress";
   return (
     <article
       className={styles.assistantMessage}
@@ -654,16 +665,25 @@ function AssistantMessage({ item }: { item: Item }) {
       </span>
       <div
         className={styles.messageBody}
-        aria-live={item.status === "in_progress" ? "polite" : undefined}
+        aria-live={streaming ? "polite" : undefined}
       >
-        <MarkdownContent>{presentation.body ?? item.summary}</MarkdownContent>
-        {item.status === "in_progress" ? (
+        <MarkdownContent>{text}</MarkdownContent>
+        {streaming ? (
           <span
             className={styles.streamingCursor}
             aria-label={t("turn.responding", "Agent is responding")}
           />
         ) : null}
       </div>
+      {phase === "final_answer" && !streaming ? (
+        <div className={styles.copyMessage}>
+          <CopyButton
+            text={text}
+            label={t("turn.copyAnswer", "Copy answer")}
+            iconOnly
+          />
+        </div>
+      ) : null}
     </article>
   );
 }
@@ -679,6 +699,8 @@ export function TurnBlock({
   approvalsByItem,
   selectedItemId,
   busy,
+  canRetry,
+  noRewind,
   heldBy,
   onOpenThread,
   onSelectItem,
@@ -687,6 +709,7 @@ export function TurnBlock({
   onRetryTurn,
   onOpenModelSettings,
   onCancelQueuedTurn,
+  onRewind,
   transcriptMode,
   following,
   goalOutcome,
@@ -701,9 +724,10 @@ export function TurnBlock({
     );
     return {
       id: item.id,
-      // A Paper2Code run is asked for by its source alone.
+      // A Paper2Code run is asked for by its source alone. Older ones carry the
+      // name of the uploaded copy.
       text: item.payload.workflowRunId
-        ? prompt.replace(/^Run Paper2Code from \w+: /, "")
+        ? prompt.replace(/^Run Paper2Code from \w+: (deepcode-upload-[0-9a-f]{24}-)?/, "")
         : prompt,
       files: paths,
       skills: itemSkills(item),
@@ -727,7 +751,12 @@ export function TurnBlock({
   const orderedItems = timelineItems(group);
   const lastChange = [...orderedItems]
     .reverse()
-    .find((item) => item.kind === "file_change" || item.kind === "diff");
+    .find(
+      (item) =>
+        (item.kind === "file_change" || item.kind === "diff") &&
+        item.status !== "failed" &&
+        item.status !== "declined",
+    );
   const explained = orderedItems.some(
     (item) => item.kind === "error" && !isWarning(item),
   );
@@ -736,7 +765,9 @@ export function TurnBlock({
     group.turn?.status === "interrupted" ||
     group.completion?.status === "failed";
   const errorMessage =
-    group.completion?.payload.stopReason === "application_restarted"
+    serviceStops.has(
+      String(group.completion?.payload.stopReason ?? group.turn?.stopReason),
+    )
       ? t(
           "turn.restarted",
           "The previous process stopped. Retry from the same prompt.",
@@ -758,6 +789,7 @@ export function TurnBlock({
       onOpenInspector={onOpenInspector}
       onRespondToApproval={onRespondToApproval}
       transcriptMode={transcriptMode}
+      following={following}
     />
   );
   const renderItem = (item: Item) => {
@@ -771,7 +803,10 @@ export function TurnBlock({
     );
   };
 
-  const renderMessage = (message: ReturnType<typeof messageView>) => (
+  const renderMessage = (
+    message: ReturnType<typeof messageView>,
+    index?: number,
+  ) => (
     <article
       className={styles.userMessage}
       data-queued={queued}
@@ -785,8 +820,28 @@ export function TurnBlock({
           transcriptMode={transcriptMode}
         />
       ) : (
-        <div className={styles.userBubble}>
-          <MarkdownContent>{message.text}</MarkdownContent>
+        <div className={styles.userLine}>
+          <div className={styles.userBubble}>{message.text}</div>
+          <div className={styles.copyMessage}>
+            <CopyButton
+              text={message.text}
+              label={t("turn.copyMessage", "Copy message")}
+              iconOnly
+            />
+            {index === 0 && turnId && group.turn?.prompt && !queued && !paper ? (
+              <button
+                type="button"
+                aria-label={t("turn.rewind", "Go back to before this message")}
+                title={
+                  noRewind ?? t("turn.rewind", "Go back to before this message")
+                }
+                disabled={busy || noRewind !== null}
+                onClick={() => onRewind(turnId)}
+              >
+                <Undo2 size={14} />
+              </button>
+            ) : null}
+          </div>
         </div>
       )}
       {message.files.length ? (
@@ -905,7 +960,7 @@ export function TurnBlock({
             <button
               type="button"
               onClick={() => onRetryTurn(turnId)}
-              disabled={busy}
+              disabled={busy || !canRetry}
             >
               <RotateCcw size={14} />
               {t("turn.retry", "Retry")}
@@ -942,7 +997,9 @@ export function TurnBlock({
             headingId={goalOutcomeHeading}
             // The only runtime outcome a Turn decides is the block after it
             // failed, and its reason is that Turn's error, shown above.
-            showReason={!(goalOutcome.source === "runtime" && errorMessage)}
+            showReason={
+              !(goalOutcome.source === "runtime" && (errorMessage || explained))
+            }
             onSelectEvidence={(itemId) => {
               onSelectItem(itemId);
               onOpenInspector("details");

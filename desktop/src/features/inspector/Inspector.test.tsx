@@ -91,7 +91,9 @@ function workbenchRuntime() {
           truncated: false,
         };
       case "git/status":
-        return { status: null };
+        return { status: { branch: "main", entries: [] } };
+      case "file/write":
+        throw Object.assign(new Error("changed"), { code: "FILE_CHANGED" });
       case "git/diff":
         return { files: [diff("main.ts"), diff("other.ts")] };
       case "test/discover":
@@ -118,12 +120,15 @@ function TestInspector({
   runtime,
   initialTab = "files",
   items = [],
+  requestedFile = null,
 }: {
   runtime: ClientRuntime;
   items?: Item[];
+  requestedFile?: string | null;
   initialTab?: DesktopInspectorTab;
 }) {
   const [tab, setTab] = useState<DesktopInspectorTab>(initialTab);
+  const [requested, setRequested] = useState(requestedFile);
   return (
     <Inspector
       runtime={runtime}
@@ -138,6 +143,8 @@ function TestInspector({
       onSelectItem={vi.fn()}
       onTabChange={setTab}
       onDirtyChange={vi.fn()}
+      requestedFile={requested}
+      onFileOpened={() => setRequested(null)}
       onClose={vi.fn()}
     />
   );
@@ -149,6 +156,17 @@ afterEach(() => {
 });
 
 describe("Inspector", () => {
+  it("opens the file an answer links to", async () => {
+    const { request, runtime } = workbenchRuntime();
+    render(<TestInspector runtime={runtime} requestedFile="src/linked.ts" />);
+    const editor = await screen.findByLabelText<HTMLTextAreaElement>("File editor");
+    await waitFor(() => expect(editor.value).toBe("saved src/linked.ts"));
+    expect(request).toHaveBeenCalledWith(
+      "file/read",
+      expect.objectContaining({ path: "src/linked.ts" }),
+    );
+  });
+
   it("keeps an unsaved draft when a change is opened in the editor", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const { request, runtime } = workbenchRuntime();
@@ -230,5 +248,22 @@ describe("Inspector", () => {
       query: "inner",
       limit: 100,
     });
+  });
+
+  it("offers a way out when the file changed on disk", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { runtime } = workbenchRuntime();
+    render(<TestInspector runtime={runtime} />);
+    fireEvent.click(await screen.findByRole("button", { name: /main\.ts/ }));
+    const editor = (await screen.findByLabelText("File editor")) as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: "my edit" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("button", { name: "Overwrite" })).toBeTruthy();
+    expect(editor.value).toBe("my edit");
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    await waitFor(() => expect(editor.value).toBe("saved main.ts"));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Overwrite" })).toBeNull();
   });
 });

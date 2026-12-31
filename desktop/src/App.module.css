@@ -7,6 +7,11 @@
   background: var(--surface-shell);
 }
 
+/* Under the access notice. It keeps its size, so places scrolled to stay. */
+.shell[inert] {
+  visibility: hidden;
+}
+
 .shell[data-inspector="true"] {
   grid-template-columns: 248px minmax(420px, 1fr) minmax(370px, 34%);
 }
@@ -21,6 +26,12 @@
   grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
   background: var(--surface-canvas);
+}
+
+/* Everything on the page lies above its backdrop. */
+.workspace[data-backdrop] > .threadViewport {
+  position: relative;
+  z-index: 1;
 }
 
 /* A Session with nothing said yet: the heading and the message box meet a
@@ -156,6 +167,32 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-float);
+}
+
+/* Two Sessions side by side; the review panel then floats. */
+.shell[data-beside] {
+  grid-template-columns: 248px minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.beside {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-left: 1px solid var(--border-subtle);
+  color-scheme: normal;
+}
+
+.dropBeside {
+  position: absolute;
+  z-index: 40;
+  inset: 10px 10px 10px 45%;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--signal);
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklab, var(--surface-raised) 88%, var(--signal));
+  color: var(--signal);
+  font-size: var(--text-sm);
 }
 
 @media (max-width: 920px) {

@@ -7,6 +7,7 @@ import { ComposerBehaviorCard } from "./ComposerBehaviorCard";
 import { LanguageCard } from "./LanguageCard";
 import { DefaultPresetCard } from "./DefaultPresetCard";
 import { GoalCheckingCard } from "./GoalCheckingCard";
+import { NoticesCard } from "./NoticesCard";
 import { PermissionCard } from "./PermissionCard";
 import styles from "../../management/ManagementWorkspace.module.css";
 
@@ -24,6 +25,7 @@ export function GeneralSection(props: SettingsSectionProps) {
         <h2>{t("settings.group.interface", "Interface")}</h2>
         <LanguageCard />
         <ComposerBehaviorCard />
+        <NoticesCard />
       </section>
     </>
   );

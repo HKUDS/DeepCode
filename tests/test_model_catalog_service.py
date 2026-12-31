@@ -188,9 +188,11 @@ def test_catalog_fetch_follows_redirects_only_on_the_same_origin(
     ]
 
 
+@pytest.mark.parametrize("bare", [False, True], ids=["in data", "bare list"])
 def test_catalog_reads_the_served_window_from_vllm_max_model_len(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    bare: bool,
 ) -> None:
     # vLLM's /v1/models reports the window it was started with only as
     # max_model_len; ignoring it falls back to a generic 128k+ guess.
@@ -212,19 +214,16 @@ def test_catalog_reads_the_served_window_from_vllm_max_model_len(
     ).resolve_connection("local-vllm")
 
     def handler(request: httpx.Request) -> httpx.Response:
+        rows = [
+            {
+                "id": "Qwen/Qwen2.5-7B-Instruct",
+                "object": "model",
+                "owned_by": "vllm",
+                "max_model_len": 16384,
+            }
+        ]
         return httpx.Response(
-            200,
-            json={
-                "object": "list",
-                "data": [
-                    {
-                        "id": "Qwen/Qwen2.5-7B-Instruct",
-                        "object": "model",
-                        "owned_by": "vllm",
-                        "max_model_len": 16384,
-                    }
-                ],
-            },
+            200, json=rows if bare else {"object": "list", "data": rows}
         )
 
     real_client = httpx.Client

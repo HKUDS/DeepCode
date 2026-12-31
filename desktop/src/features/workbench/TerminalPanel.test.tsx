@@ -14,6 +14,7 @@ import type {
 } from "../../rpc/contracts";
 import { __setLocaleForTests, initI18n } from "../../app/i18n";
 import { TerminalPanel } from "./TerminalPanel";
+import styles from "./TerminalPanel.module.css";
 
 initI18n();
 
@@ -22,6 +23,7 @@ const state = vi.hoisted(() => ({
     text: string;
     input: (data: string) => void;
     disposed: boolean;
+    sizes: string[];
   }>,
 }));
 vi.mock("@xterm/xterm", () => ({
@@ -30,15 +32,23 @@ vi.mock("@xterm/xterm", () => ({
     cols = 80;
     rows = 24;
     disposed = false;
+    sizes: string[] = [];
     input = (data: string) => {
       void data;
     };
     constructor() {
       state.instances.push(this);
     }
-    loadAddon() {}
+    loadAddon(addon: { activate(terminal: unknown): void }) {
+      addon.activate(this);
+    }
     open() {}
     focus() {}
+    resize(cols: number, rows: number) {
+      this.cols = cols;
+      this.rows = rows;
+      this.sizes.push(`${cols}x${rows} after ${this.text.length}`);
+    }
     clear() {
       this.text = "";
     }
@@ -60,7 +70,13 @@ vi.mock("@xterm/xterm", () => ({
 }));
 vi.mock("@xterm/addon-fit", () => ({
   FitAddon: class {
-    fit() {}
+    terminal?: { resize(cols: number, rows: number): void };
+    activate(terminal: { resize(cols: number, rows: number): void }) {
+      this.terminal = terminal;
+    }
+    fit() {
+      this.terminal?.resize(40, 12);
+    }
   },
 }));
 
@@ -77,8 +93,11 @@ function harness(initial = true) {
     exists: initial,
     text: "startup\r\n",
     exited: false,
+    /** A second shell, from before a Session had only one. */
+    other: false,
     phase: "ready" as SidecarStatus["phase"],
   };
+  const second = { ...info, terminalId: "term_other", pid: 43 };
   const notifications = new Set<(value: AnyRpcNotification) => void>();
   const statuses = new Set<(value: SidecarStatus) => void>();
   const status = () =>
@@ -89,19 +108,29 @@ function harness(initial = true) {
       },
     }) as SidecarStatus;
   const request = vi.fn(
-    async (method: string, params: { offset?: number; data?: string }) => {
+    async (
+      method: string,
+      params: { offset?: number; data?: string; terminalId?: string },
+    ) => {
+      const isSecond = params.terminalId === second.terminalId;
       if (method === "terminal/list")
         return {
-          terminals: backend.exists
-            ? [
-                {
-                  terminal: info,
-                  exited: backend.exited,
-                  exitCode: backend.exited ? 0 : null,
-                },
-              ]
-            : [],
+          terminals: [
+            ...(backend.other
+              ? [{ terminal: second, exited: false, exitCode: null }]
+              : []),
+            ...(backend.exists
+              ? [
+                  {
+                    terminal: info,
+                    exited: backend.exited,
+                    exitCode: backend.exited ? 0 : null,
+                  },
+                ]
+              : []),
+          ],
         };
+      if (method === "terminal/resize") return { terminal: info };
       if (method === "terminal/create") {
         backend.exists = true;
         return { terminal: info };
@@ -115,7 +144,7 @@ function harness(initial = true) {
       if (method === "terminal/read") {
         const offset = params.offset ?? 0;
         return {
-          terminalId: info.terminalId,
+          terminalId: isSecond ? second.terminalId : info.terminalId,
           threadId: info.threadId,
           data: backend.text.slice(offset),
           offset,
@@ -124,8 +153,8 @@ function harness(initial = true) {
           headOffset: backend.text.length,
           hasMore: false,
           truncated: false,
-          exited: backend.exited,
-          exitCode: backend.exited ? 0 : null,
+          exited: !isSecond && backend.exited,
+          exitCode: !isSecond && backend.exited ? 0 : null,
         };
       }
       throw new Error(method);
@@ -276,6 +305,76 @@ describe("TerminalPanel recovery", () => {
     expect(await screen.findByText("已退出")).toBeTruthy();
     expect(state.instances.at(-1)?.text).toBe(
       test.backend.text + "\r\n[进程已退出 0]\r\n",
+    );
+  });
+
+  it("replays at the shell's size, then fits the panel", async () => {
+    const test = harness();
+    render(<TerminalPanel {...test.props} />);
+    await waitFor(() =>
+      expect(state.instances[0]?.sizes).toEqual([
+        "80x24 after 0",
+        `40x12 after ${test.backend.text.length}`,
+      ]),
+    );
+    expect(test.request).toHaveBeenCalledWith("terminal/resize", {
+      threadId: "thread-1",
+      terminalId: "term_test",
+      columns: 40,
+      rows: 12,
+    });
+  });
+
+  it("shows a terminal once another window starts it, and the next one after Close", async () => {
+    const test = harness(false);
+    const { container } = render(<TerminalPanel {...test.props} />);
+    const start = screen.getByRole("button", { name: "Start terminal" });
+    await waitFor(() => expect(start).toHaveProperty("disabled", false));
+    test.backend.exists = true;
+    test.backend.other = true;
+    const output = (threadId: string): AnyRpcNotification => ({
+      jsonrpc: "2.0",
+      method: "terminal.output",
+      params: { threadId, terminalId: "term_test", data: "$ ", nextOffset: 2 },
+    });
+    const lists = () =>
+      test.request.mock.calls.filter(([method]) => method === "terminal/list").length;
+    const before = lists();
+    act(() => test.notifications.forEach((receive) => receive(output("another"))));
+    expect(lists()).toBe(before);
+    act(() =>
+      test.notifications.forEach((receive) => {
+        receive(output("thread-1"));
+        receive(output("thread-1"));
+      }),
+    );
+    await screen.findByText("PID 42");
+    expect(lists()).toBe(before + 1);
+    // It keeps the size the other window gave it, until this one is used.
+    await waitFor(() => expect(state.instances[0].text).toBe(test.backend.text));
+    const resized = () =>
+      test.request.mock.calls.filter(([method]) => method === "terminal/resize").length;
+    expect(resized()).toBe(0);
+    fireEvent.focusIn(container.querySelector(`.${styles.host}`)!);
+    expect(resized()).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await screen.findByText("PID 43");
+    expect(test.request).not.toHaveBeenCalledWith("terminal/create", expect.anything());
+  });
+
+  it("joins the terminal that another window started", async () => {
+    const test = harness();
+    test.backend.exists = false;
+    render(<TerminalPanel {...test.props} />);
+    const start = screen.getByRole("button", { name: "Start terminal" });
+    await waitFor(() => expect(start).toHaveProperty("disabled", false));
+    test.backend.exists = true;
+    fireEvent.click(start);
+    await screen.findByText("PID 42");
+    expect(test.request).not.toHaveBeenCalledWith(
+      "terminal/create",
+      expect.anything(),
     );
   });
 });

@@ -25,3 +25,8 @@ it("puts names before paths and keeps hidden files out until asked for", () => {
   expect(paths("tests/")).toEqual(["tests/test_restock.py"]);
   expect(paths(".e")).toEqual([".env"]);
 });
+
+it("goes on into a folder whose name has a space", () => {
+  expect(at('see @"my docs/pl')).toEqual({ kind: "@", start: 4, query: "my docs/pl" });
+  expect(at('see "my docs/plan.md" ')).toBeNull();
+});

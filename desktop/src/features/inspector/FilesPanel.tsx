@@ -3,6 +3,7 @@ import { Fragment, lazy, Suspense, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useDarkMode } from "../../app/useDarkMode";
+import { confirmDiscard } from "../../app/useUnsavedEdits";
 import type { FileEntry } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
 import { useFileMatches } from "../execution/promptSuggestions";
@@ -80,6 +81,10 @@ export function FilesPanel({
       );
     });
 
+  const reload = async (path: string) => {
+    if (await confirmDiscard(t)) await workbench.openFile(path);
+  };
+
   if (!workbench.file || browsing) {
     return (
       <div className={styles.filesView}>
@@ -136,7 +141,7 @@ export function FilesPanel({
           <div>
             {onDownload && <button type="button" onClick={() => {
               setDownloadError(null);
-              void onDownload(workbench.file!.path).catch((error) => setDownloadError(String(error)));
+              void onDownload(workbench.file!.path).catch((error) => setDownloadError(error instanceof Error ? error.message : String(error)));
             }}>{t("inspector.files.download", "Download")}</button>}
             {workbench.file.truncated ? (
               <small>
@@ -160,7 +165,34 @@ export function FilesPanel({
             </button>
           </div>
         </header>
-        {downloadError && <p role="alert">{downloadError}</p>}
+        {/* Always there: the editor is the grid's third row. */}
+        <div>
+          {downloadError && <p role="alert">{downloadError}</p>}
+          {workbench.conflict ? (
+            <div className={styles.conflict} role="alert">
+              <span>
+                {t(
+                  "inspector.files.conflict",
+                  "This file changed on disk after you opened it. Reload shows the new version, Overwrite replaces it with yours.",
+                )}
+              </span>
+              <button
+                type="button"
+                disabled={workbench.loading}
+                onClick={() => void reload(workbench.file!.path)}
+              >
+                {t("inspector.files.reload", "Reload")}
+              </button>
+              <button
+                type="button"
+                disabled={!trusted || hasActiveTurn || workbench.loading}
+                onClick={() => void workbench.saveFile(true)}
+              >
+                {t("inspector.files.overwrite", "Overwrite")}
+              </button>
+            </div>
+          ) : null}
+        </div>
         <Suspense
           fallback={
             <div className={styles.editorLoading}>

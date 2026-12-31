@@ -1,44 +1,39 @@
 import {
   Blocks,
-  ChevronRight,
   Clock3,
-  Folder,
-  FolderClock,
   FolderOpen,
   Plus,
   Search,
   Settings,
-  ShieldAlert,
   SquarePen,
   X,
 } from "lucide-react";
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   isRecoveredHistoryProject,
   projectCanExecute,
 } from "../../app/projectPresentation";
 import type { Project, Thread } from "../../generated/app-server";
-import { folderHolder, type WorkingTurns } from "../../app/folderQueue";
+import { MOODS, needsYou, type Mood } from "../../app/attention";
+import { sessionTitle } from "../../app/sessionTitle";
+import { isComposing } from "../../app/composing";
 import type { DesktopDestination } from "../../app/useDesktopUi";
 import { BrandMark } from "../../components/BrandMark";
+import { isDialogOpen } from "../../components/dialogStack";
 import type { SidecarStatus } from "../../rpc/contracts";
 import { runtimePhaseLabel } from "./runtimePhaseLabel";
-import { COMMAND_KEY } from "../../platform/commandKey";
+import { COMMAND_KEY, commandHeld } from "../../platform/commandKey";
+import { ProjectRow, type ProjectActions } from "./ProjectRow";
 import { SessionRow } from "./SessionRow";
 import { useProjectDisclosure } from "./useProjectDisclosure";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import styles from "./DesktopSidebar.module.css";
 
 
-interface DesktopSidebarProps {
+interface DesktopSidebarProps extends ProjectActions {
   /** The element id the narrow layout's menu button controls. */
   id?: string;
   /** On a narrow window the sidebar is a drawer, open or closed. */
@@ -49,7 +44,7 @@ interface DesktopSidebarProps {
   onCloseDrawer?(): void;
   projects: Project[];
   threads: Thread[];
-  workingTurns: WorkingTurns;
+  moods: ReadonlyMap<string, Mood>;
   loaded: boolean;
   browserHost?: boolean;
   selectedProjectId: string | null;
@@ -57,8 +52,6 @@ interface DesktopSidebarProps {
   query: string;
   busy: boolean;
   runtime: SidecarStatus;
-  /** The host's own control beside Settings (the browser's sign-out). */
-  account?: ReactNode;
   destination: DesktopDestination;
   settingsOpen: boolean;
   onDestination(destination: DesktopDestination): void;
@@ -86,9 +79,15 @@ function matches(
   project: Project,
   thread: Thread,
   normalizedQuery: string,
+  t: TFunction,
 ): boolean {
   if (!normalizedQuery) return true;
-  return [project.displayName, project.canonicalPath, thread.title, thread.workspacePath]
+  return [
+    project.displayName,
+    project.canonicalPath,
+    sessionTitle(thread.title, t),
+    thread.workspacePath,
+  ]
     .join("\n")
     .toLocaleLowerCase()
     .includes(normalizedQuery);
@@ -103,7 +102,7 @@ function projectDescription(project: Project): string {
 export function DesktopSidebar({
   projects,
   threads,
-  workingTurns,
+  moods,
   loaded,
   browserHost = false,
   selectedProjectId,
@@ -111,7 +110,6 @@ export function DesktopSidebar({
   query,
   busy,
   runtime,
-  account,
   destination,
   settingsOpen,
   onDestination,
@@ -119,6 +117,9 @@ export function DesktopSidebar({
   onQueryChange,
   onOpenProject,
   onSelectProject,
+  onRenameProject,
+  onTrustProject,
+  onRemoveProject,
   onCreateThread,
   onSelectThread,
   onRenameThread,
@@ -136,24 +137,27 @@ export function DesktopSidebar({
   const selectedProject =
     projects.find((project) => project.id === selectedProjectId) ?? null;
   const canCreateThread = projectCanExecute(selectedProject);
+  // Here and not in the row: a Session that stops on a question half way
+  // through its new name moves to the top of the list.
+  const [renaming, setRenaming] = useState<Renaming | null>(null);
   // On another page no Session is the one being looked at.
   const activeThreadId = destination === "threads" ? selectedThreadId : null;
-  // Sessions stopped on a question, whatever project they are in. They stand
-  // at the top instead of in their project until they are answered.
+  // Sessions that stand still until someone acts, whatever project they are
+  // in. They stand at the top instead of in their project until then.
   const waitingThreads = useMemo(
     () =>
       threads
-        .filter((thread) => thread.status === "waiting")
+        .filter(needsYou)
         .flatMap((thread) => {
           const project = projects.find((entry) => entry.id === thread.projectId);
-          return project && matches(project, thread, normalizedQuery)
+          return project && matches(project, thread, normalizedQuery, t)
             ? [{ thread, project }]
             : [];
         })
         .sort((left, right) =>
           right.thread.updatedAt.localeCompare(left.thread.updatedAt),
         ),
-    [normalizedQuery, projects, threads],
+    [normalizedQuery, projects, t, threads],
   );
   const projectGroups = useMemo<SidebarProjectGroup[]>(() => {
     const projectById = new Map(projects.map((project) => [project.id, project]));
@@ -168,9 +172,9 @@ export function DesktopSidebar({
         const projectThreads = threads
           .filter(
             (thread) =>
-              thread.projectId === project.id && thread.status !== "waiting",
+              thread.projectId === project.id && !needsYou(thread),
           )
-          .filter((thread) => matches(project, thread, normalizedQuery))
+          .filter((thread) => matches(project, thread, normalizedQuery, t))
           .sort((left, right) =>
             right.updatedAt.localeCompare(left.updatedAt),
           );
@@ -189,11 +193,11 @@ export function DesktopSidebar({
       .filter(
         (thread) =>
           recoveredProjectIds.has(thread.projectId) &&
-          thread.status !== "waiting",
+          !needsYou(thread),
       )
       .filter((thread) => {
         const project = projectById.get(thread.projectId);
-        return project ? matches(project, thread, normalizedQuery) : false;
+        return project ? matches(project, thread, normalizedQuery, t) : false;
       })
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     if (recoveredThreads.length > 0) {
@@ -226,9 +230,9 @@ export function DesktopSidebar({
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-      // Behind a panel that holds the keyboard, the sidebar takes no shortcut.
-      if (inert) return;
+      if (!commandHeld(event) || event.altKey) return;
+      // Behind something that holds the keyboard, the sidebar takes no shortcut.
+      if (inert || isDialogOpen()) return;
       if (event.key.toLocaleLowerCase() === "k") {
         event.preventDefault();
         if (drawer === "closed") {
@@ -304,7 +308,7 @@ export function DesktopSidebar({
               // An Enter that ends an input method's composition is not one.
               if (
                 event.key === "Enter" &&
-                !event.nativeEvent.isComposing &&
+                !isComposing(event.nativeEvent) &&
                 normalizedQuery &&
                 found
               ) {
@@ -365,7 +369,12 @@ export function DesktopSidebar({
                 thread={thread}
                 note={projects.length > 1 ? project.displayName : undefined}
                 active={thread.id === activeThreadId}
+                mood="waiting"
                 busy={busy}
+                renaming={renaming?.threadId === thread.id ? renaming.name : null}
+                onRenaming={(name) =>
+                  setRenaming(name === null ? null : { threadId: thread.id, name })
+                }
                 onSelect={onSelectThread}
                 onRename={onRenameThread}
                 onArchive={onArchiveThread}
@@ -407,14 +416,29 @@ export function DesktopSidebar({
               Boolean(normalizedQuery) || disclosure.isExpanded(group.key);
             return (
               <section className={styles.projectGroup} key={group.key}>
-                <button
-                  type="button"
-                  className={styles.projectButton}
-                  data-active={group.active}
-                  data-static={!project || undefined}
-                  aria-expanded={expanded}
-                  aria-controls={`project-sessions-${group.key}`}
-                  onClick={() => {
+                <ProjectRow
+                  project={project}
+                  name={group.displayName}
+                  description={group.description}
+                  active={group.active}
+                  expanded={expanded}
+                  controls={`project-sessions-${group.key}`}
+                  mood={
+                    expanded
+                      ? undefined
+                      : MOODS.find(
+                          (mood) =>
+                            mood !== "idle" &&
+                            group.threads.some((thread) => moods.get(thread.id) === mood),
+                        )
+                  }
+                  working={threads.some(
+                    (thread) =>
+                      thread.projectId === project?.id &&
+                      (thread.status === "running" || thread.status === "waiting"),
+                  )}
+                  busy={busy}
+                  onOpen={() => {
                     if (project && project.id !== selectedProjectId) {
                       disclosure.expand(group.key);
                       onSelectProject(project.id);
@@ -422,37 +446,14 @@ export function DesktopSidebar({
                       disclosure.toggle(group.key);
                     }
                   }}
-                  title={project?.canonicalPath ?? group.description}
-                >
-                  {project ? (
-                    group.active ? (
-                      <FolderOpen size={16} />
-                    ) : (
-                      <Folder size={16} />
-                    )
-                  ) : (
-                    <FolderClock size={16} />
-                  )}
-                  <strong>{group.displayName}</strong>
-                  {project?.trustState === "untrusted" ? (
-                    <ShieldAlert
-                      size={14}
-                      className={styles.untrusted}
-                      aria-label={t("sidebar.projectUntrusted", "Project not trusted")}
-                    />
-                  ) : null}
-                  <ChevronRight
-                    size={14}
-                    className={styles.disclosure}
-                    aria-hidden="true"
-                  />
-                </button>
+                  onRenameProject={onRenameProject}
+                  onTrustProject={onTrustProject}
+                  onRemoveProject={onRemoveProject}
+                />
 
                 <ProjectSessions
                   id={`project-sessions-${group.key}`}
-                  isQueued={(thread) =>
-                    folderHolder(thread, threads, workingTurns) !== null
-                  }
+                  moods={moods}
                   expanded={
                     expanded &&
                     // Its only Sessions stand under "Waiting for you".
@@ -463,6 +464,8 @@ export function DesktopSidebar({
                   selectedThreadId={activeThreadId}
                   searching={Boolean(normalizedQuery)}
                   busy={busy}
+                  renaming={renaming}
+                  onRenaming={setRenaming}
                   onSelectThread={(threadId) => {
                     disclosure.expand(group.key);
                     onSelectThread(threadId);
@@ -487,7 +490,6 @@ export function DesktopSidebar({
           <Settings size={16} />
           {t("sidebar.settings", "Settings")}
         </button>
-        {account}
         {/* Ready is the normal state: a dot, and the words for a screen reader. */}
         <span
           className={runtime.phase === "ready" ? styles.srOnly : styles.runtimePhase}
@@ -507,14 +509,22 @@ export function DesktopSidebar({
 
 const SESSION_PREVIEW_LIMIT = 6;
 
+/** A Session's new name, as far as it has been typed. */
+interface Renaming {
+  threadId: string;
+  name: string;
+}
+
 interface ProjectSessionsProps {
   id: string;
-  isQueued(thread: Thread): boolean;
+  moods: ReadonlyMap<string, Mood>;
   expanded: boolean;
   threads: Thread[];
   selectedThreadId: string | null;
   searching: boolean;
   busy: boolean;
+  renaming: Renaming | null;
+  onRenaming(renaming: Renaming | null): void;
   onSelectThread(threadId: string): void;
   onRenameThread(threadId: string, title: string): Promise<void>;
   onArchiveThread(threadId: string): Promise<void>;
@@ -523,12 +533,14 @@ interface ProjectSessionsProps {
 
 function ProjectSessions({
   id,
-  isQueued,
+  moods,
   expanded,
   threads,
   selectedThreadId,
   searching,
   busy,
+  renaming,
+  onRenaming,
   onSelectThread,
   onRenameThread,
   onArchiveThread,
@@ -542,12 +554,12 @@ function ProjectSessions({
   const visibleThreads =
     searching || showAll
       ? threads
-      : // The latest few, and always the open one and those at work.
+      : // The latest few, and always the open one and those with news.
         threads.filter(
           (thread, index) =>
             index < SESSION_PREVIEW_LIMIT ||
             thread.id === selectedThreadId ||
-            thread.status === "running",
+            (moods.get(thread.id) ?? "idle") !== "idle",
         );
   const hiddenCount = threads.length - visibleThreads.length;
 
@@ -561,8 +573,12 @@ function ProjectSessions({
             key={thread.id}
             thread={thread}
             active={thread.id === selectedThreadId}
-            queued={isQueued(thread)}
+            mood={moods.get(thread.id) ?? "idle"}
             busy={busy}
+            renaming={renaming?.threadId === thread.id ? renaming.name : null}
+            onRenaming={(name) =>
+              onRenaming(name === null ? null : { threadId: thread.id, name })
+            }
             onSelect={onSelectThread}
             onRename={onRenameThread}
             onArchive={onArchiveThread}

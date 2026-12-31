@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -385,9 +386,7 @@ class WorkflowService:
             thread = threads.get(run.thread_id)
             if thread is None:
                 raise ThreadNotFoundError(f"thread not found: {run.thread_id}")
-            resumed_thread = replace(
-                thread, status=ThreadStatus.RUNNING, updated_at=now
-            )
+            resumed_thread = thread.with_turn_status(ThreadStatus.RUNNING, now)
             threads.update(resumed_thread)
             item_id = interaction.get("itemId")
             items = ItemRepository(connection)
@@ -728,6 +727,8 @@ class WorkflowService:
                 execution_profile=phase_profiles["implementation"],
             )
             turns.add(turn)
+            # Work nobody can see must not go on: its project is listed again.
+            ProjectRepository(connection).set_hidden(project.id, False)
             runs = WorkflowRepository(connection)
             run = WorkflowRun(
                 thread_id=thread_id,
@@ -774,7 +775,7 @@ class WorkflowService:
             )
             items.add(user_item)
             running_thread = replace(
-                thread, status=ThreadStatus.RUNNING, updated_at=now
+                thread, status=ThreadStatus.RUNNING, queued=True, updated_at=now
             )
             threads.update(running_thread)
             event_repo = EventRepository(connection)
@@ -913,9 +914,14 @@ class WorkflowService:
                     claim=claim,
                 )
         except asyncio.CancelledError:
+            closed = (
+                self.registry.closing
+                and self.read(run_id).turn.cancel_requested_at is None
+            )
             self._finish(
                 run_id,
                 status=WorkflowStatus.CANCELLED,
+                turn_stop_reason="application_closed" if closed else None,
                 claim=claim,
             )
             raise
@@ -980,6 +986,9 @@ class WorkflowService:
                 started_at=turn.started_at or now,
             )
             turns.update(running_turn)
+            thread = ThreadRepository(connection).get(run.thread_id)
+            if thread is None:
+                raise ThreadNotFoundError(f"thread not found: {run.thread_id}")
             event_repo = EventRepository(connection)
             events.extend(
                 (
@@ -994,6 +1003,11 @@ class WorkflowService:
                         turn_id=run.turn_id,
                         type="turn.updated",
                         payload={"turn": turn_view(running_turn)},
+                    ),
+                    event_repo.append(
+                        thread_id=run.thread_id,
+                        type="thread.status_changed",
+                        payload={"thread": thread_view(thread)},
                     ),
                 )
             )
@@ -1228,9 +1242,7 @@ class WorkflowService:
             thread = threads.get(run.thread_id)
             if thread is None:
                 raise ThreadNotFoundError(f"thread not found: {run.thread_id}")
-            waiting_thread = replace(
-                thread, status=ThreadStatus.WAITING, updated_at=now
-            )
+            waiting_thread = thread.with_turn_status(ThreadStatus.WAITING, now)
             threads.update(waiting_thread)
             event_repo = EventRepository(connection)
             events.extend(
@@ -1579,16 +1591,13 @@ class WorkflowService:
             if thread is None:
                 raise ThreadNotFoundError(f"thread not found: {run.thread_id}")
             next_queued = turns.next_queued_for_thread(run.thread_id)
-            settled_thread = replace(
-                thread,
-                status=(
-                    ThreadStatus.RUNNING
-                    if next_queued is not None
-                    else ThreadStatus.FAILED
-                    if status is WorkflowStatus.FAILED
-                    else ThreadStatus.IDLE
-                ),
-                updated_at=now,
+            settled_thread = thread.with_turn_status(
+                ThreadStatus.RUNNING
+                if next_queued is not None
+                else ThreadStatus.FAILED
+                if status is WorkflowStatus.FAILED
+                else ThreadStatus.IDLE,
+                now,
             )
             threads.update(settled_thread)
             events.extend(
@@ -1858,7 +1867,10 @@ def _bounded_json(value: JsonObject, name: str) -> JsonObject:
 
 
 def _workflow_prompt(source_type: str, source: str) -> str:
-    display = Path(source).name if source_type == "local" else source
+    display = source
+    if source_type == "local":
+        # An uploaded copy goes by the name it was sent with.
+        display = re.sub(r"^deepcode-upload-[0-9a-f]{24}-", "", Path(source).name)
     return f"Run Paper2Code from {source_type}: {display}"[:2_000]
 
 

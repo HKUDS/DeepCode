@@ -8,6 +8,8 @@ from openai import AsyncOpenAI
 
 from core.config import ConnectionProfileConfig, DeepCodeConfig
 from core.domain.execution_profile import ExecutionProfile, ExecutionSelection
+from core.providers.anthropic import AnthropicProvider
+from core.providers.base import LLMProvider
 from core.providers.credentials import CredentialStore
 from core.providers.openai_compat import OpenAICompatProvider
 from core.providers.profiles import ConnectionResolver
@@ -799,3 +801,44 @@ def test_role_alternation_merges_block_content_instead_of_dropping(first, second
     content = merged[1]["content"]
     assert isinstance(content, list) and len(content) == 2
     assert content[0] == {"type": "text", "text": "look at this"}
+
+
+@pytest.mark.parametrize("provider", [OpenAICompatProvider, AnthropicProvider])
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        ({"message": "model is loading", "type": "x"}, "model is loading"),
+        ({"type": "error", "error": {"message": "Overloaded"}}, "Overloaded"),
+        ({"error": "model not found"}, "model not found"),
+        # A router says little itself; what the provider behind it said counts.
+        (
+            {
+                "message": "Provider returned error",
+                "metadata": {"raw": "maximum context length is 8192"},
+            },
+            "Provider returned error: maximum context length is 8192",
+        ),
+        ({"detail": "Not Found"}, "{'detail': 'Not Found'}"),
+        ("plain text", "plain text"),
+    ],
+)
+def test_a_provider_error_is_told_in_its_own_words(provider, body, said):
+    error = RuntimeError("request failed")
+    error.body = body
+    assert provider._handle_error(error).content == f"Error: {said}"
+
+
+def test_the_hint_about_a_local_server_hides_the_password_in_its_address():
+    told = OpenAICompatProvider._handle_error(
+        RuntimeError("Connection error."),
+        spec=find_by_name("ollama"),
+        api_base="http://bob:hunter2@127.0.0.1:9/v1",
+    ).content
+    assert "http://127.0.0.1:9/v1" in told
+    assert "hunter2" not in told
+
+
+def test_an_error_known_by_its_code_alone_is_still_retried():
+    error = RuntimeError("request failed")
+    error.body = {"message": "Provider returned error", "code": 502}
+    assert LLMProvider._is_transient_response(OpenAICompatProvider._handle_error(error))

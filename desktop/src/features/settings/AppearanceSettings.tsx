@@ -4,6 +4,7 @@ import {
   APPEARANCE_DEFAULTS,
   APPEARANCE_SETTINGS,
   THEME_PREFERENCES,
+  type AppearanceState,
   type ThemePreference,
 } from "../../app/appearance";
 import {
@@ -15,6 +16,7 @@ import { useAppearance } from "../../app/useAppearance";
 import { parseVsCodeTheme, ThemeImportError } from "../../app/importedTheme";
 import { useTranslation } from "react-i18next";
 import styles from "../management/ManagementWorkspace.module.css";
+import { PageSettings } from "./PageSettings";
 import { SettingRow } from "./SettingRow";
 import themeStyles from "./AppearanceSettings.module.css";
 
@@ -77,9 +79,9 @@ export function AppearanceSettings() {
   useEffect(() => {
     void availableFontCandidates().then(setInstalled);
   }, []);
-  const isDefault = APPEARANCE_SETTINGS.every(
-    (setting) => appearance[setting.key] === APPEARANCE_DEFAULTS[setting.key],
-  ) && appearance.importedTheme === null;
+  const isDefault = Object.entries(APPEARANCE_DEFAULTS).every(
+    ([key, value]) => appearance[key as keyof AppearanceState] === value,
+  );
 
   const importTheme = async (file: File | null) => {
     if (!file) return;
@@ -87,18 +89,16 @@ export function AppearanceSettings() {
     try {
       if (file.size > 1_000_000) {
         throw new ThemeImportError(
-          t(
-            "settings.appearance.importTooLarge",
-            "Theme files must be 1 MB or smaller.",
-          ),
+          "settings.appearance.importTooLarge",
+          "Theme files must be 1 MB or smaller.",
         );
       }
       const importedTheme = parseVsCodeTheme(await file.text(), file.name);
       update({ importedTheme, theme: "imported" });
     } catch (cause) {
       setImportError(
-        cause instanceof Error
-          ? cause.message
+        cause instanceof ThemeImportError
+          ? t(cause.key, cause.message, cause.values)
           : t(
               "settings.appearance.importFailed",
               "The theme could not be imported.",
@@ -150,6 +150,8 @@ export function AppearanceSettings() {
           );
         })}
       </div>
+
+      <PageSettings />
 
       {ROWS.map((setting) => (
         <SettingRow
@@ -260,7 +262,10 @@ export function AppearanceSettings() {
                 "Imported {{name}} · {{base}} base",
                 {
                   name: appearance.importedTheme.name,
-                  base: appearance.importedTheme.base,
+                  base: t(
+                    `settings.appearance.${appearance.importedTheme.base}`,
+                    appearance.importedTheme.base,
+                  ),
                 },
               )
             : t(

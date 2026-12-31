@@ -79,6 +79,7 @@
 
 .connectionBody > header {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 10px;
 }
@@ -86,6 +87,7 @@
 .connectionBody > header > div {
   display: flex;
   min-width: 0;
+  max-width: 100%;
   align-items: baseline;
   gap: 9px;
 }
@@ -340,6 +342,10 @@
   box-shadow: 0 0 0 2px var(--signal-soft);
 }
 
+.form input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
 .form textarea {
   resize: vertical;
   font: var(--text-2xs)/1.5 var(--font-mono);
@@ -400,6 +406,11 @@
   font: var(--text-2xs) var(--font-ui);
 }
 
+.editor > footer .problem {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
 .editor footer .saveButton,
 .editor footer .saveButton:hover {
   border-color: var(--text-primary);
@@ -424,6 +435,14 @@
 
   .form {
     grid-template-columns: 1fr;
+  }
+
+  .editor > footer {
+    flex-wrap: wrap;
+  }
+
+  .editor > footer span {
+    flex: 1 0 100%;
   }
 
   .advanced > div,

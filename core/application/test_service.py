@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
+from pathlib import Path
 
 from core.application.errors import (
     ConflictError,
     InvalidArgumentError,
+    ThreadNotFoundError,
     TurnNotFoundError,
 )
 from core.application.event_service import EventBroker
@@ -17,6 +20,7 @@ from core.domain.item import Item, ItemKind, ItemStatus
 from core.persistence.database import Database
 from core.persistence.event_repository import EventRepository
 from core.persistence.execution_repository import ItemRepository, TurnRepository
+from core.sessions import SessionStore
 from core.verification import discover_verification_commands, run_verification
 
 
@@ -45,10 +49,14 @@ class TestService:
         database: Database,
         broker: EventBroker,
         workspaces: WorkspaceService,
+        sessions: SessionStore,
     ) -> None:
         self.database = database
         self.broker = broker
         self.workspaces = workspaces
+        self.sessions = sessions
+        self._running: set[Path] = set()
+        self._running_lock = threading.Lock()
 
     def discover(self, thread_id: str) -> tuple[TestCommand, ...]:
         context = self.workspaces.resolve(thread_id)
@@ -69,6 +77,16 @@ class TestService:
             raise InvalidArgumentError(
                 "test timeout must be between 1 and 1800 seconds"
             )
+        # Held like a terminal does: the folder must not go away meanwhile.
+        activity = self.sessions.acquire_activity_lease(thread_id)
+        if activity is None:
+            raise ThreadNotFoundError(f"thread not found: {thread_id}")
+        with activity:
+            return self._run(thread_id, turn_id, command_id, timeout_seconds)
+
+    def _run(
+        self, thread_id: str, turn_id: str, command_id: str, timeout_seconds: int
+    ) -> TestRunResult:
         context = self.workspaces.resolve(thread_id, require_trusted=True)
         commands = {command.id: command for command in self.discover(thread_id)}
         command = commands.get(command_id)
@@ -83,6 +101,10 @@ class TestService:
             raise TurnNotFoundError(f"turn not found in Thread: {turn_id}")
         if active is not None:
             raise ConflictError("cannot run verification while a Turn is active")
+        with self._running_lock:
+            if context.root in self._running:
+                raise ConflictError("tests are already running in this folder")
+            self._running.add(context.root)
 
         try:
             discovered = next(
@@ -97,6 +119,9 @@ class TestService:
             raise InvalidArgumentError(
                 f"test executable is unavailable: {command.argv[0]}"
             ) from exc
+        finally:
+            with self._running_lock:
+                self._running.discard(context.root)
         duration_ms = process_result.duration_ms
         stdout = process_result.stdout
         stderr = process_result.stderr

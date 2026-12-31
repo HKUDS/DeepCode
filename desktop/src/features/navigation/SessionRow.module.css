@@ -70,6 +70,11 @@
   background: color-mix(in srgb, var(--attention) 40%, #f5a524);
 }
 
+.beacon[data-status="done"] {
+  border-color: var(--success);
+  background: var(--success);
+}
+
 .beacon[data-status="failed"] {
   border-color: var(--danger);
   background: var(--danger);
@@ -87,8 +92,20 @@
 
 .row:hover .moreButton,
 .row[data-active="true"] .moreButton,
-.moreButton[aria-expanded="true"] {
+.moreButton[aria-expanded="true"],
+.moreButton:focus-visible {
   opacity: 1;
+}
+
+/* A finger cannot hover. */
+:global([data-drawer]) .moreButton {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .moreButton {
+    opacity: 1;
+  }
 }
 
 .moreButton:hover:not(:disabled) {
@@ -136,41 +153,6 @@
 .renameForm button:hover:not(:disabled) {
   background: var(--surface-raised);
   color: var(--text-primary);
-}
-
-.menu {
-  position: absolute;
-  z-index: 30;
-  top: calc(100% + 6px);
-  right: 0;
-  width: 178px;
-  padding: 5px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-menu);
-}
-
-.menu button {
-  display: flex;
-  width: 100%;
-  min-height: 30px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 9px;
-  border-radius: var(--radius-xs);
-  color: var(--text-primary);
-  font-size: var(--text-sm);
-  text-align: left;
-}
-
-.menu button:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.menu .deleteAction {
-  color: var(--danger);
 }
 
 .srOnly {

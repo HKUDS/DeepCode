@@ -33,6 +33,13 @@ export function ProtocolSettings({
               protocol,
               adapter,
               auth: adapter === "anthropic" ? "api_key" : draft.auth,
+              // The service refuses overrides the new protocol cannot carry.
+              compat: supportedCompat(protocol, draft.compat),
+              manualModels: draft.manualModels.map((entry) =>
+                entry.compat
+                  ? { ...entry, compat: supportedCompat(protocol, entry.compat) }
+                  : entry,
+              ),
             });
           }}
         >
@@ -121,6 +128,35 @@ const fields: {
   },
 ];
 
+function isSupported(
+  protocol: ProviderProtocol,
+  field: (typeof fields)[number],
+  value: unknown,
+): boolean {
+  if (protocol === "openai_chat") return true;
+  if (protocol === "anthropic_messages") return field.key === "temperature";
+  return (
+    protocol === "openai_responses" &&
+    !field.chatOnly &&
+    value !== "reasoning_effort"
+  );
+}
+
+function supportedCompat(
+  protocol: ProviderProtocol,
+  compat: ProviderCompat,
+): ProviderCompat {
+  return Object.fromEntries(
+    fields
+      .filter(
+        (field) =>
+          compat[field.key] != null &&
+          isSupported(protocol, field, compat[field.key]),
+      )
+      .map((field) => [field.key, compat[field.key]]),
+  );
+}
+
 export function CompatEditor({
   protocol,
   value,
@@ -174,12 +210,7 @@ export function CompatEditor({
                     <option
                       key={String(candidate)}
                       value={String(candidate)}
-                      disabled={
-                        (protocol === "anthropic_messages" &&
-                          field.key !== "temperature") ||
-                        (protocol === "openai_responses" &&
-                          (field.chatOnly || candidate === "reasoning_effort"))
-                      }
+                      disabled={!isSupported(protocol, field, candidate)}
                     >
                       {typeof candidate === "boolean"
                         ? candidate

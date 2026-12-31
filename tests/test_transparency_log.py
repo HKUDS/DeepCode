@@ -18,6 +18,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ from core.observability.records import (
     LLMLogRecord,
     canonical_json,
     compute_entry_hash,
+    hide_url_secrets,
     sha256_hex,
 )
 
@@ -513,3 +515,38 @@ def test_mcp_records_are_not_chained(tmp_path):
     assert len(entries) == 1
     assert "entry_hash" not in entries[0]
     assert "prev_hash" not in entries[0]
+
+
+@pytest.mark.parametrize(
+    ("text", "hidden", "path_kept"),
+    [
+        (
+            "GET https://me:pw@host.test/v1/key?token=abc failed",
+            "GET https://host.test/… failed",
+            "GET https://host.test/v1/key?… failed",
+        ),
+        ("see http://host.test/", "see http://host.test/", "see http://host.test/"),
+        # Whatever the address is glued to, what is secret in it goes.
+        ("1.https://me:pw@host.test", "1.https://host.test", "1.https://host.test"),
+        ("...ssh://me:pw@host.test", "...ssh://host.test", "...ssh://host.test"),
+        (
+            "x" * 60 + "git+https://me:pw@host.test",
+            "x" * 60 + "git+https://host.test",
+            "x" * 60 + "git+https://host.test",
+        ),
+        ("not an address ://me:pw@x", "not an address ://me:pw@x", None),
+    ],
+)
+def test_addresses_lose_their_secrets(text, hidden, path_kept):
+    assert hide_url_secrets(text) == hidden
+    assert hide_url_secrets(text, keep_path=True) == (path_kept or hidden)
+
+
+def test_a_long_run_of_letters_beside_an_address_takes_no_time():
+    run = "a" * 200_000
+    started = time.monotonic()
+    assert hide_url_secrets(f"{run} https://me:pw@host.test {run}") == (
+        f"{run} https://host.test {run}"
+    )
+    # Took over a minute when every letter could start an address.
+    assert time.monotonic() - started < 2

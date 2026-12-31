@@ -75,16 +75,28 @@
   width: calc(100vw - 16px);
 }
 
-/* Without access there is no app to show: this is the page (App). */
-.access {
+/* Without access this covers the app, which stays as it was (App), and any
+   question that is open over it (ConfirmDialog). */
+.accessBackdrop {
+  position: fixed;
+  z-index: 1200;
+  inset: 0;
   display: grid;
-  height: 100%;
-  align-content: center;
-  justify-items: center;
-  gap: 14px;
+  overflow: auto;
+  place-content: center;
   padding: 32px 24px 96px;
   background: var(--surface-canvas);
+}
+
+.access {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
   text-align: center;
+}
+
+.access:focus {
+  outline: none;
 }
 
 .access h1 {

@@ -11,6 +11,7 @@ import type {
   ProviderTestResult,
   ProviderVerificationStage,
 } from "../../generated/app-server";
+import { serviceText } from "../../app/serviceText";
 import styles from "./ConnectionVerification.module.css";
 
 interface ConnectionVerificationProps {
@@ -41,7 +42,7 @@ export function ConnectionVerification({
     const failed = result.stages.find((stage) => stage.status === "failed");
     return failed ? (
       <p className={styles.reason}>
-        {stageLabel(failed)}: {failed.detail}
+        {stageLabel(failed)}: {serviceText(failed.detail)}
       </p>
     ) : null;
   }
@@ -74,7 +75,7 @@ export function ConnectionVerification({
             <StageIcon stage={stage} />
             <span>
               <strong>{stageLabel(stage)}</strong>
-              <small>{stage.detail}</small>
+              <small>{serviceText(stage.detail)}</small>
             </span>
           </div>
         ))}

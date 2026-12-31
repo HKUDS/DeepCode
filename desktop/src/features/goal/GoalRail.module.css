@@ -44,6 +44,7 @@
 }
 
 .rail[data-status="blocked"] .statusMark,
+.rail[data-status="stopped"] .statusMark,
 .rail[data-status="budget_limited"] .statusMark {
   background: var(--attention-soft);
   color: var(--attention);
@@ -71,6 +72,14 @@
   gap: 4px;
   color: var(--text-tertiary);
   font: var(--text-2xs) var(--font-ui);
+}
+
+.summaryText .stopReason {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 
 .summaryText i {
@@ -398,6 +407,7 @@
   }
 
   .summary progress,
+  .summary > span:empty,
   .actions button:not(:first-child) {
     display: none;
   }

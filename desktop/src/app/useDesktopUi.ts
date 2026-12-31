@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { SettingsSectionId } from "../features/settings/settingsSections";
-import { confirmAction } from "../platform/confirmAction";
+import { confirmDiscard } from "./useUnsavedEdits";
 
 export type DesktopDestination =
   | "threads"
@@ -24,6 +24,8 @@ export interface DesktopUiState {
   inspectorOpen: boolean;
   inspectorTab: DesktopInspectorTab;
   inspectorDirty: boolean;
+  /** A file the review panel is asked to open, until it has. */
+  requestedFile: string | null;
   /** The settings dialog overlays the current destination (dsh style). */
   settingsOpen: boolean;
 }
@@ -36,6 +38,9 @@ export interface DesktopUiController extends DesktopUiState {
   openSettings(section?: SettingsSectionId): void;
   closeSettings(): void;
   openInspector(tab?: DesktopInspectorTab): void;
+  /** Show a file of the Session's folder in the review panel. */
+  openFile(path: string): void;
+  fileOpened(): void;
   closeInspector(): Promise<void>;
   toggleInspector(): Promise<void>;
   setInspectorTab(tab: DesktopInspectorTab): void;
@@ -51,6 +56,7 @@ export function useDesktopUi(): DesktopUiController {
   const [inspectorTab, setInspectorTab] =
     useState<DesktopInspectorTab>("changes");
   const [inspectorDirty, setInspectorDirty] = useState(false);
+  const [requestedFile, setRequestedFile] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] =
     useState<SettingsSectionId>("general");
@@ -60,38 +66,38 @@ export function useDesktopUi(): DesktopUiController {
   }, []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
-  const confirmDiscardInspectorDraft = useCallback(async () => {
-    if (
-      inspectorDirty &&
-      !(await confirmAction(
-        t(
-          "confirm.discardDraft.continue",
-          "Discard the unsaved editor draft and continue? Your edits cannot be recovered.",
-        ),
-        {
-          confirmLabel: t("confirm.discardDraft.confirm", "Discard draft"),
-        },
-      ))
-    ) {
-      return false;
-    }
-    setInspectorDirty(false);
-    return true;
-  }, [inspectorDirty, t]);
+  // The draft stays guarded until its form is really gone and says so: the
+  // step that was asked for may still be called off.
+  const confirmDiscardInspectorDraft = useCallback(
+    async () => !inspectorDirty || (await confirmDiscard(t)),
+    [inspectorDirty, t],
+  );
   const navigateTo = useCallback(
     async (nextDestination: DesktopDestination) => {
+      // On this page already: its form stays, so there is nothing to ask.
+      if (nextDestination === destination && destination !== "threads") {
+        return true;
+      }
       if (!(await confirmDiscardInspectorDraft())) return false;
       setDestination(nextDestination);
       if (nextDestination !== "threads") setInspectorOpen(false);
       return true;
     },
-    [confirmDiscardInspectorDraft],
+    [confirmDiscardInspectorDraft, destination],
   );
 
   const openInspector = useCallback((tab?: DesktopInspectorTab) => {
     if (tab) setInspectorTab(tab);
     setInspectorOpen(true);
   }, []);
+  const openFile = useCallback(
+    (path: string) => {
+      setRequestedFile(path);
+      openInspector("files");
+    },
+    [openInspector],
+  );
+  const fileOpened = useCallback(() => setRequestedFile(null), []);
   const closeInspector = useCallback(async () => {
     if (await confirmDiscardInspectorDraft()) setInspectorOpen(false);
   }, [confirmDiscardInspectorDraft]);
@@ -110,6 +116,7 @@ export function useDesktopUi(): DesktopUiController {
       inspectorOpen,
       inspectorTab,
       inspectorDirty,
+      requestedFile,
       settingsOpen,
       setDestination,
       navigateTo,
@@ -118,6 +125,8 @@ export function useDesktopUi(): DesktopUiController {
       openSettings,
       closeSettings,
       openInspector,
+      openFile,
+      fileOpened,
       closeInspector,
       toggleInspector,
       setInspectorTab,
@@ -131,8 +140,11 @@ export function useDesktopUi(): DesktopUiController {
       inspectorOpen,
       inspectorTab,
       inspectorDirty,
+      requestedFile,
       navigateTo,
       openInspector,
+      openFile,
+      fileOpened,
       settingsSection,
       openSettings,
       sessionQuery,

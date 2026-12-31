@@ -4,9 +4,11 @@ import json
 import stat
 from pathlib import Path
 
+import httpx
 import pytest
 
 from core.application.config_store import ConfigStore
+from core.application.errors import ConflictError, InvalidArgumentError
 from core.application.llm_configuration_service import LLMConfigurationService
 from core.config import ConfigError, load_config
 from core.domain.execution_profile import ExecutionSelection
@@ -604,3 +606,160 @@ def test_model_probe_runs_inside_an_active_event_loop(
         return _run_probe_isolated(fake_probe(), timeout=5)
 
     assert asyncio.run(host()) == "pong"
+
+
+def _profiles(**profiles: dict) -> dict:
+    gateway = {"template": "vllm", "protocol": "openai_chat", "auth": "none"}
+    return {"profiles": {key: {**gateway, **value} for key, value in profiles.items()}}
+
+
+def test_automatic_choice_skips_a_provider_that_was_never_set_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    service, config, credentials = _service(home)
+    config.mutate(
+        lambda _: {
+            "agents": {"defaults": {"model": "gpt-lab"}},
+            "providers": _profiles(
+                lab={"apiBase": "http://127.0.0.1:9/v1", "modelCatalog": "manual"}
+            ),
+        }
+    )
+
+    def chosen(model: str | None = None) -> str:
+        resolver = ConnectionResolver(load_config(config_path=config.path), credentials)
+        return resolver.resolve_selection(ExecutionSelection(model_id=model))[0].id
+
+    # "gpt-" names OpenAI, but only the gateway is set up.
+    assert chosen() == "lab"
+    # So does a name that points to a local server nobody added.
+    assert chosen("nemotron-mini") == "lab"
+    assert chosen("ollama/nemotron-mini") == "ollama"
+    monkeypatch.setattr(
+        service,
+        "_verify_model",
+        lambda _resolver, **asked: {"status": "passed", **asked},
+    )
+    # A check that names no connection checks the one a Session gets.
+    assert service.test(None, model_id="gpt-lab")["connectionId"] == "lab"
+
+    credentials.set("openai", "test-key")
+    assert chosen() == "openai"
+    credentials.clear("openai")
+    # With nothing set up, the error can still name the missing provider.
+    service.remove("lab")
+    assert chosen() == "openai"
+
+
+def test_a_write_based_on_an_old_list_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    service, config, _credentials = _service(home)
+    opened = service.list_connections()["configRevision"]
+    saved = service.upsert(
+        {"id": "gw", "template": "vllm", "manualModels": ["one"]},
+        expected_revision=opened,
+    )
+    assert saved["configRevision"] == config.revision()
+
+    with pytest.raises(ConflictError):
+        service.upsert(
+            {"id": "gw", "manualModels": ["other"]}, expected_revision=opened
+        )
+    profile = config.read()["providers"]["profiles"]["gw"]
+    assert profile["manualModels"] == ["one"]
+
+
+def test_a_refused_connection_says_why_in_one_sentence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    service, _config, _credentials = _service(home)
+    base = {"id": "gw", "template": "custom", "protocol": "openai_chat"}
+
+    with pytest.raises(InvalidArgumentError) as refused:
+        service.upsert({**base, "adapter": "anthropic"})
+    assert str(refused.value).startswith("Explicit protocol and legacy adapter")
+
+    with pytest.raises(InvalidArgumentError) as refused:
+        service.upsert({**base, "extraHeaders": {"X-Key": ["header-secret"]}})
+    message = str(refused.value)
+    assert message.startswith("extraHeaders.X-Key: ")
+    assert "pydantic" not in message and "header-secret" not in message
+
+
+def test_a_turned_off_connection_stays_off_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    service, config, _credentials = _service(home)
+    service.upsert({"id": "gw", "template": "vllm", "auth": "none", "enabled": False})
+
+    service.upsert({"id": "gw", "label": "Renamed"})
+
+    assert config.read()["providers"]["profiles"]["gw"]["enabled"] is False
+    assert service.test("gw")["error"] == "This connection is turned off"
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (httpx.Response(401), "did not accept the key, or needs one (HTTP 401)"),
+        (httpx.Response(200, text="<html>"), "something other than a model list"),
+        (httpx.ConnectError("refused"), "Could not connect to the server (refused)"),
+        (
+            httpx.ConnectError("certificate of https://me:pw@gw.test has expired"),
+            "Could not connect to the server "
+            "(certificate of https://gw.test has expired)",
+        ),
+        (httpx.ReadError(""), "Could not connect to the server (ReadError)"),
+        (
+            httpx.UnsupportedProtocol("Request URL is missing an 'http://'"),
+            "The address must start with http:// or https://",
+        ),
+        (httpx.ReadTimeout("slow"), "did not answer in time"),
+        (
+            httpx.LocalProtocolError("Illegal header value b'Bearer sk-SECRET\\n'"),
+            "The key or a header holds a character that cannot be sent",
+        ),
+    ],
+)
+def test_fetching_models_says_what_went_wrong(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: httpx.Response | Exception,
+    expected: str,
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    service, _config, _credentials = _service(home)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        "core.providers.catalog_service.httpx.Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    found = service.discover_models(
+        draft={
+            "id": "gw",
+            "template": "custom",
+            "apiBase": "http://127.0.0.1:9/v1",
+            "apiKey": "typed-secret",
+        }
+    )
+
+    assert found["models"] == []
+    assert expected in found["error"]
+    assert "typed-secret" not in found["error"]

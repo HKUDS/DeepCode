@@ -1,20 +1,32 @@
 import {
+  ArchiveRestore,
   FolderOpen,
   Menu,
   RotateCw,
   ShieldCheck,
   SquarePen,
 } from "lucide-react";
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { needsYou, useMoods } from "./app/attention";
+import { useBackdrop } from "./app/backdropPicture";
 import { folderHolder } from "./app/folderQueue";
 import { projectCanExecute } from "./app/projectPresentation";
 import { latestExecutingTurn } from "./app/interactiveTurnRouter";
 import { useAppearance } from "./app/useAppearance";
 import { useDesktopUi } from "./app/useDesktopUi";
 import { useEscapeLayer } from "./app/escapeLayer";
-import { FLOATING_REVIEW } from "./app/layout";
+import { FLOATING_REVIEW, ROOM_BESIDE } from "./app/layout";
+import { EMBEDDED, onSessionLink } from "./app/sessionAddress";
+import { useSessionNotices } from "./app/sessionNotices";
+import { sessionTitle } from "./app/sessionTitle";
+import {
+  openSessionWindow,
+  SESSION_DRAG,
+  SessionWindowsContext,
+  useBeside,
+} from "./app/sessionWindows";
 import { useFocusHandoff } from "./app/useFocusHandoff";
 import { useMediaQuery } from "./app/useMediaQuery";
 import { useNavigationDrawer } from "./app/useNavigationDrawer";
@@ -27,12 +39,19 @@ import {
   Composer,
   type ComposerLaunchIntent,
 } from "./features/execution/Composer";
+import { returnToDraft, takeOutOfDraft } from "./features/execution/usePromptDraft";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
+import { Companion } from "./features/pet/Companion";
+import { Backdrop } from "./features/thread/Backdrop";
+import { BesidePane } from "./features/thread/BesidePane";
 import { ConversationSplitter } from "./features/thread/ConversationSplitter";
+import { RewindDialog } from "./features/thread/RewindDialog";
+import { RewindNotice } from "./features/thread/RewindNotice";
 import { ThreadHeader } from "./features/thread/ThreadHeader";
+import { lastMessageTurn } from "./features/thread/conversationModel";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
-import { SessionFolderContext } from "./features/thread/sessionFolder";
+import { OpenFileContext, SessionFolderContext } from "./features/thread/sessionFolder";
 import type { ClientRuntime } from "./rpc/contracts";
 import { initI18n } from "./app/i18n";
 import styles from "./App.module.css";
@@ -88,14 +107,7 @@ const NAVIGATION_ID = "app-navigation";
 const REVIEW_PANEL_ID = "review-panel";
 const REVIEW_TOGGLE_ID = "review-toggle";
 
-export function App({
-  runtime,
-  account,
-}: {
-  runtime: ClientRuntime;
-  /** What the host adds to the sidebar's foot (the browser's sign-out). */
-  account?: ReactNode;
-}) {
+export function App({ runtime }: { runtime: ClientRuntime }) {
   const { t } = useTranslation();
   const controller = useWorkspaceController(runtime);
   // Mounted for its effect: paints saved appearance preferences at startup.
@@ -110,12 +122,33 @@ export function App({
   } = useNavigationDrawer(NAVIGATION_ID);
   const floatingReviewWidth = useMediaQuery(FLOATING_REVIEW);
   const transcript = useTranscriptMode();
-  const runComposerCommand = useComposerCommands(controller, ui);
+  // The Turn whose message to go back to before, while that is being asked.
+  const [rewindTo, setRewindTo] = useState<string | null>(null);
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
+  const focusComposer = (threadId: string) =>
+    setComposerIntent({ threadId, prompt: "", skillIds: [] });
   // The project whose "Trust folder" confirmation is open, if any.
   const [trustPromptFor, setTrustPromptFor] = useState<string | null>(null);
   const { state, selectedProject, selectedThread } = controller;
+  // A project taken off the list takes its Sessions with it, from every place
+  // that names them.
+  const threads = useMemo(
+    () =>
+      state.threads.filter((thread) =>
+        state.projects.some((project) => project.id === thread.projectId),
+      ),
+    [state.projects, state.threads],
+  );
+  const trustPrompt = state.projects.find((project) => project.id === trustPromptFor);
+  const rewindTurn = state.turns.find((turn) => turn.id === rewindTo);
+  // Not asked again when its Session is opened the next time.
+  useEffect(() => () => setRewindTo(null), [selectedThread?.id]);
+  const runComposerCommand = useComposerCommands(controller, ui, () => {
+    const last = lastMessageTurn(state.turns, state.items);
+    setRewindTo(last?.id ?? null);
+    return Boolean(last);
+  });
   const activeTurn = latestExecutingTurn(state.turns, selectedThread?.id);
   const queuedTurns = state.turns
     .filter(
@@ -125,13 +158,16 @@ export function App({
     .sort((left, right) => left.ordinal - right.ordinal);
   const heldBy =
     queuedTurns.length > 0 && !activeTurn && selectedThread
-      ? folderHolder(selectedThread, state.threads, state.workingTurns)
+      ? folderHolder(selectedThread, threads)
       : null;
   const hasPendingTurn = state.turns.some(
     (turn) =>
       turn.threadId === selectedThread?.id &&
       ["queued", "running", "waiting_approval"].includes(turn.status),
   );
+  const contextProfile = state.turns.find(
+    (turn) => turn.id === state.contextUse?.turnId,
+  )?.executionProfile;
   const latestWorkflow =
     [...state.workflows].sort((left, right) =>
       right.updatedAt.localeCompare(left.updatedAt),
@@ -142,13 +178,12 @@ export function App({
   const workspaceAvailable = projectCanExecute(selectedProject);
   const threadUnreadable =
     selectedThread !== null && state.unreadableThreadId === selectedThread.id;
+  // Writing goes on while the connection is away; only sending waits for it.
   const composerEditable =
-    state.runtime.phase === "ready" &&
-    workspaceAvailable &&
-    selectedThread !== null &&
-    !threadUnreadable;
+    workspaceAvailable && selectedThread !== null && !threadUnreadable;
+  const connected = state.runtime.phase === "ready";
   const agentExecutionEnabled =
-    composerEditable && selectedProject?.trustState === "trusted";
+    connected && composerEditable && selectedProject?.trustState === "trusted";
   const disabledReason =
     state.runtime.phase !== "ready"
       ? t("app.disabled.waiting", "Waiting for the local App Server.")
@@ -172,8 +207,12 @@ export function App({
   const needsTrust =
     workspaceAvailable && selectedProject?.trustState === "untrusted";
   const showingThreads = ui.destination === "threads";
+  // Archived elsewhere while a file is being edited here: the editor stays
+  // until the edit is saved or dropped.
+  const inspectedThread =
+    selectedThread ?? (ui.inspectorDirty ? state.archivedThread : null);
   const inspectorVisible = Boolean(
-    showingThreads && selectedThread && ui.inspectorOpen,
+    showingThreads && inspectedThread && ui.inspectorOpen,
   );
   // Nothing said yet: the message box sits in the middle of the page. Only
   // once the history is in, so opening an older Session does not move it.
@@ -188,7 +227,14 @@ export function App({
   // keyboard and Escape until it is closed, like a dialog. Its Escape layer
   // exists while the panel is open, so a dialog opened later stays above it
   // even if the window then narrows.
-  const reviewFloating = inspectorVisible && floatingReviewWidth;
+  const roomBeside = useMediaQuery(ROOM_BESIDE);
+  // The pages in the desktop app's window cannot hold a second connection.
+  const windowed = runtime.host?.kind === "browser";
+  const canStandBeside = windowed && roomBeside && !EMBEDDED;
+  const beside = useBeside();
+  const besideId = canStandBeside ? (beside.opened?.threadId ?? null) : null;
+  const reviewFloating =
+    inspectorVisible && (floatingReviewWidth || besideId !== null);
   useEscapeLayer(() => {
     if (reviewFloating) void ui.closeInspector();
   }, inspectorVisible);
@@ -196,6 +242,54 @@ export function App({
   useFocusHandoff(reviewFloating, REVIEW_PANEL_ID, () =>
     inspectorVisible ? null : document.getElementById(REVIEW_TOGGLE_ID),
   );
+
+  const viewedId = showingThreads ? (selectedThread?.id ?? null) : null;
+  const moods = useMoods(
+    threads,
+    state.loaded,
+    [viewedId, besideId].filter((id) => id !== null),
+  );
+  const openThread = (threadId: string) => {
+    closeNavigation();
+    void (async () => {
+      const here = showingThreads && threadId === state.selectedThreadId;
+      if (!here && !(await ui.navigateTo("threads"))) return;
+      // Also when it is here: that calls off a move to another one.
+      await controller.selectThread(threadId);
+    })();
+  };
+  const tryPrompt = (prompt: string) => {
+    void (async () => {
+      if (!(await ui.navigateTo("threads"))) return;
+      const created = await controller.createThread();
+      if (!created) return;
+      setComposerIntent({ threadId: created.id, prompt, skillIds: [] });
+    })();
+  };
+  useSessionNotices(threads, moods, openThread);
+  useEffect(() => onSessionLink(openThread));
+  const waitingCount = threads.filter(needsYou).length;
+  const windowTitle = selectedThread && sessionTitle(selectedThread.title, t);
+  useEffect(() => {
+    document.title = [
+      waitingCount ? `(${waitingCount})` : "",
+      windowTitle ? `${windowTitle} - DeepCode` : "DeepCode",
+    ]
+      .join(" ")
+      .trim();
+  }, [waitingCount, windowTitle]);
+  const openBeside = beside.open;
+  const windows = useMemo(
+    () => ({
+      openWindow: windowed ? openSessionWindow : undefined,
+      openBeside: canStandBeside ? openBeside : undefined,
+    }),
+    [canStandBeside, openBeside, windowed],
+  );
+  const chosenBackdrop = useBackdrop();
+  const backdrop = showingThreads ? chosenBackdrop : null;
+  // A Session is on its way out of the list: show where it can be put.
+  const [carrying, setCarrying] = useState(false);
 
   const notice = (
     <RuntimeNotice
@@ -207,26 +301,36 @@ export function App({
       onDismissError={controller.dismissError}
     />
   );
-  if (needsAccess(state.runtime, state.error, runtime.host?.kind === "browser")) {
-    return <main>{notice}</main>;
-  }
+  // Without access the notice covers the page. Everything under it stays, so
+  // what was being written is still there once a new link was opened.
+  const noAccess = needsAccess(
+    state.runtime,
+    state.error,
+    runtime.host?.kind === "browser",
+  );
 
-  return (
+  const shell = (
     <main
       className={styles.shell}
+      inert={noAccess}
+      onDragStart={(event) =>
+        setCarrying(event.dataTransfer.types.includes(SESSION_DRAG))
+      }
+      onDragEnd={() => setCarrying(false)}
       data-inspector={inspectorVisible}
+      data-beside={besideId !== null || undefined}
       data-layout={narrow ? "narrow" : undefined}
       data-review={reviewFloating ? "floating" : undefined}
     >
       <DesktopSidebar
         id={NAVIGATION_ID}
         drawer={narrow ? (navigationOpen ? "open" : "closed") : undefined}
-        inert={reviewFloating}
+        inert={reviewFloating || noAccess}
         onRevealDrawer={revealNavigation}
         onCloseDrawer={closeNavigation}
         projects={state.projects}
-        threads={state.threads}
-        workingTurns={state.workingTurns}
+        threads={threads}
+        moods={moods}
         loaded={state.loaded}
         browserHost={runtime.host?.kind === "browser"}
         selectedProjectId={state.selectedProjectId}
@@ -234,7 +338,6 @@ export function App({
         query={ui.sessionQuery}
         busy={state.busy}
         runtime={state.runtime}
-        account={account}
         destination={ui.destination}
         settingsOpen={ui.settingsOpen}
         onDestination={(destination) => {
@@ -248,8 +351,11 @@ export function App({
         onQueryChange={ui.setSessionQuery}
         onOpenProject={() => {
           void (async () => {
-            if (await ui.confirmDiscardInspectorDraft()) {
-              await controller.openProject();
+            if (
+              (await ui.confirmDiscardInspectorDraft()) &&
+              (await controller.openProject())
+            ) {
+              closeNavigation();
             }
           })();
         }}
@@ -261,6 +367,24 @@ export function App({
             }
           })();
         }}
+        onRenameProject={(projectId, displayName) =>
+          controller.updateProject(projectId, { displayName })
+        }
+        onTrustProject={(projectId, trusted) => {
+          // Trusting says first what it allows; taking it back needs no question.
+          if (trusted) setTrustPromptFor(projectId);
+          else void controller.updateProject(projectId, { trustState: "untrusted" });
+        }}
+        onRemoveProject={(projectId) => {
+          void (async () => {
+            if (
+              projectId !== state.selectedProjectId ||
+              (await ui.confirmDiscardInspectorDraft())
+            ) {
+              await controller.removeProject(projectId);
+            }
+          })();
+        }}
         onCreateThread={() => {
           closeNavigation();
           void (async () => {
@@ -269,16 +393,7 @@ export function App({
             }
           })();
         }}
-        onSelectThread={(threadId) => {
-          closeNavigation();
-          if (showingThreads && threadId === state.selectedThreadId) return;
-          void (async () => {
-            if (!(await ui.navigateTo("threads"))) return;
-            if (threadId !== state.selectedThreadId) {
-              await controller.selectThread(threadId);
-            }
-          })();
-        }}
+        onSelectThread={openThread}
         onRenameThread={controller.renameThread}
         onArchiveThread={async (threadId) => {
           if (
@@ -308,10 +423,12 @@ export function App({
       <section
         className={styles.workspace}
         data-fresh={freshSession || undefined}
+        data-backdrop={backdrop ?? undefined}
         data-page={!showingThreads || undefined}
         aria-labelledby="thread-title"
         inert={navigationOpen || reviewFloating}
       >
+        {backdrop ? <Backdrop kind={backdrop} /> : null}
         <button
           ref={navigationButtonRef}
           className={styles.navigationButton}
@@ -323,7 +440,7 @@ export function App({
         >
           <Menu size={18} />
         </button>
-        {notice}
+        {noAccess ? null : notice}
         {showingThreads ? (
           <>
             <ThreadHeader
@@ -348,6 +465,7 @@ export function App({
                 })();
               }}
               onToggleInspector={() => void ui.toggleInspector()}
+              onCustomize={() => ui.openSettings("appearance")}
               reviewButtonId={REVIEW_TOGGLE_ID}
               transcriptMode={transcript.mode}
               onTranscriptModeChange={transcript.selectMode}
@@ -380,13 +498,37 @@ export function App({
                     </button>
                   </div>
                 </div>
+              ) : !selectedThread && state.selectedThreadId ? (
+                // Chosen, but not among the Sessions in use.
+                <div className={styles.startState}>
+                  <BrandMark size={46} />
+                  <h2>{t("app.archived.title", "This Session is archived")}</h2>
+                  <p>
+                    {t(
+                      "app.archived.body",
+                      "It left the list and keeps its whole history, with anything you had typed here. Restore it to go on.",
+                    )}
+                  </p>
+                  <div className={styles.startActions}>
+                    <button
+                      type="button"
+                      disabled={state.busy}
+                      onClick={() => void controller.reopenThread()}
+                    >
+                      <ArchiveRestore size={16} />
+                      {t("settings.archived.restore", "Restore")}
+                    </button>
+                  </div>
+                </div>
               ) : !selectedThread ? (
                 <div className={styles.startState}>
                   <BrandMark size={46} />
                   <h2>
                     {needsTrust
                       ? t("app.trust.title", "Trust this folder first")
-                      : t("app.noSessions.title", "No Sessions here yet")}
+                      : state.deletedElsewhere
+                        ? t("app.deleted.title", "This Session was deleted")
+                        : t("app.noSessions.title", "No Sessions here yet")}
                   </h2>
                   <p>
                     {needsTrust
@@ -395,11 +537,16 @@ export function App({
                           "DeepCode reads code, edits files and runs commands in {{name}} only after you say you trust it.",
                           { name: selectedProject.displayName },
                         )
-                      : t(
-                          "app.noSessions.body",
-                          "Say what you want done, and DeepCode works on it in {{name}}.",
-                          { name: selectedProject.displayName },
-                        )}
+                      : state.deletedElsewhere
+                        ? t(
+                            "app.deleted.body",
+                            "It was deleted in another window or in the terminal. Choose another Session from the list, or start a new one.",
+                          )
+                        : t(
+                            "app.noSessions.body",
+                            "Say what you want done, and DeepCode works on it in {{name}}.",
+                            { name: selectedProject.displayName },
+                          )}
                   </p>
                   <div className={styles.startActions}>
                     {needsTrust ? (
@@ -468,13 +615,23 @@ export function App({
                       items={state.items}
                       approvals={state.approvals}
                       plansByTurnId={state.plansByTurnId}
+                      contextChanges={state.contextChanges}
                       goalOutcome={state.goalOutcome}
                       historyLoaded={state.historyLoaded}
                       selectedItemId={state.selectedItemId}
                       transcriptMode={transcript.mode}
                       busy={state.busy}
+                      canRetry={agentExecutionEnabled && !hasPendingTurn}
+                      noRewind={
+                        hasPendingTurn
+                          ? t("turn.rewindLater", "You can go back once the work is done")
+                          : agentExecutionEnabled
+                            ? null
+                            : (disabledReason ?? "")
+                      }
+                      sent={state.sent}
                       heldBy={heldBy}
-                      onOpenThread={(threadId) => void controller.selectThread(threadId)}
+                      onOpenThread={openThread}
                       onSelectItem={controller.selectItem}
                       onOpenInspector={ui.openInspector}
                       onRespondToApproval={(approvalId, decision) =>
@@ -485,6 +642,7 @@ export function App({
                       onCancelQueuedTurn={(turnId) =>
                         void controller.interruptTurn(turnId)
                       }
+                      onRewind={setRewindTo}
                     />
                   </SessionFolderContext.Provider>
                 </Suspense>
@@ -500,6 +658,9 @@ export function App({
                 }
               >
                 <WorkflowComposer
+                  key={selectedThread.id}
+                  threadId={selectedThread.id}
+                  editable={composerEditable}
                   enabled={agentExecutionEnabled}
                   busy={state.busy}
                   workflow={latestWorkflow}
@@ -516,6 +677,7 @@ export function App({
                 <Composer
                   key={selectedThread.id}
                   editable={composerEditable}
+                  connected={connected}
                   canExecute={agentExecutionEnabled}
                   busy={state.busy}
                   conversationStarted={state.turns.some(
@@ -536,6 +698,14 @@ export function App({
                           (turn) => turn.goalId === state.goal?.id,
                         )
                       : []
+                  }
+                  contextUse={
+                    state.contextUse && contextProfile
+                      ? {
+                          tokens: state.contextUse.tokens,
+                          window: contextProfile.contextWindow,
+                        }
+                      : null
                   }
                   disabledReason={disabledReason}
                   onOpenModelSettings={() => ui.openSettings("models")}
@@ -564,11 +734,28 @@ export function App({
                     controller.selectItem(itemId);
                     ui.openInspector("details");
                   }}
-                  onPickContextFiles={controller.pickContextFiles}
                   onCommand={runComposerCommand}
                   onSend={controller.sendTurn}
                   onQueue={controller.queueTurn}
                   onInterrupt={() => void controller.interrupt()}
+                  notice={
+                    <RewindNotice
+                      rewound={controller.rewound}
+                      busy={state.busy || !agentExecutionEnabled}
+                      onUndo={async () => {
+                        const undone = controller.rewound;
+                        const kept = await controller.undoRewind();
+                        if (!kept || !undone) return kept;
+                        // With an earlier step still standing, its message is
+                        // the one to change and send again.
+                        if (takeOutOfDraft(undone.turn) && undone.earlier)
+                          returnToDraft(undone.earlier);
+                        // Its button is gone: on to the message box.
+                        focusComposer(undone.turn.threadId);
+                        return kept;
+                      }}
+                    />
+                  }
                   launchIntent={composerIntent}
                   onLaunchIntentConsumed={() => setComposerIntent(null)}
                 />
@@ -589,13 +776,7 @@ export function App({
               runtime={runtime}
               project={selectedProject}
               onThreadCreated={controller.registerThread}
-              onOpenThread={(threadId) => {
-                void (async () => {
-                  if (await ui.navigateTo("threads")) {
-                    await controller.selectThread(threadId);
-                  }
-                })();
-              }}
+              onOpenThread={openThread}
               onCreateSkill={async (skill) => {
                 if (!(await ui.navigateTo("threads"))) return;
                 const created = await controller.createThread(
@@ -611,11 +792,48 @@ export function App({
                   skillIds: [skill.id],
                 });
               }}
+              onTry={tryPrompt}
+              onDirtyChange={ui.setInspectorDirty}
             />
           </Suspense>
         )}
         {showingThreads && selectedThread ? <ConversationSplitter /> : null}
+        {/* The page beside shares this window's. */}
+        {EMBEDDED ? null : (
+          <Companion
+            runtime={runtime}
+            projects={state.projects}
+            threads={threads}
+            moods={moods}
+            viewed={[viewedId, besideId]}
+            page={`${ui.destination} ${viewedId} ${freshSession}`}
+            small={ui.destination !== "threads"}
+            onOpenThread={openThread}
+            onCustomize={() => ui.openSettings("companion")}
+          />
+        )}
+        {carrying && canStandBeside ? (
+          <div
+            className={styles.dropBeside}
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault();
+              setCarrying(false);
+              const threadId = event.dataTransfer.getData(SESSION_DRAG);
+              if (threadId) beside.open(threadId);
+            }}
+          >
+            {t("session.dropBeside", "Drop here to open beside")}
+          </div>
+        ) : null}
       </section>
+      {besideId !== null && beside.opened ? (
+        <BesidePane
+          key={beside.opened.turn}
+          threadId={beside.opened.source}
+          frame={beside.frame}
+        />
+      ) : null}
 
       {reviewFloating ? (
         <div
@@ -640,7 +858,7 @@ export function App({
           >
             <Inspector
               runtime={runtime}
-              thread={selectedThread}
+              thread={inspectedThread}
               trusted={selectedProject?.trustState === "trusted"}
               turns={state.turns}
               items={state.items}
@@ -648,6 +866,8 @@ export function App({
               artifacts={state.artifacts}
               selectedItemId={state.selectedItemId}
               tab={ui.inspectorTab}
+              requestedFile={ui.requestedFile}
+              onFileOpened={ui.fileOpened}
               onSelectItem={controller.selectItem}
               onTabChange={ui.setInspectorTab}
               onDirtyChange={ui.setInspectorDirty}
@@ -665,10 +885,14 @@ export function App({
             project={selectedProject}
             settings={state.settings}
             busy={state.busy}
-            error={state.error?.message ?? null}
+            error={state.error}
             onRefresh={controller.refreshSettings}
             onUpdate={controller.updateSettings}
             onRestoreThread={controller.restoreThread}
+            onTry={(prompt) => {
+              ui.closeSettings();
+              tryPrompt(prompt);
+            }}
             onClose={ui.closeSettings}
             // Opened from the drawer, its button is hidden once it closes.
             returnFocus={narrow ? navigationButtonRef : undefined}
@@ -676,25 +900,51 @@ export function App({
         </Suspense>
       ) : null}
 
-      {selectedProject &&
-      trustPromptFor === selectedProject.id &&
-      selectedProject.trustState === "untrusted" ? (
+      {rewindTurn ? (
+        <RewindDialog
+          key={rewindTurn.id}
+          runtime={runtime}
+          turn={rewindTurn}
+          onRewound={(rewind) => {
+            // One step further back: that message is in the box no more.
+            if (controller.rewound) takeOutOfDraft(controller.rewound.turn);
+            returnToDraft(rewindTurn);
+            controller.showRewind(rewindTurn.threadId, rewind);
+            // By now another Session may be asking.
+            setRewindTo((asked) => (asked === rewindTurn.id ? null : asked));
+            focusComposer(rewindTurn.threadId);
+          }}
+          onCancel={() => setRewindTo(null)}
+        />
+      ) : null}
+
+      {trustPrompt?.trustState === "untrusted" ? (
         <TrustFolderDialog
           runtime={runtime}
-          project={selectedProject}
-          thread={selectedThread}
-          settings={state.settings}
+          project={trustPrompt}
+          // Both belong to the open project; for another one the dialog
+          // names the default instead.
+          thread={trustPrompt === selectedProject ? selectedThread : null}
+          settings={trustPrompt === selectedProject ? state.settings : null}
           busy={state.busy}
           onCancel={() => setTrustPromptFor(null)}
           onConfirm={() => {
             setTrustPromptFor(null);
             void (async () => {
-              await controller.trustProject();
-              if (!selectedThread) await controller.createThread();
+              await controller.updateProject(trustPrompt.id, { trustState: "trusted" });
+              if (trustPrompt === selectedProject && !selectedThread) {
+                await controller.createThread();
+              }
             })();
           }}
         />
       ) : null}
     </main>
+  );
+  return (
+    <SessionWindowsContext.Provider value={windows}>
+      <OpenFileContext.Provider value={ui.openFile}>{shell}</OpenFileContext.Provider>
+      {noAccess ? notice : null}
+    </SessionWindowsContext.Provider>
   );
 }

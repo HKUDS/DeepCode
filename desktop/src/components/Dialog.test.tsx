@@ -74,6 +74,33 @@ function openHarness() {
   return opener;
 }
 
+it("keeps an anchored popover inside the window", () => {
+  const size = (box: Partial<DOMRect>) =>
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(box as DOMRect);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(150);
+  const place = (button: Partial<DOMRect>, align?: "start" | "end") => {
+    size(button);
+    const anchor = { current: document.body };
+    render(
+      <Dialog label="Menu" anchor={anchor} align={align} onClose={vi.fn()}>
+        <button type="button">One</button>
+      </Dialog>,
+    );
+    const { left, top } = screen.getByRole("dialog").style;
+    cleanup();
+    return [left, top];
+  };
+
+  // jsdom's window is 1024 by 768.
+  expect(place({ left: 100, right: 120, top: 40, bottom: 60 })).toEqual(["100px", "66px"]);
+  expect(place({ left: 300, right: 320, top: 40, bottom: 60 }, "end")).toEqual(["120px", "66px"]);
+  // No room below, or on the right.
+  expect(place({ left: 100, right: 120, top: 700, bottom: 720 })).toEqual(["100px", "544px"]);
+  expect(place({ left: 1000, right: 1020, top: 40, bottom: 60 })).toEqual(["816px", "66px"]);
+  vi.restoreAllMocks();
+});
+
 describe("Dialog", () => {
   it("is a labelled modal dialog that takes focus when it opens", () => {
     render(<Harness />);

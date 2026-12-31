@@ -285,6 +285,20 @@ def test_completed_workflow_projects_progress_and_bounded_artifact(
         application.close()
 
 
+def test_an_uploaded_paper_goes_by_the_name_it_was_sent_with(tmp_path: Path) -> None:
+    application, thread_id, workspace = _application(tmp_path, ScriptedWorkflowRunner())
+    try:
+        paper = workspace / f"deepcode-upload-{'0a' * 12}-paper.md"
+        paper.write_text("# Paper", encoding="utf-8")
+        started = application.workflows.start(
+            thread_id, kind="paper2code", source_type="local", source=str(paper)
+        )
+        assert started.turn.prompt == "Run Paper2Code from local: paper.md"
+        _wait_for(application, started.run.id, WorkflowStatus.COMPLETED)
+    finally:
+        application.close()
+
+
 def test_workflow_registry_start_failure_is_terminal_and_releases_claim(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -842,6 +856,7 @@ def test_closing_interaction_owner_cancels_without_reporting_failure(
         assert closed.run.status is WorkflowStatus.CANCELLED
         assert closed.run.error_code is None
         assert closed.turn.status is TurnStatus.INTERRUPTED
+        assert closed.turn.stop_reason == "application_closed"
         assert closed.turn.execution_owner_id is None
     finally:
         observer.close()

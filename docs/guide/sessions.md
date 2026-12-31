@@ -82,13 +82,49 @@ stopped before sending it again. See [Troubleshooting](troubleshooting.md).
 | Queue the next instruction | Composer while a Turn runs | `/queue <text>` |
 | Stop the active Turn | Stop control | `/stop` |
 | Re-run the last Turn | Retry control on the Turn | `/retry` |
-| Compact a long conversation | Automatic under pressure | `/compact` (also automatic) |
+| Go back to before a message | **↶** beside the message, or `/rewind` for the last one | `/rewind` |
+| Compact a long conversation | `/compact` in the message box (also automatic) | `/compact` (also automatic) |
+| Clear the context, keep the Session | `/clear` in the message box | `/clear` |
 | Change transcript detail | Transcript detail menu | `/transcript` or `Ctrl+O` |
 | Rename or delete a Session | Session menu | `/rename <title>` · `/delete <id>` |
 
 Archiving hides a Session without deleting its history; bring it back in
 **Settings → Archived**. Permanent deletion
 removes the Session records but never your repository files.
+
+## Go back to before a message
+
+Point at a message you sent in Desktop/Web and choose **↶**, or enter `/rewind`
+for the last one. The message and everything after it are put away, the files
+DeepCode changed since then change back, and the text returns to the message box
+so you can put it differently and send it again. Until you send something new or
+use `/compact` or `/clear`, **Undo** above the message box brings all of it back.
+
+Before anything happens you see the list of files and choose which go back.
+Files you or another program changed later are marked and are not chosen for you.
+
+In the TUI, `/rewind` asks which message, then whether the files go back too, all
+of them or none. Files changed later stay as they are and are named afterwards.
+`/rewind undo` brings the last step back.
+
+What it can and cannot bring back:
+
+- It covers the files in the Session's folder, whether DeepCode edited them or a
+  command did, with or without Git. Your own Git repository is not touched, and
+  commits stay.
+- What Git ignores when a Turn begins is not recorded. Nor are `node_modules`,
+  `.venv` and `venv` folders, files over 10 MB, other Git repositories inside the
+  folder and what DeepCode may not read. All of these stay as they are.
+- In a very large folder, or when the folder is your home directory, nothing is
+  recorded. Going back then changes the conversation only, and DeepCode says so.
+  The same goes for a list of many thousand changed files.
+- Installed packages, databases and anything sent out do not go back. On a Mac,
+  neither does a rename that changes only upper and lower case.
+- Records are kept for 30 days in `~/.deepcode/file-history/`. Deleting a Session
+  deletes its records. File contents another Session in the same folder shared
+  with it can stay on disk for a day or two longer.
+- It waits for the work to be done: stop the running Turn and pause a Goal first.
+  A Paper2Code run cannot be taken back.
 
 ## Long conversations: `/compact`
 
@@ -122,6 +158,13 @@ context.
 To remove a saved conversation, use `/delete SESSION_ID` or the delete action in
 Desktop/Web. This permanently removes its records while keeping your project
 files. Finish or stop its active work before deleting it.
+
+A Session made with **Fork** works in its own copy of the project folder, with
+the changes you had not committed yet. This needs a project folder that is the
+top of a Git repository with at least one commit; without one the fork works in
+the same folder, and DeepCode says so. Deleting a fork in Desktop/Web also
+deletes its copy, with every change you did not commit there. Its commits stay
+on the branch `deepcode/<session>`.
 
 ## Storage and recovery
 
