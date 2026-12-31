@@ -255,16 +255,58 @@ def history_signature(
     serializing every message on a hot path. Shared by the token meter's
     anchor and the compaction memo so the two agree on what "unchanged"
     means.
+
+    Block-list content counts by its text, and ``cache_control`` is excluded:
+    that marker is placed and moved by the provider, so including it would
+    make an unchanged conversation look rewritten every time a breakpoint
+    shifted. The same rule the cache-key hash uses.
+
+    This compares lengths only. Replacing a text or an image with another of
+    the same size leaves the signature unchanged: the alternative is hashing
+    (or re-serializing) every inline image on a hot path.
     """
     signature: list[tuple[str, int]] = []
     for message in messages:
         if message.get("role") == "system":
             continue
         content = message.get("content")
-        length = len(content) if isinstance(content, str) else 0
+        length = _signature_length(content)
         calls = message.get("tool_calls") or ()
         signature.append((str(message.get("role")), length + 16 * len(calls)))
     return tuple(signature)
+
+
+def _signature_block_length(value: Any) -> int:
+    """Count the characters one block contributes, without rebuilding it.
+
+    String values are what carry content, so only they are counted. A text
+    block is measured by its text alone, which keeps a provider's string →
+    block rewrite from looking like a changed history. ``cache_control`` is
+    skipped because the provider places and moves it.
+    """
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, dict):
+        if value.get("type") == "text":
+            return len(str(value.get("text") or ""))
+        return sum(
+            _signature_block_length(item)
+            for key, item in value.items()
+            if key != "cache_control"
+        )
+    if isinstance(value, (list, tuple)):
+        return sum(_signature_block_length(item) for item in value)
+    return 0
+
+
+def _signature_length(content: Any) -> int:
+    if isinstance(content, str):
+        return len(content)
+    if isinstance(content, (list, tuple)):
+        return sum(_signature_block_length(block) for block in content)
+    if content is None:
+        return 0
+    return _signature_block_length(content)
 
 
 def build_assistant_message(
