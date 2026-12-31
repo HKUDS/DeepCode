@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -1420,9 +1427,10 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
 
   // Undone, here or in another window, its message is in the conversation again
   // and leaves the box. With an earlier step still standing, the message of that
-  // one is the one to change and send again.
+  // one is the one to change and send again. Before the page is drawn, so that
+  // it is never in both places.
   const stoodRef = useRef(new Map<string, Rewound | null>());
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!whole.historyLoaded || !whole.selectedThreadId) return;
     const stood = stoodRef.current.get(whole.selectedThreadId);
     stoodRef.current.set(whole.selectedThreadId, rewound);

@@ -4936,7 +4936,7 @@ describe("one window among several", () => {
     ]);
     expect(screen.queryByText("Go on")).toBeNull();
     expect(box.value).toBe("Rename it\nA thought");
-    expect(document.activeElement).toBe(box);
+    await waitFor(() => expect(document.activeElement).toBe(box));
     expect(screen.getByText("notes.md")).toBeTruthy();
 
     // One step further back, only that message is in the box.
@@ -4948,12 +4948,20 @@ describe("one window among several", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await screen.findByText(/2 Turns put away/);
     expect(box.value).toBe("Rename it\nA thought");
+    // Never in the conversation and in the box at once, not even for a moment.
+    const boxWhenBack: string[] = [];
+    const watch = new MutationObserver(() => {
+      if (screen.queryByText("Go on")) boxWhenBack.push(box.value);
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await screen.findByText("Go on");
+    watch.disconnect();
+    expect(boxWhenBack[0]).toBe("A thought");
     expect(sessionStorage.getItem(attached)).toBe('["notes.md"]');
-    expect(screen.getByText(/stay as they are: a\.py/)).toBeTruthy();
+    await screen.findByText(/stay as they are: a\.py/);
     expect(box.value).toBe("A thought");
-    expect(document.activeElement).toBe(box);
+    await waitFor(() => expect(document.activeElement).toBe(box));
 
     // `/rewind` asks about the latest message, once.
     fireEvent.change(box, { target: { value: "/rewind" } });
