@@ -125,6 +125,8 @@ class WebSocketTransport:
             "terminal/close",
             "terminal/list",
             "terminal/read",
+            "process/list",
+            "process/adjust-timeout",
         }
     )
 
