@@ -290,9 +290,11 @@ for a real MCP-plus-Skills integration.
 
 ### Session administration
 
-Find a session with `deepcode session search "part of the title"`. Review
-pending actions with `deepcode approvals list`. For approval decisions, inspect
-the complete request in the originating session.
+Find a session with `deepcode session search "part of the title"`. Inspect how
+each of its Turns ended, and which tool calls failed or were denied, with
+`deepcode session show SESSION_ID` (`--json` for scripts). Review pending
+actions with `deepcode approvals list`. For approval decisions, inspect the
+complete request in the originating session.
 
 Archive and delete sessions from Desktop whenever possible. For administrative
 scripts, permanent deletion requires an exact Session ID:
@@ -572,6 +574,8 @@ Coding Agent 使用顶层 `mcpServers`，与历史 Paper2Code 的
 ### Session 管理
 
 用 `deepcode session search "标题中的文字"` 查找会话，
+用 `deepcode session show SESSION_ID` 查看每个 Turn 的结束方式，以及哪些工具调用失败或被拒绝
+（脚本可用 `--json`）。
 用 `deepcode approvals list` 列出待处理请求。请先在原会话核对完整请求，再做决定。
 
 优先在桌面端归档或删除会话。管理脚本永久删除 Session 时必须

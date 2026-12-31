@@ -236,6 +236,10 @@ def main():
                             "Search Session titles and transcripts",
                         ),
                         row(
+                            "deepcode session show <id>",
+                            "Show how each Turn ended and which tool calls failed",
+                        ),
+                        row(
                             "deepcode schema [command]",
                             "Print the machine-readable CLI contract",
                         ),
