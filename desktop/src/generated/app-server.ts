@@ -187,6 +187,7 @@ export interface MethodParams {
   "artifact/read": ArtifactReadParams;
   "approval/list": EmptyParams;
   "approval/respond": ApprovalRespondParams;
+  "userinput/respond": UserInputRespondParams;
   "event/replay": EventReplayParams;
   "file/list": FileListParams;
   "file/read": FileReadParams;
@@ -837,6 +838,10 @@ export interface ApprovalRespondParams {
   decision: ApprovalDecision;
   message?: string;
 }
+export interface UserInputRespondParams {
+  requestId: string;
+  answer: string;
+}
 export interface EventReplayParams {
   through?: number;
   threadId: string;
@@ -1145,6 +1150,9 @@ export interface MethodResults {
   "approval/list": ApprovalListResult;
   "approval/respond": {
     approval: Approval;
+  };
+  "userinput/respond": {
+    ok: boolean;
   };
   "event/replay": {
     headSequence?: number;
