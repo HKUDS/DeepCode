@@ -28,6 +28,7 @@ from core.harness.tools.background import (
 from core.harness.tools.files import EditTool, ReadTool, WriteTool
 from core.harness.tools.notebook import NotebookEditTool
 from core.harness.tools.patch import ApplyPatchTool, PatchError, parse_patch
+from core.harness.tools.recall import RecallToolResultTool
 from core.harness.tools.replace import (
     DisproportionateMatchError,
     MultipleMatchesError,
@@ -55,6 +56,7 @@ __all__ = [
     "NotFoundError",
     "PatchError",
     "ReadTool",
+    "RecallToolResultTool",
     "RunStepsTool",
     "WriteTool",
     "WebFetchTool",
@@ -80,7 +82,8 @@ def default_coding_tools(
     """Build a :class:`ToolRegistry` with the native coding tool set.
 
     read / write / edit / apply_patch / notebook_edit / bash / grep / glob /
-    web_fetch / web_search / memory / update_plan over ``workspace``;
+    web_fetch / web_search / memory / recall_tool_result / update_plan over
+    ``workspace``;
     ``bash_output`` and ``bash_kill`` manage shells started with
     ``bash run_in_background``. ``workspace`` is the root the tools resolve relative
     paths against and, unless an explicit Full Access profile is supplied, the
@@ -129,6 +132,7 @@ def default_coding_tools(
 
         read_only_tools = [
             ReadTool(workspace),
+            RecallToolResultTool(workspace),
             GrepTool(workspace),
             GlobTool(workspace),
         ]
@@ -156,6 +160,7 @@ def default_coding_tools(
     registry.on_close(background_shells.aclose)
     tools = [
         ReadTool(workspace),
+        RecallToolResultTool(workspace),
         WriteTool(
             workspace,
             allow_outside_workspace=allow_outside_workspace,
