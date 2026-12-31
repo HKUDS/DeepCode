@@ -352,6 +352,15 @@ def test_the_tui_renders_pushed_events_and_stays_quiet_while_idle(tmp_path):
                 kinds = [event.msg.type for event in events]
                 assert kinds.count("agent_message") == 2
                 assert kinds.count("task_complete") == 2
+                # turn.completed and the thread's status change commit
+                # together, so head can already be one past task_complete
+                # before that push reaches the client. Wait for the cursor
+                # to catch up instead of sampling that gap.
+                async with asyncio.timeout(5):
+                    while client._sequence < control.host.application.events.head(
+                        client.thread.id
+                    ):
+                        await asyncio.sleep(0.01)
                 assert client._sequence == control.host.application.events.head(
                     client.thread.id
                 )
