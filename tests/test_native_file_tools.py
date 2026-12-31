@@ -400,6 +400,7 @@ def test_default_coding_tools_registry(tmp_path):
         "bash_kill",
         "grep",
         "glob",
+        "lsp",
         "memory",
         "skill",
         "update_plan",
