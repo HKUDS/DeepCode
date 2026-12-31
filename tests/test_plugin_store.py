@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from cli import plugin_cli
 from core.application.errors import ConflictError, InvalidArgumentError
 from core.application.plugin_service import PluginPreview, PluginService
 from core.plugins import store
@@ -159,7 +161,7 @@ def test_codex_package_reads_its_own_paths(tmp_path) -> None:
     ]
 
 
-def test_look_install_use_update_and_remove(tmp_path, service) -> None:
+def test_look_install_use_update_and_remove(tmp_path, service, capsys) -> None:
     repository = tmp_path / "repo"
     _claude_plugin(repository)
     _commit(repository)
@@ -172,6 +174,14 @@ def test_look_install_use_update_and_remove(tmp_path, service) -> None:
     assert local.target.startswith("./bin/serve --root")
     assert local.needed_keys == ("NOTES_KEY",)
     assert service.list().plugins == ()  # Looking installs nothing.
+
+    # The command line says where it comes from before it asks.
+    ask = argparse.Namespace(command="install", source=address, json=False, yes=False)
+    with pytest.raises(ValueError, match="requires --yes"):
+        plugin_cli._install(service, ask)
+    source = f"{address} @ {look.plugin.origin.commit[:10]}"
+    assert source in capsys.readouterr().out
+    look = service.look(address)
 
     installed = service.install(look.id).plugins[0]
     root = Path(installed.path)

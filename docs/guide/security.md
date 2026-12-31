@@ -51,7 +51,7 @@ accepted work continues. Stop it with `deepcode service stop`.
   before sending it.
 - The Web client gets a one-time link from `deepcode web`. The link expires
   after 60 seconds; the browser session it creates lasts while a page is open and
-  12 hours after that, and ends when the service restarts. The session is not stored in a cookie, and pages are
+  up to 12 hours after that, and ends when the service restarts. The session is not stored in a cookie, and pages are
   served with a strict Content Security Policy.
 - Requests with an unexpected `Host` header are refused, and management routes
   reject browser requests.

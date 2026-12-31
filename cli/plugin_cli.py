@@ -165,6 +165,9 @@ def _install(service: PluginService, args: argparse.Namespace) -> int:
     plugin = found.plugin
     if not args.json:
         print(f"{plugin.name} {plugin.version or ''}\n{plugin.description}".rstrip())
+        if origin := plugin.origin:
+            source = " ".join(filter(None, (origin.url, origin.path)))
+            print(f"  From        {source} @ {origin.commit[:10]}")
         for skill in plugin.skills:
             print(f"  Skill       {skill.name}")
         for server in plugin.servers:

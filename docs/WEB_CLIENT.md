@@ -21,7 +21,7 @@ exchanges it for a browser session. No DeepCode account is required. The page
 keeps the session in its own site storage rather than in a cookie, because a
 browser sends cookies to every port on `127.0.0.1` and so to any other local
 server you visit. A session is shared by tabs of the same address and lasts while
-a page is open, and 12 hours after the last one is closed; after that, or after a
+a page is open, and up to 12 hours after the last one is closed; after that, or after a
 service restart, run `deepcode web` again.
 The service binds to `127.0.0.1` only; use the printed host and port. Public
 hosting and arbitrary reverse-proxy origins are not supported.
