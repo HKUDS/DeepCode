@@ -78,3 +78,25 @@ async def test_a_reported_prompt_size_reaches_the_next_turns_gate() -> None:
 async def test_a_small_reported_prompt_size_leaves_the_turn_alone() -> None:
     provider = await _turns(10)
     assert provider.calls == 3, "nothing was under pressure; nothing should compact"
+
+
+@pytest.mark.asyncio
+async def test_a_snipped_request_does_not_discount_the_full_history() -> None:
+    provider = _ReportingProvider(7_000)
+    session = AgentSession(
+        provider=provider,
+        tools=ToolRegistry(),
+        model="fake-model",
+        context_window_tokens=10_000,
+    )
+    long_question = "old " * 7_000
+    await session.submit(UserInput(text=long_question))
+    # Too few messages to summarize. Only the outgoing request is trimmed.
+    provider.reported = 50
+    await session.submit(UserInput(text="second"))
+    assert any(m["content"] == long_question for m in session.history)
+    assert all(m["content"] != long_question for m in provider.requests[1])
+
+    await session.submit(UserInput(text="third"))
+    assert provider.calls > 3, "the full history should now trigger compaction"
+    assert all(m["content"] != long_question for m in provider.requests[-1])
