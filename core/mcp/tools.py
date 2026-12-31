@@ -136,11 +136,28 @@ class McpToolAdapter(Tool):
 
 
 def _result_text(result: Any) -> str:
+    """Render MCP content behind the untrusted-data boundary.
+
+    A tool result is text a remote server produced, so it must not be able to
+    forge instructions or close the boundary it sits in. Text blocks are
+    escaped and framed individually (an image block can sit between two text
+    blocks); structured payloads are framed whole when they are the only
+    content. The restrict clause is stated once, outside every boundary.
+    """
+    # Imported lazily: core.mcp.tools is imported while core.config is still
+    # initializing, and importing the harness package at module scope would
+    # re-enter it before core.skills can resolve.
+    from core.harness.untrusted import RESTRICT_CLAUSE, frame_untrusted_block
+
     parts: list[str] = []
+    framed = False
     for block in getattr(result, "content", ()):
         text = getattr(block, "text", None)
         if isinstance(text, str):
-            parts.append(text)
+            framed_block = frame_untrusted_block(text)
+            if framed_block:
+                parts.append(framed_block)
+                framed = True
             continue
         dump = getattr(block, "model_dump", None)
         value = dump(mode="json", by_alias=True) if callable(dump) else str(block)
@@ -151,8 +168,16 @@ def _result_text(result: Any) -> str:
         )
     structured = getattr(result, "structuredContent", None)
     if structured is not None and not parts:
-        parts.append(json.dumps(structured, ensure_ascii=False, sort_keys=True))
-    return "\n".join(part for part in parts if part) or "(no output)"
+        framed_structured = frame_untrusted_block(
+            json.dumps(structured, ensure_ascii=False, sort_keys=True)
+        )
+        if framed_structured:
+            parts.append(framed_structured)
+            framed = True
+    text = "\n".join(part for part in parts if part) or "(no output)"
+    if framed:
+        text = f"{text}\n{RESTRICT_CLAUSE}"
+    return text
 
 
 def _log_call(
