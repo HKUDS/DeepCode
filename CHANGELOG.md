@@ -5,6 +5,12 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2026-12-31 · Session lists after an interrupted save
+
+- **The Session list skips incomplete records.** When the local index was
+  unavailable, a partial message could hide the whole list or move the
+  latest conversation down. Only complete messages and tasks count now.
+
 ## 2026-12-28 · Scripted Goals no longer wait forever
 
 - **Without a terminal, `loop` denies the approval and goes on.** In Ask mode a

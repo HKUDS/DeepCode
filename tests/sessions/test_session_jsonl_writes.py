@@ -59,6 +59,32 @@ def test_the_session_with_the_newest_message_lists_first(
     ]
 
 
+@pytest.mark.parametrize("use_index", [True, False])
+@pytest.mark.parametrize(
+    "tail", [_TORN, b'{"_type": "message",'], ids=["utf8", "ascii"]
+)
+def test_listing_uses_the_last_complete_message_after_a_crash(
+    tmp_path: Path, use_index: bool, tail: bytes
+) -> None:
+    store = SessionStore(tmp_path, use_index=use_index)
+    session_id = store.create_session(title="active").session_id
+    store.create_session(title="other")
+    last = store.append_message(session_id, "user", "back to this one")
+    store.close()
+    with (tmp_path / session_id / "session.jsonl").open("ab") as handle:
+        handle.write(tail)
+
+    reopened = SessionStore(tmp_path, use_index=use_index)
+    try:
+        latest, other = reopened.list_sessions()
+        assert latest.session_id == session_id
+        assert latest.updated_at == last.timestamp
+        assert latest.message_count == 1
+        assert other.title == "other"
+    finally:
+        reopened.close()
+
+
 def test_a_line_cut_short_by_a_crash_survives_later_writes(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "sessions")
     session = store.create_session(title="")
@@ -79,6 +105,8 @@ def test_a_line_cut_short_by_a_crash_survives_later_writes(tmp_path: Path) -> No
         "first",
         "after the crash",
     ]
+    fallback = SessionStore(store.root, use_index=False)
+    assert fallback.list_sessions()[0].message_count == 2
 
 
 def test_a_saved_message_or_task_is_on_disk_when_saving_returns(
@@ -128,6 +156,8 @@ def test_a_task_line_cut_short_by_a_crash_survives_later_writes(
         ("t1", "completed", "a"),
         ("t2", "pending", "c"),
     ]
+    fallback = SessionStore(store.root, use_index=False)
+    assert fallback.list_sessions()[0].task_count == 2
 
 
 def test_an_updated_task_list_is_on_disk_when_saving_returns(
