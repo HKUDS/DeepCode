@@ -261,6 +261,17 @@ class Tool(ABC):
         return False
 
     @property
+    def deferred(self) -> bool:
+        """Whether the model must load this tool's schema before calling it.
+
+        Deferred tools are announced by name only. The model calls
+        ``tool_search`` to fetch the full parameters, which keeps a large
+        MCP surface out of the fixed prompt. A tool that must be callable on
+        turn 1 (``read``, ``bash``) stays non-deferred.
+        """
+        return False
+
+    @property
     def timeout_s(self) -> float | None:
         """Wall-clock budget for one ``execute()`` call, or ``None`` for none.
 
