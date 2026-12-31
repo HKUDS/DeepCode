@@ -435,7 +435,7 @@ class LLMConfigurationService:
         credential = _verification_stage(
             "credential",
             "passed",
-            _credential_detail(connection.credential_source),
+            _credential_detail(connection),
         )
         catalog_started = time.monotonic()
         if draft is None:
@@ -884,7 +884,9 @@ def _verification_result(
     }
 
 
-def _credential_detail(source: str) -> str:
+def _credential_detail(connection: ResolvedConnection) -> str:
+    if connection.credential_source == "not_required" and connection.auth != "none":
+        return "No key is saved, so none was sent"
     return {
         "environment": "Credential resolved from the configured environment variable",
         "credential_store": "Credential loaded from DeepCode private storage",
@@ -892,7 +894,7 @@ def _credential_detail(source: str) -> str:
         "not_required": "This connection does not require a credential",
         "request": "Unsaved credential supplied for this verification only",
         "oauth": "Credential bound to the signed-in OpenRouter account",
-    }.get(source, "Credential is configured")
+    }.get(connection.credential_source, "Credential is configured")
 
 
 def _run_probe_isolated(coroutine: Any, *, timeout: float) -> Any:

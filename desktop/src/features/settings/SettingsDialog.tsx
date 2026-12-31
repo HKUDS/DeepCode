@@ -111,6 +111,13 @@ export function SettingsDialog({
   const leaveSection = async (go: () => void) => {
     if (!unsaved.current || (await confirmDiscard(t))) go();
   };
+  const close = () =>
+    leaveSection(() => {
+      // Escape takes a field away without a blur, and some save on blur.
+      if (document.activeElement instanceof HTMLElement)
+        document.activeElement.blur();
+      onClose();
+    });
   const errorText = ({ code, message }: BridgeError) =>
     code === "CONFLICT"
       ? t(
@@ -167,7 +174,7 @@ export function SettingsDialog({
       className={styles.dialog}
       backdropClassName={styles.backdrop}
       labelledBy="settings-dialog-title"
-      onClose={() => void leaveSection(onClose)}
+      onClose={() => void close()}
       returnFocus={returnFocus}
       initialFocus={openedRef}
     >
@@ -206,7 +213,7 @@ export function SettingsDialog({
             className={styles.close}
             type="button"
             aria-label={t("settings.close", "Close settings")}
-            onClick={() => void leaveSection(onClose)}
+            onClick={() => void close()}
           >
             <X size={16} />
           </button>

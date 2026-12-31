@@ -77,8 +77,10 @@ export function AgentModelCard({
   const selectableConnections = connectionOptions.filter(
     (connection) =>
       connection.enabled &&
+      connection.configured &&
       (connection.id === agents.defaultConnection ||
-        (connection.configured && (!connection.local || connection.explicit))),
+        !connection.local ||
+        connection.explicit),
   );
   const defaultConnection = connectionForModel(
     connectionOptions,
@@ -96,7 +98,8 @@ export function AgentModelCard({
           <option value={chosenId}>
             {known
               ? known.enabled
-                ? known.label
+                ? // Also a removed one that is named like a template.
+                  known.label + t("composer.model.credentialNeeded", " · credential needed")
                 : t("settings.agentModel.connectionOff", "{{name}} · turned off", {
                     name: known.label,
                   })
@@ -166,7 +169,9 @@ export function AgentModelCard({
   );
   const reachable = routes.every(({ connection }) =>
     connection
-      ? connectionOptions.some(({ id, enabled }) => id === connection && enabled)
+      ? connectionOptions.some(
+          ({ id, enabled, configured }) => id === connection && enabled && configured,
+        )
       : defaultConnection !== null,
   );
 
@@ -178,7 +183,7 @@ export function AgentModelCard({
   });
 
   const verifications =
-    verified && !unsaved && verified.routes === shownRoutes
+    verified && reachable && !unsaved && verified.routes === shownRoutes
       ? verified.results
       : [];
 
@@ -263,6 +268,14 @@ export function AgentModelCard({
             onChange={(event) => updateAgents({ maxTokens: event.target.value })}
             aria-invalid={!maxTokensValid}
           />
+          {maxTokensValid ? null : (
+            <small role="alert">
+              {t(
+                "settings.agentModel.maxTokensInvalid",
+                "Enter a whole number above 0.",
+              )}
+            </small>
+          )}
         </label>
       </div>
       <details className={styles.advancedSettings}>

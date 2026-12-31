@@ -14,6 +14,7 @@ import type { ClientRuntime } from "../../rpc/contracts";
 import styles from "../management/ManagementWorkspace.module.css";
 import { MarkdownContent } from "../thread/MarkdownContent";
 import { configScopeLabel } from "../../app/configScope";
+import { serviceText } from "../../app/serviceText";
 import { skillOriginLabel, skillStatusLabel } from "./skillPresentation";
 import { useSkillManagement } from "./useSkillManagement";
 
@@ -112,7 +113,7 @@ export function SkillsPage({ runtime, project, onCreateSkill }: SkillsPageProps)
         </header>
         {error}
         {selected.error ? (
-          <p className={styles.errorBanner}>{selected.error}</p>
+          <p className={styles.errorBanner}>{serviceText(selected.error)}</p>
         ) : null}
         <dl className={styles.metadata}>
           {selected.status !== "active" ? (
@@ -216,7 +217,7 @@ export function SkillsPage({ runtime, project, onCreateSkill }: SkillsPageProps)
                 })}
               </summary>
               {catalog.warnings.map((warning, index) => (
-                <p key={`${warning}-${index}`}>{warning}</p>
+                <p key={`${warning}-${index}`}>{serviceText(warning)}</p>
               ))}
             </details>
           ) : null}
@@ -239,7 +240,8 @@ export function SkillsPage({ runtime, project, onCreateSkill }: SkillsPageProps)
                       </button>
                     </h3>
                     <p>
-                      {skill.shortDescription ?? (skill.description || skill.error)}
+                      {skill.shortDescription ??
+                        (skill.description || serviceText(skill.error ?? ""))}
                     </p>
                   </div>
                   {skill.status === "shadowed" || skill.status === "invalid" ? (

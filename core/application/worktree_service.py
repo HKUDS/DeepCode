@@ -86,7 +86,13 @@ class WorktreeService:
         thread, project = self._load(thread_id)
         base = self._repository(project)
         source = self._source(thread, base)
-        head = self._git(source, "rev-parse", "--verify", "HEAD").stdout.strip()
+        head = self._git(
+            source, "rev-parse", "--verify", "--quiet", "HEAD", check=False
+        ).stdout.strip()
+        if not head:
+            raise ConflictError(
+                "This repository has no commit yet. Make a first commit, then try again."
+            )
         branch = f"deepcode/{thread_id}"
         worktrees_root = base.parent / f".{base.name}.deepcode-worktrees"
         expected_path = (worktrees_root / thread_id).resolve(strict=False)

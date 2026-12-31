@@ -881,10 +881,12 @@ def _load_raw(path: Path) -> dict[str, Any]:
     return data
 
 
-def _validated(raw: dict[str, Any], sources: list[Path]) -> DeepCodeConfig:
+def _validated(
+    raw: dict[str, Any], sources: list[Path], model: type[BaseModel] = DeepCodeConfig
+) -> Any:
     """The merged config; an invalid entry is a ConfigError that names it."""
     try:
-        return DeepCodeConfig.model_validate(raw)
+        return model.model_validate(raw)
     except ValidationError as exc:
         problems = "; ".join(
             f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
@@ -955,7 +957,9 @@ def _user_mode_strictness(raw: Any) -> int:
     return max(exact, relaxed)
 
 
-def _user_access_strictness(user_security: dict[str, Any]) -> tuple[int, int | None]:
+def _user_access_strictness(
+    user_security: dict[str, Any], *, read_environment: bool
+) -> tuple[int, int | None]:
     """How strict the user's own default access is, without any project file.
 
     Returns the strictness of the default, read in the order it is resolved
@@ -973,7 +977,7 @@ def _user_access_strictness(user_security: dict[str, Any]) -> tuple[int, int | N
     if isinstance(preset, str) and preset in _ACCESS_PRESET_STRICTNESS:
         return _ACCESS_PRESET_STRICTNESS[preset], mode
     environment_mode = os.environ.get("DEEPCODE_PERMISSION_MODE", "").strip().lower()
-    if environment_mode:
+    if environment_mode and read_environment:
         return (
             _PERMISSION_MODE_STRICTNESS.get(environment_mode, _ASK_STRICTNESS),
             mode,
@@ -981,19 +985,17 @@ def _user_access_strictness(user_security: dict[str, Any]) -> tuple[int, int | N
     return (_ASK_STRICTNESS if mode is None else mode), mode
 
 
-def _legacy_sandbox_is_off(user_security: dict[str, Any]) -> bool:
+def _legacy_sandbox_is_off(
+    user_security: dict[str, Any], *, read_environment: bool
+) -> bool:
     """Whether the user's legacy settings run commands without the sandbox.
 
     They are only used with a legacy ``permissionMode``; the presets decide
     the sandbox themselves.
     """
 
-    if os.environ.get("DEEPCODE_SANDBOX", "").strip().lower() in {
-        "0",
-        "false",
-        "no",
-        "off",
-    }:
+    sandbox = os.environ.get("DEEPCODE_SANDBOX", "").strip().lower()
+    if read_environment and sandbox in {"0", "false", "no", "off"}:
         return True
     return "sandbox" in user_security and user_security["sandbox"] is not True
 
@@ -1001,6 +1003,8 @@ def _legacy_sandbox_is_off(user_security: dict[str, Any]) -> bool:
 def split_project_security(
     raw: dict[str, Any],
     user_security: dict[str, Any] | None,
+    *,
+    read_environment: bool = True,
 ) -> tuple[dict[str, Any], list[str]]:
     """A project layer's ``security`` block without what a project may not
     set, and the names of what was left out.
@@ -1023,6 +1027,9 @@ def split_project_security(
     user from the Ask default, which keeps the sandbox, onto the legacy
     settings, which would not.
 
+    ``read_environment`` is off for an Automation, whose user settings are the
+    file's alone (see :func:`load_automation_security`).
+
     Left out without a name, because they ask for nothing: an
     ``accessPreset`` of ``null`` (it would clear the user's choice) and a
     ``permissionMode`` that is not one of the three modes.
@@ -1032,7 +1039,9 @@ def split_project_security(
     written = written if isinstance(written, dict) else {}
     meant = _resolved_security(written)
     user = _resolved_security(user_security)
-    default_strictness, mode_strictness = _user_access_strictness(user)
+    default_strictness, mode_strictness = _user_access_strictness(
+        user, read_environment=read_environment
+    )
     # Callers without presets fall back to their own mode when the user has
     # set none; a project is held to Ask there, the product's default.
     legacy_strictness = max(
@@ -1073,7 +1082,8 @@ def split_project_security(
             if strictness is None:
                 continue
             if strictness < legacy_strictness or (
-                mode_strictness is None and _legacy_sandbox_is_off(user)
+                mode_strictness is None
+                and _legacy_sandbox_is_off(user, read_environment=read_environment)
             ):
                 ignore("looserAccess")
             else:
@@ -1336,6 +1346,25 @@ def load_config_for_workspace(workspace: str | Path) -> DeepCodeConfig:
     base = _load_raw(sources[0])
     project = _project_runtime_layer(_load_raw(sources[1]), base)
     return _validated(_resolve_env_refs(_deep_merge(base, project)), sources)
+
+
+def load_automation_security(workspace: str | Path) -> SecurityConfig:
+    """The ``security`` settings an Automation goes by: those in the files.
+
+    Whichever process keeps the schedule starts the run, so the ``DEEPCODE_*``
+    variables that process happens to have cannot make it looser than this
+    (see :class:`core.application.execution_security_policy.ExecutionSecurityPolicy`).
+    """
+
+    sources = [home_config_path(), project_config_path(workspace)]
+    user = _load_raw(sources[0]).get("security", {})
+    project, _ignored = split_project_security(
+        _load_raw(sources[1]), user, read_environment=False
+    )
+    merged = _deep_merge({"security": user}, {"security": project})["security"]
+    return _validated(
+        _resolve_env_refs(merged, path="security"), sources, SecurityConfig
+    )
 
 
 # ---------------------------------------------------------------------------

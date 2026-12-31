@@ -8,7 +8,7 @@ import {
   SquarePen,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   isRecoveredHistoryProject,
@@ -20,12 +20,16 @@ import { sessionTitle } from "../../app/sessionTitle";
 import { isComposing } from "../../app/composing";
 import type { DesktopDestination } from "../../app/useDesktopUi";
 import { BrandMark } from "../../components/BrandMark";
-import { isDialogOpen } from "../../components/dialogStack";
+import {
+  focusLost,
+  isDialogOpen,
+  restoreFocus,
+} from "../../components/dialogStack";
 import type { SidecarStatus } from "../../rpc/contracts";
 import { runtimePhaseLabel } from "./runtimePhaseLabel";
 import { COMMAND_KEY, commandHeld } from "../../platform/commandKey";
 import { ProjectRow, type ProjectActions } from "./ProjectRow";
-import { SessionRow } from "./SessionRow";
+import { SessionRow, type RemoveSession } from "./SessionRow";
 import { useProjectDisclosure } from "./useProjectDisclosure";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -71,6 +75,8 @@ interface SidebarProjectGroup {
   project: Project | null;
   displayName: string;
   description: string;
+  /** Tells it from the others with its name, if there are any. */
+  folder?: string;
   threads: Thread[];
   active: boolean;
 }
@@ -97,6 +103,25 @@ function projectDescription(project: Project): string {
   const segments = project.canonicalPath.split("/").filter(Boolean);
   if (segments.length < 2) return project.canonicalPath;
   return `…/${segments.slice(-2).join("/")}`;
+}
+
+/** As much of where it lies as no other project of its name shares. */
+function folderApart(project: Project, listed: Project[]): string | undefined {
+  const upwards = ({ canonicalPath }: Project) =>
+    canonicalPath.split(/[\\/]/).filter(Boolean).reverse();
+  const others = listed
+    .filter(
+      ({ id, displayName }) =>
+        id !== project.id && displayName === project.displayName,
+    )
+    .map(upwards);
+  if (!others.length) return undefined;
+  const own = upwards(project);
+  const shared = Math.max(
+    ...others.map((path) => own.findIndex((folder, at) => folder !== path[at])),
+  );
+  // Its own folder says nothing when the others are called that too.
+  return own.slice(shared && 1, shared + 1).reverse().join("/");
 }
 
 export function DesktopSidebar({
@@ -168,7 +193,7 @@ export function DesktopSidebar({
     );
     const regularGroups: SidebarProjectGroup[] = projects
       .filter((project) => !recoveredProjectIds.has(project.id))
-      .map((project) => {
+      .map((project, _at, listed) => {
         const projectThreads = threads
           .filter(
             (thread) =>
@@ -183,6 +208,7 @@ export function DesktopSidebar({
           project,
           displayName: project.displayName,
           description: projectDescription(project),
+          folder: folderApart(project, listed),
           threads: projectThreads,
           active: project.id === selectedProjectId,
         };
@@ -217,6 +243,29 @@ export function DesktopSidebar({
   const activeGroupKey =
     projectGroups.find((group) => group.active)?.key ?? null;
   const disclosure = useProjectDisclosure(activeGroupKey);
+  const { expand } = disclosure;
+  // The new one is to be seen in the list.
+  const createThread = useCallback(() => {
+    if (selectedProjectId) expand(selectedProjectId);
+    onCreateThread();
+  }, [expand, onCreateThread, selectedProjectId]);
+
+  // A Session that leaves the list takes the focus along. After the last match
+  // of a search only the search field is left.
+  const [places, setPlaces] = useState<Parameters<RemoveSession>[1]>([]);
+  useEffect(() => {
+    if (places.length && focusLost()) {
+      restoreFocus(places.find((place) => place?.isConnected) ?? searchRef.current);
+    }
+  }, [places]);
+  const removeWith =
+    (remove: (threadId: string) => Promise<void>): RemoveSession =>
+    async (threadId, next) => {
+      await remove(threadId);
+      setPlaces(next);
+    };
+  const archiveSession = removeWith(onArchiveThread);
+  const deleteSession = removeWith(onDeleteThread);
 
   // Cmd+K on a narrow window first opens the drawer the search field is in;
   // the field takes focus once the drawer is open.
@@ -249,12 +298,12 @@ export function DesktopSidebar({
         !busy
       ) {
         event.preventDefault();
-        onCreateThread();
+        createThread();
       }
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [busy, canCreateThread, drawer, inert, onCreateThread, onRevealDrawer]);
+  }, [busy, canCreateThread, createThread, drawer, inert, onRevealDrawer]);
 
   return (
     <aside
@@ -283,7 +332,7 @@ export function DesktopSidebar({
       <div className={styles.destinations}>
         <button
           type="button"
-          onClick={onCreateThread}
+          onClick={createThread}
           disabled={busy || !canCreateThread}
         >
           <SquarePen size={16} />
@@ -312,6 +361,9 @@ export function DesktopSidebar({
                 normalizedQuery &&
                 found
               ) {
+                // It closes the drawer, and the same press would then open it
+                // again from the menu button, which has the focus by then.
+                event.preventDefault();
                 onSelectThread(found.id);
               }
             }}
@@ -377,8 +429,8 @@ export function DesktopSidebar({
                 }
                 onSelect={onSelectThread}
                 onRename={onRenameThread}
-                onArchive={onArchiveThread}
-                onDelete={onDeleteThread}
+                onArchive={archiveSession}
+                onDelete={deleteSession}
               />
             ))}
           </section>
@@ -420,6 +472,7 @@ export function DesktopSidebar({
                   project={project}
                   name={group.displayName}
                   description={group.description}
+                  folder={group.folder}
                   active={group.active}
                   expanded={expanded}
                   controls={`project-sessions-${group.key}`}
@@ -439,8 +492,14 @@ export function DesktopSidebar({
                   )}
                   busy={busy}
                   onOpen={() => {
-                    if (project && project.id !== selectedProjectId) {
-                      disclosure.expand(group.key);
+                    // An unfolded list only folds, unless it is empty or the
+                    // search holds it open: then the row is there to be opened.
+                    if (
+                      project &&
+                      project.id !== selectedProjectId &&
+                      (!expanded || normalizedQuery || !group.threads.length)
+                    ) {
+                      expand(group.key);
                       onSelectProject(project.id);
                     } else {
                       disclosure.toggle(group.key);
@@ -467,12 +526,12 @@ export function DesktopSidebar({
                   renaming={renaming}
                   onRenaming={setRenaming}
                   onSelectThread={(threadId) => {
-                    disclosure.expand(group.key);
+                    expand(group.key);
                     onSelectThread(threadId);
                   }}
                   onRenameThread={onRenameThread}
-                  onArchiveThread={onArchiveThread}
-                  onDeleteThread={onDeleteThread}
+                  onArchiveThread={archiveSession}
+                  onDeleteThread={deleteSession}
                 />
               </section>
             );
@@ -527,8 +586,8 @@ interface ProjectSessionsProps {
   onRenaming(renaming: Renaming | null): void;
   onSelectThread(threadId: string): void;
   onRenameThread(threadId: string, title: string): Promise<void>;
-  onArchiveThread(threadId: string): Promise<void>;
-  onDeleteThread(threadId: string): Promise<void>;
+  onArchiveThread: RemoveSession;
+  onDeleteThread: RemoveSession;
 }
 
 function ProjectSessions({

@@ -511,6 +511,18 @@ it("reads the changes again when a discard is refused", async () => {
   expect(result.current.error).toBeNull();
 });
 
+it("tells of a folder that is listed in part, also after a refresh", async () => {
+  const runtime = new MutationRuntime();
+  const { result } = renderHook(() =>
+    useCodeWorkbench(runtime, thread("thread-b")),
+  );
+  await waitFor(() => expect(result.current.entries).toHaveLength(1));
+  await act(() => result.current.toggleFolder("src"));
+  expect(result.current.folders.src).toMatchObject({ truncated: true });
+  await act(() => result.current.refresh());
+  expect(result.current.folders.src).toMatchObject({ truncated: true });
+});
+
 it("keeps a draft when the Session moves to another folder", async () => {
   const { runtime } = diskRuntime();
   const { result, rerender } = renderHook(
@@ -529,3 +541,164 @@ it("keeps a draft when the Session moves to another folder", async () => {
   await waitFor(() => expect(result.current.loading).toBe(false));
   expect(result.current).toMatchObject({ file: null, draft: "" });
 });
+
+/** Two files that read the same; the answers to the held methods wait. */
+async function openTwin() {
+  const { disk, runtime } = diskRuntime();
+  const held = new Map<RpcMethod, Promise<unknown>>();
+  const answer = runtime.request.bind(runtime);
+  runtime.request = (async (method: RpcMethod, params: never) => {
+    const { path } = params as { path?: string };
+    const result = await answer(method, params);
+    await held.get(method);
+    return method === "file/read" || method === "file/write"
+      ? { file: { ...(result as MethodResults["file/read"]).file, path } }
+      : result;
+  }) as typeof runtime.request;
+  const { result, rerender } = renderHook(
+    ({ shown }) => useCodeWorkbench(runtime, shown),
+    { initialProps: { shown: thread("thread-b") } },
+  );
+  await waitFor(() => expect(result.current.entries).toHaveLength(1));
+  await act(() => result.current.openFile("a.txt"));
+  const hold = (method: RpcMethod) => {
+    const { promise, resolve } = deferred<void>();
+    held.set(method, promise);
+    return resolve;
+  };
+  return { disk, runtime, result, rerender, hold };
+}
+
+it("keeps what the user did while the folder was read", async () => {
+  const { disk, result, hold } = await openTwin();
+  // Another file with the same text, and a folder.
+  let release = hold("git/diff");
+  let read!: Promise<void>;
+  await act(async () => {
+    const opened = result.current.openFile("b.txt");
+    read = result.current.refresh();
+    await opened;
+    await result.current.toggleFolder("src");
+  });
+  expect(result.current).toMatchObject({ loading: true, busy: null });
+  await act(async () => {
+    release();
+    await read;
+  });
+  expect(result.current.file?.path).toBe("b.txt");
+  expect(Object.keys(result.current.folders)).toEqual(["src"]);
+
+  // A save, and the text typed back while it is under way.
+  act(() => result.current.setDraft("two"));
+  release = hold("file/write");
+  let save!: Promise<void>;
+  act(() => {
+    save = result.current.saveFile();
+  });
+  act(() => result.current.setDraft("one"));
+  await act(() => result.current.refresh());
+  expect(result.current).toMatchObject({ draft: "one", busy: "changing" });
+  await act(async () => {
+    release();
+    await save;
+  });
+  expect(disk.content).toBe("two");
+  expect(result.current).toMatchObject({
+    file: { content: "two" },
+    draft: "one",
+    busy: null,
+  });
+});
+
+it("reads the folder once more after a reading, not beside it", async () => {
+  const { disk, runtime, result, hold } = await openTwin();
+  const readings = () =>
+    runtime.calls.filter(({ method }) => method === "git/diff").length;
+  const before = readings();
+  const release = hold("git/diff");
+  act(() => void result.current.refresh());
+  for (const text of ["two", "three"]) {
+    act(() => result.current.setDraft(text));
+    act(() => void result.current.saveFile());
+    await waitFor(() => expect(result.current.file?.content).toBe(text));
+  }
+  disk.content = null;
+  await act(async () => void (await result.current.openFile("gone.txt")));
+  disk.content = "by others";
+  expect(readings()).toBe(before + 1);
+
+  await act(async () => release());
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(readings()).toBe(before + 2);
+  expect(result.current).toMatchObject({
+    file: { path: "a.txt" },
+    draft: "by others",
+    error: "file not found",
+  });
+});
+
+it("takes the answer of a save after another file could not be opened", async () => {
+  const { disk, result, hold } = await openTwin();
+  act(() => result.current.setDraft("two"));
+  const release = hold("file/write");
+  let save!: Promise<void>;
+  await act(async () => {
+    save = result.current.saveFile();
+  });
+  disk.content = null;
+  await act(async () => void (await result.current.openFile("gone.txt")));
+  disk.content = "two";
+  // Not to be saved a second time over the text it replaces.
+  expect(result.current).toMatchObject({ draft: "two", busy: "changing" });
+  await act(async () => {
+    release();
+    await save;
+  });
+  expect(result.current).toMatchObject({
+    file: { path: "a.txt", content: "two" },
+    busy: null,
+    error: "file not found",
+  });
+  act(() => result.current.setDraft("three"));
+  await act(() => result.current.saveFile());
+  expect(result.current.conflict).toBe(false);
+  expect(disk.content).toBe("three");
+});
+
+it.each(["discardChange", "removeWorktree"] as const)(
+  "leaves the next Session alone when %s is refused late",
+  async (method) => {
+    const runtime = new MutationRuntime();
+    const answer = runtime.request.bind(runtime);
+    const late = deferred<void>();
+    runtime.request = (async (name: RpcMethod, params: never) => {
+      if (name !== "git/discard" && name !== "git/worktree/remove") {
+        return answer(name, params);
+      }
+      await late.promise;
+      throw new Error("refused");
+    }) as typeof runtime.request;
+    const { result, rerender } = renderHook(
+      ({ shown }) => useCodeWorkbench(runtime, shown),
+      { initialProps: { shown: thread("thread-a") } },
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const before = result.current;
+    let refused!: Promise<void>;
+    act(() => {
+      refused =
+        method === "discardChange"
+          ? before.discardChange(changedFile)
+          : before.removeWorktree();
+    });
+    rerender({ shown: thread("thread-b") });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      late.resolve();
+      await refused;
+      // Its question was answered only now.
+      await before.openFile("src/main.ts");
+    });
+    expect(result.current).toMatchObject({ loading: false, error: null, file: null });
+  },
+);

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef } from "react";
-import { X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Download, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -26,6 +26,7 @@ interface InspectorProps {
   runtime: ClientRuntime;
   thread: Thread | null;
   trusted: boolean;
+  historyLoaded: boolean;
   turns: Turn[];
   items: Item[];
   workflows: WorkflowRun[];
@@ -54,6 +55,7 @@ export function Inspector({
   runtime,
   thread,
   trusted,
+  historyLoaded,
   turns,
   items,
   workflows,
@@ -94,26 +96,30 @@ export function Inspector({
   );
 
   // The panel shows the folder as the work leaves it: read it again after
-  // each file change, when a Turn ends, and when some are taken back.
-  const progress = `${thread?.id}:${hasActiveTurn}:${turns.length}:${
+  // each file change, when a Turn ends, and when some are taken back. What the
+  // user did meanwhile, as in the terminal, shows when a tab is opened. The
+  // history of a Session arrives bit by bit, and is waited for.
+  const progress = `${thread?.id}:${tab}:${hasActiveTurn}:${turns.length}:${
     items.filter(
       (item) => item.kind === "file_change" && item.status === "completed",
     ).length
   }`;
-  const seenProgress = useRef(progress);
+  const seenProgress = useRef<string | null>(progress);
   useEffect(() => {
-    if (seenProgress.current === progress) return;
+    // It arrives anew after a lost connection, and the folder is read with it.
+    if (!historyLoaded) seenProgress.current = null;
+    if (!historyLoaded || seenProgress.current === progress) return;
     seenProgress.current = progress;
     void workbench.refresh();
-  }, [progress, workbench]);
+  }, [historyLoaded, progress, workbench]);
 
   useUnsavedEdits(dirty, onDirtyChange);
 
   // Every way of opening a file goes through here: another file replaces
   // the editor draft, so ask first.
-  const openFile = async (path: string) => {
+  const openFile = async (path: string): Promise<boolean> => {
     // The file being edited is shown with its draft as it stands.
-    if (dirty && workbench.file?.path === path) return;
+    if (dirty && workbench.file?.path === path) return true;
     if (
       dirty &&
       !(await confirmAction(
@@ -126,9 +132,9 @@ export function Inspector({
         },
       ))
     ) {
-      return;
+      return false;
     }
-    await workbench.openFile(path);
+    return workbench.openFile(path);
   };
 
   const openChangedFile = (path: string) => {
@@ -136,11 +142,17 @@ export function Inspector({
     void openFile(path);
   };
 
+  const [linked, setLinked] = useState(0);
   useEffect(() => {
     if (requestedFile === null) return;
     onFileOpened();
-    void openFile(requestedFile);
+    void openFile(requestedFile).then((shown) => {
+      if (shown) setLinked((count) => count + 1);
+    });
   });
+
+  const notText =
+    workbench.notText?.error === workbench.error ? workbench.notText : null;
 
   const badge = (candidate: DesktopInspectorTab): number | null => {
     if (candidate === "changes") return workbench.diffs.length || null;
@@ -197,6 +209,16 @@ export function Inspector({
         {workbench.error ? (
           <div className={styles.error} role="alert">
             <span>{workbench.error}</span>
+            {notText && workbench.downloadFile ? (
+              <button
+                type="button"
+                onClick={() => void workbench.downloadFile?.(notText.path)}
+                aria-label={t("inspector.files.download", "Download")}
+                title={t("inspector.files.download", "Download")}
+              >
+                <Download size={14} />
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={workbench.dismissError}
@@ -221,10 +243,10 @@ export function Inspector({
             key={thread?.id}
             runtime={runtime}
             threadId={thread?.id ?? null}
-            onDownload={runtime.downloadFile && thread ? (path) => runtime.downloadFile!(thread.id, path) : undefined}
             trusted={trusted}
             hasActiveTurn={hasActiveTurn}
             workbench={workbench}
+            linked={linked}
             onOpenFile={openFile}
           />
         ) : null}

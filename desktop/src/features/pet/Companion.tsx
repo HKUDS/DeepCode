@@ -40,6 +40,7 @@ interface Point {
 
 interface CompanionProps {
   runtime: ClientRuntime;
+  connected: boolean;
   projects: Project[];
   threads: Thread[];
   moods: ReadonlyMap<string, Mood>;
@@ -69,9 +70,11 @@ function usualPlace(area: HTMLElement, size: number): Point & { perched?: boolea
   };
   if (!box || top === undefined) return corner;
   const beside = bounds.right - box.right >= size + 16;
-  // Under an empty page's box there is nothing for it to sit by.
-  const fresh = bounds.bottom - box.bottom > size;
-  if (beside && !fresh) return corner;
+  // An empty page has room below the box, too, but nothing to sit by there.
+  // On a narrow one that is still its place: on the box it would cover the
+  // greeting, which reaches as far as the box does.
+  const fresh = bounds.bottom - box.bottom > size + 40;
+  if (beside !== fresh) return corner;
   return {
     x: Math.min(box.right - bounds.left - size - 12, corner.x),
     y: top - bounds.top - size * 0.93,
@@ -80,7 +83,7 @@ function usualPlace(area: HTMLElement, size: number): Point & { perched?: boolea
 }
 
 export function Companion(props: CompanionProps) {
-  const { preferences, pet } = useChosenPet(props.runtime);
+  const { preferences, pet } = useChosenPet(props.runtime, props.connected);
   if (!preferences.pet) return null;
   return <Swimmer {...props} preferences={preferences} pet={pet} />;
 }
@@ -350,7 +353,8 @@ function Swimmer({
   );
   const keys = pressing.map((thread) => `${thread.id}:${moods.get(thread.id)}`);
   const fresh = pressing.find((_, index) => !told.has(keys[index]));
-  const saying = open ? undefined : fresh;
+  // Where every spot holds a control, it waits until the user is back.
+  const saying = open || small ? undefined : fresh;
   const sayingKey = saying && `${saying.id}:${moods.get(saying.id)}`;
   useEffect(() => {
     if (!sayingKey) return;

@@ -50,6 +50,7 @@ import {
 import type { ClientRuntime } from "../../rpc/contracts";
 import { COMMAND_KEY } from "../../platform/commandKey";
 import { Dialog } from "../../components/Dialog";
+import { keyboardInUse } from "../../components/dialogStack";
 import { PresetPicker } from "../presets/PresetPicker";
 import { usePresetCatalog } from "../presets/usePresetCatalog";
 import { useSkillCatalog } from "../skills/useSkillCatalog";
@@ -64,6 +65,7 @@ import {
 import styles from "./Composer.module.css";
 import {
   fileName,
+  isPicture,
   isUpload,
   normalizedPath,
   pastedFile,
@@ -329,7 +331,7 @@ export function Composer({
     if (!launch || launch === takenRef.current) return;
     takenRef.current = launch;
     edit(putBack(launch));
-    textareaRef.current?.focus();
+    if (!keyboardInUse()) textareaRef.current?.focus();
     onLaunchIntentConsumed();
   }, [edit, launch, onLaunchIntentConsumed]);
 
@@ -446,7 +448,7 @@ export function Composer({
           runs: !command.usage.endsWith(" "),
         }))
       : token.kind === "@"
-        ? files.slice(0, 8).map((file) => ({
+        ? (files ?? []).slice(0, 8).map((file) => ({
             text:
               file.kind === "directory"
                 ? `@${/\s/.test(file.path) ? '"' : ""}${file.path}/`
@@ -844,6 +846,14 @@ export function Composer({
                 <b>{t("composer.uploading", "Adding {{name}}…", { name })}</b>
               </span>
             ))}
+            {attachments.some(isPicture) ? (
+              <small>
+                {t(
+                  "composer.pictureNote",
+                  "The model gets a picture as a file and cannot see it.",
+                )}
+              </small>
+            ) : null}
           </div>
         ) : null}
         {frozenAccessDiffers ? (

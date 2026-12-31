@@ -412,6 +412,47 @@ async def test_partial_stream_is_not_retried_and_is_closed(monkeypatch, protocol
 
 
 @pytest.mark.asyncio
+async def test_a_chunk_with_both_ends_the_thinking_before_the_answer(monkeypatch):
+    event = {
+        "id": "c",
+        "object": "chat.completion.chunk",
+        "choices": [
+            {
+                "index": 0,
+                "delta": {"content": "Yes", "reasoning_content": "sure."},
+                "finish_reason": "stop",
+            }
+        ],
+    }
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n".encode(),
+        )
+
+    mock_sdk(monkeypatch, handler)
+    provider = OpenAICompatProvider(
+        api_key="test", api_base="https://gateway.example/v1", default_model="plain"
+    )
+    heard = []
+
+    async def hear(text, channel=None):
+        heard.append(text)
+
+    try:
+        await provider.chat_stream(
+            [{"role": "user", "content": "hello"}],
+            on_content_delta=hear,
+            on_reasoning_delta=hear,
+        )
+        assert heard == ["sure.", "Yes"]
+    finally:
+        await provider._client.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("status", [401, 403, 429, 500])
 async def test_explicit_responses_errors_never_change_protocol(monkeypatch, status):
     seen = []

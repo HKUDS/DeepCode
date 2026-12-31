@@ -143,6 +143,57 @@ it("keeps a half-typed name when its Session moves to the top of the list", () =
   expect([input.selectionStart, input.selectionEnd]).toEqual([9, 9]);
 });
 
+it("folds another project in place, and opens one that is folded or empty", () => {
+  const onSelectProject = vi.fn();
+  const threads = [session("one"), session("post", { projectId: blog.id })];
+  const view = render(sidebar({ threads, onSelectProject }));
+  const row = screen.getByRole("button", { name: "blog" });
+  fireEvent.click(row);
+  expect(onSelectProject).toHaveBeenCalledTimes(1);
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(row);
+  expect(onSelectProject).toHaveBeenCalledTimes(1);
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+
+  fireEvent.click(row);
+  view.rerender(sidebar({ onSelectProject }));
+  fireEvent.click(row);
+  expect(onSelectProject).toHaveBeenCalledTimes(3);
+});
+
+it("unfolds the open project for a new Session", () => {
+  const onCreateThread = vi.fn();
+  render(sidebar({ onCreateThread }));
+  const row = screen.getByRole("button", { name: "shop" });
+  fireEvent.click(row);
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: /^New Session/ }));
+  expect(onCreateThread).toHaveBeenCalledTimes(1);
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+});
+
+it("tells projects of the same name apart by where they lie", () => {
+  const at = (canonicalPath: string) => ({
+    ...shop,
+    id: canonicalPath,
+    canonicalPath,
+    displayName: "web",
+  });
+  const paths = ["/work/one/web", "/work/two/web", "/old/two/web"];
+  render(sidebar({ projects: [blog, ...paths.map(at)] }));
+  const rows = screen.getAllByRole("button", { name: /^web/ });
+  expect(rows.map((row) => row.textContent?.trim())).toEqual(["web one", "web work/two", "web old/two"]);
+  expect(screen.getByRole("button", { name: "blog" })).toBeTruthy();
+});
+
+it("keeps the Enter that opens a found Session from pressing what has the focus next", () => {
+  const onSelectThread = vi.fn();
+  render(sidebar({ query: "one", onSelectThread }));
+  const pressed = fireEvent.keyDown(screen.getByLabelText("Search Sessions"), { key: "Enter" });
+  expect(onSelectThread).toHaveBeenCalledWith("one");
+  expect(pressed).toBe(false);
+});
+
 it("finds an untitled Session by the name it shows", () => {
   render(sidebar({ threads: [session("one", { title: "New task" })], query: "new session" }));
   expect(screen.getByRole("button", { name: "Open Session New Session" })).toBeTruthy();

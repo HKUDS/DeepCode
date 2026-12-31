@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import itertools
 import codecs
 import os
 import tempfile
@@ -112,13 +111,9 @@ class FileService:
             if truncated:
                 return
             try:
-                remaining_slots = limit - len(entries)
                 with os.scandir(directory) as scan:
                     children = sorted(
-                        itertools.islice(
-                            (entry for entry in scan if entry.name != ".git"),
-                            remaining_slots + 1,
-                        ),
+                        (entry for entry in scan if entry.name != ".git"),
                         key=lambda entry: (
                             not entry.is_dir(follow_symlinks=False),
                             entry.name.lower(),

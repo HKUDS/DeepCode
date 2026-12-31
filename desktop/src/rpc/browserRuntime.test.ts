@@ -242,6 +242,22 @@ describe("BrowserRuntime connection and retry contract", () => {
     ).toHaveLength(1);
   });
 
+  it.each([
+    ["turn/start", "RESULT_UNKNOWN"],
+    ["project/list", "CONNECTION_LOST"],
+  ] as const)("says of a %s that went out as the service stopped: %s", async (method, code) => {
+    await runtime.status();
+    handle = (socket) => {
+      vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"));
+      socket.close();
+    };
+    const result = runtime.request(method, { messageId: "same" } as never);
+    const rejected = expect(result).rejects.toMatchObject({ code });
+    await vi.advanceTimersByTimeAsync(1000);
+    await rejected;
+    expect(requests.filter((frame) => frame.method === method)).toHaveLength(1);
+  });
+
   it("stops on an expired session instead of requesting a new management credential", async () => {
     vi.mocked(fetch).mockResolvedValue(
       new Response("expired", { status: 401 }),
@@ -389,4 +405,24 @@ it("takes back the copies of an upload that fails halfway", async () => {
     "POST /api/uploads?threadId=thread&name=b.md",
     "DELETE /api/uploads?threadId=thread&path=%2Fwork%2Fa.md",
   ]);
+});
+
+it("takes only the files Paper2Code reads, whatever the chooser let through", async () => {
+  vi.mocked(fetch).mockImplementation(async (path) =>
+    String(path).startsWith("/api/uploads")
+      ? new Response(JSON.stringify({ path: "/work/paper.PDF" }))
+      : new Response(JSON.stringify({ authenticated: true })),
+  );
+  const pick = (name: string) => {
+    const picked = runtime.pickFile("thread");
+    const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
+    expect(input.accept.split(",")).toContain(".pdf");
+    Object.defineProperty(input, "files", { value: [new File(["x"], name)] });
+    input.dispatchEvent(new Event("change"));
+    return picked;
+  };
+  await expect(pick("picture.png")).rejects.toMatchObject({
+    code: "UNSUPPORTED_FILE",
+  });
+  expect(await pick("paper.PDF")).toBe("/work/paper.PDF");
 });

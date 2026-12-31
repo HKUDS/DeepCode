@@ -72,6 +72,10 @@ export function PageSettings() {
             <input
               type="color"
               value={accent || FISH_COLORS[0]}
+              aria-current={
+                (accent !== "" && !FISH_COLORS.some((color) => color === accent)) ||
+                undefined
+              }
               aria-label={t("settings.appearance.accentOther", "Any other colour")}
               title={t("settings.appearance.accentOther", "Any other colour")}
               onChange={(event) => set("accent", event.target.value)}

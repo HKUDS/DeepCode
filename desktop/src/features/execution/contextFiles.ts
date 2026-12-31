@@ -21,6 +21,11 @@ export function isUpload(path: string): boolean {
   return UPLOAD.test(lastPart(path));
 }
 
+/** A picture the model cannot see: it gets the path, and read refuses it. */
+export function isPicture(path: string): boolean {
+  return /\.(png|jpe?g|gif|webp|avif|bmp|ico|tiff?|hei[cf])$/i.test(path);
+}
+
 /** The clipboard calls every picture "image.png"; the time tells them apart. */
 export function pastedFile(file: File, at = new Date()): File {
   if (!/^image\.\w+$/i.test(file.name)) return file;

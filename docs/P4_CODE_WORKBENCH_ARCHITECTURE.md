@@ -41,7 +41,8 @@ Thread fork 随后创建 owned worktree，使并行 Turn 使用隔离 workspace�
 
 App Server 与 Rust bridge 的单条消息上限均为 1 MiB。文件读取/写入限制为
 128 KiB，测试 stdout/stderr 各保留最后 64 KiB，结构化 Diff 同时限制文件数、
-行数和文本字节。若任一结果仍超过协议上限，App Server 返回稳定的
+行数和文本字节：只列出前 500 个文件，放不下的文件照样列出并带 revision，但不带
+内容。若任一结果仍超过协议上限，App Server 返回稳定的
 `RESPONSE_TOO_LARGE` 错误并继续服务，不会让 sidecar 因超长行退出。
 
 ## 安全不变量

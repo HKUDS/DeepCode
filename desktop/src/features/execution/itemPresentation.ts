@@ -1,5 +1,6 @@
 import i18n, { type TFunction } from "i18next";
 
+import { serviceText } from "../../app/serviceText";
 import type { Approval, Item } from "../../generated/app-server";
 
 interface ItemPresentation {
@@ -15,6 +16,13 @@ function stringValue(value: unknown): string | null {
 /** An error item for a problem the Turn survived, not for its failure. */
 export function isWarning(item: Item): boolean {
   return item.kind === "error" && item.payload.severity === "warning";
+}
+
+/** An item's one line; a test run's and a warning's is a sentence of the service. */
+export function itemSummary(item: Item): string {
+  return item.kind === "test_result" || isWarning(item)
+    ? serviceText(item.summary)
+    : item.summary;
 }
 
 /** How an item reads to the user: its stage, its label and its text. */
@@ -91,7 +99,9 @@ export function presentItem(item: Item, t: TFunction): ItemPresentation {
       return {
         stage: t("item.stage.verify", "Verify"),
         label: t("item.kind.testResult", "Test result"),
-        body: result ?? item.summary,
+        body:
+          [item.payload.stdout, item.payload.stderr].filter(stringValue).join("\n") ||
+          item.summary,
       };
     case "artifact":
       return {

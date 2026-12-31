@@ -420,6 +420,7 @@ export function AutomationsPage({
               const runPage = automations.runs[automation.id];
               const runHistory = runPage?.runs ?? [];
               const expanded = expandedRuns === automation.id;
+              const unfinished = atWork(latest) || latest?.status === "blocked";
               return (
                 <article className={styles.row} key={automation.id}>
                   <div>
@@ -468,7 +469,15 @@ export function AutomationsPage({
                     <button
                       className={styles.secondaryButton}
                       type="button"
-                      disabled={automations.loading || !canExecute}
+                      title={
+                        unfinished
+                          ? t(
+                              "automations.run.beforeOpen",
+                              "The run before it is not finished",
+                            )
+                          : undefined
+                      }
+                      disabled={automations.loading || !canExecute || unfinished}
                       onClick={() => void automations.runNow(automation.id)}
                     >
                       {t("automations.runNow", "Run now")}

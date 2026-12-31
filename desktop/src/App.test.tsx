@@ -32,6 +32,7 @@ import type {
 } from "./generated/app-server";
 import { App } from "./App";
 import { useWorkspaceController } from "./app/useWorkspaceController";
+import { shownError } from "./app/workspaceState";
 import { __resetComposerBehaviorForTests } from "./app/composerBehavior";
 import { __resetEscapeLayersForTests } from "./app/escapeLayer";
 import { __setLocaleForTests } from "./app/i18n";
@@ -2022,12 +2023,26 @@ describe("desktop command center", () => {
         ?.params,
     ).toMatchObject({
       projectId: project.id,
-      title: "Create a Skill",
+      title: "Create Skill",
       mode: "code",
     });
     expect(
       screen.getByLabelText("Selected Skills").textContent,
     ).toContain("Skill Creator");
+  });
+
+  it("asks for a new Skill in the language of the page", async () => {
+    __setLocaleForTests("zh-CN");
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+    fireEvent.click(await screen.findByRole("button", { name: "扩展" }));
+    const create = await screen.findByRole("button", { name: "创建技能" });
+    await waitFor(() => expect(create).toHaveProperty("disabled", false));
+    fireEvent.click(create);
+    expect(await screen.findByDisplayValue(/写一个技能/)).toBeTruthy();
+    expect(
+      runtime.requests.find(({ method }) => method === "thread/start")?.params,
+    ).toMatchObject({ title: "创建技能" });
   });
 
   it("runs and manages a durable automation backed by a Goal Session", async () => {
@@ -2418,6 +2433,23 @@ describe("desktop command center", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     fireEvent.click(within(dialog).getByRole("button", { name: "System" }));
     expect(document.documentElement.getAttribute("data-theme")).toBeNull();
+  });
+
+  it("marks the accent colour in use, also one of the user's own", async () => {
+    render(<App runtime={new TestRuntime([project], [thread], [])} />);
+    await screen.findByRole("heading", { name: "Recovered task" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Appearance" }));
+    const colors = screen.getByRole("group", { name: "Accent colour" });
+    const other = within(colors).getByLabelText("Any other colour");
+    const marked = () =>
+      colors.querySelectorAll('[aria-pressed="true"], [aria-current="true"]');
+    fireEvent.click(within(colors).getByRole("button", { name: "Colour 2" }));
+    expect([...marked()]).toEqual([
+      within(colors).getByRole("button", { name: "Colour 2" }),
+    ]);
+    fireEvent.change(other, { target: { value: "#d400ff" } });
+    expect([...marked()]).toEqual([other]);
   });
 
   it("imports one VS Code theme and reports invalid colors", async () => {
@@ -4653,7 +4685,8 @@ describe("one window among several", () => {
   });
 
   it("says that the open Session was deleted, and forgets what was typed in it", async () => {
-    const runtime = new TestRuntime([project], [thread, other], recoveryEvents);
+    const untrusted: Project = { ...project, trustState: "untrusted" };
+    const runtime = new TestRuntime([untrusted], [thread, other], recoveryEvents);
     localStorage.setItem("deepcode.desktop.selectedThread", thread.id);
     render(<App runtime={runtime} />);
     fireEvent.change(await screen.findByRole("textbox", { name: "Task instruction" }), {
@@ -4771,6 +4804,28 @@ describe("one window among several", () => {
         selectedThreadId: thread.id,
         error: null,
       });
+      cleanup();
+    }
+  });
+
+  it("says that the Session its address names was deleted, and opens no other", async () => {
+    const runtime = new TestRuntime([project], [thread]);
+    answering(runtime, (method) =>
+      method === "thread/resume"
+        ? Promise.reject({ code: "THREAD_NOT_FOUND", message: "session not found" })
+        : undefined,
+    );
+    // The same after a reload.
+    for (const address of ["/#session=gone", location.hash]) {
+      history.replaceState(null, "", address);
+      const { state } = (await opened(runtime)).current;
+      expect(state).toMatchObject({
+        selectedThreadId: null,
+        deletedElsewhere: true,
+        loaded: true,
+        error: null,
+      });
+      expect(location.hash).toBe("#session=gone");
       cleanup();
     }
   });
@@ -4910,6 +4965,43 @@ describe("one window among several", () => {
     ]);
   });
 
+  it("takes the message out of the box when another window undoes the step", async () => {
+    __resetPromptDraftsForTests();
+    const said = (id: string, ordinal: number) => ({
+      type: "turn.completed" as const,
+      turnId: id,
+      payload: { turn: { ...turn, id, ordinal, prompt: `Message ${id}` } },
+    });
+    const step = (type: "thread.rewound" | "thread.rewind_undone", id: string) => ({
+      type,
+      turnId: null,
+      payload: { rewindId: `back-${id}`, turnIds: [id], files: [], keptFiles: [] },
+    });
+    const event = (value: object, index: number) =>
+      ({ ...recoveryEvents[0], eventId: `event-${index}`, sequence: index + 1, ...value }) as Event;
+    const history = [
+      said("A", 1),
+      said("B", 2),
+      step("thread.rewound", "B"),
+      said("C", 3),
+      step("thread.rewound", "C"),
+    ].map(event);
+    sessionStorage.setItem(`deepcode.desktop.draft.${thread.id}`, "Message C");
+    const runtime = new TestRuntime([project], [thread], history);
+    render(<App runtime={runtime} />);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Task instruction");
+    await screen.findByText(/1 Turn put away/);
+    expect(box.value).toBe("Message C");
+
+    await news(runtime, {
+      method: "thread.updated",
+      params: event(step("thread.rewind_undone", "C"), history.length),
+    });
+    expect(screen.getByText("Message C")).toBeTruthy();
+    // Nor does B come back into it: C was sent in its place.
+    expect(box.value).toBe("");
+  });
+
   it("goes back in a Session that was left meanwhile", async () => {
     __resetPromptDraftsForTests();
     const runtime = new TestRuntime([project], [thread, other], recoveryEvents);
@@ -5028,6 +5120,129 @@ describe("one window among several", () => {
     await act(() => result.current.forkThread());
     expect(result.current.selectedThread?.id).toBe(fork.id);
     expect(result.current.state.error?.code).toBe("FORK_SHARES_FOLDER");
+  });
+
+  it("closes the pane beside when its Session is deleted here", async () => {
+    history.replaceState(null, "", `/#session=${thread.id}&beside=${other.id}`);
+    render(<App runtime={new TestRuntime([project], [thread, other])} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Session actions for Other task" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete permanently" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+    await waitFor(() => expect(location.hash).toBe(`#session=${thread.id}`));
+  });
+
+  it("puts the cursor in the message box of a new Session", async () => {
+    render(<App runtime={new TestRuntime([project], [thread])} />);
+    await screen.findByRole("heading", { name: "Recovered task" });
+    fireEvent.click(screen.getByRole("button", { name: /^New Session/ }));
+    await screen.findByRole("heading", { name: "New Session" });
+    const box = screen.getByLabelText("Task instruction");
+    await waitFor(() => expect(document.activeElement).toBe(box));
+  });
+
+  it("leaves the cursor in the field the user went on to while a new Session was made", async () => {
+    const runtime = new TestRuntime([project], [thread]);
+    const answer = holding(runtime, ["thread/start"]);
+    render(<App runtime={runtime} />);
+    await screen.findByRole("heading", { name: "Recovered task" });
+    fireEvent.click(screen.getByRole("button", { name: /^New Session/ }));
+    const search = screen.getByPlaceholderText("Search Sessions");
+    await waitFor(() => expect(runtime.calls.length).toBeGreaterThan(0));
+    act(() => search.focus());
+    await answer();
+    await screen.findByRole("heading", { name: "New Session" });
+    await screen.findByLabelText("Task instruction");
+    expect(document.activeElement).toBe(search);
+  });
+
+  it.each(["/fork", "the menu"])("goes on in the message box of a fork made with %s", async (way) => {
+    const fork: Thread = { ...thread, id: "thread-fork", title: "Fork of Recovered task" };
+    const runtime = new TestRuntime([project], [thread]);
+    answering(runtime, (method) =>
+      method === "thread/fork" || method === "git/worktree/create"
+        ? Promise.resolve({ thread: fork })
+        : undefined,
+    );
+    render(<App runtime={runtime} />);
+    await screen.findByRole("heading", { name: "Recovered task" });
+    if (way === "/fork") {
+      const box = await screen.findByLabelText("Task instruction");
+      box.focus();
+      fireEvent.change(box, { target: { value: way } });
+      fireEvent.keyDown(box, { key: "Escape" });
+      fireEvent.keyDown(box, { key: "Enter" });
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Session options" }));
+      fireEvent.click(screen.getByRole("button", { name: "Fork" }));
+    }
+    await screen.findByRole("heading", { name: fork.title });
+    const box = screen.getByLabelText("Task instruction");
+    await waitFor(() => expect(document.activeElement).toBe(box));
+  });
+
+  it("keeps the keyboard in the list when a Session is deleted, open or not", async () => {
+    render(<App runtime={new TestRuntime([project], [thread, other])} />);
+    const actions = (name: string) => screen.findByRole("button", { name });
+    for (const [title, next] of [
+      ["Recovered task", "Session actions for Other task"],
+      ["Other task", "Project actions for DeepCode"],
+    ]) {
+      const more = await actions(`Session actions for ${title}`);
+      act(() => more.focus());
+      fireEvent.click(more);
+      fireEvent.click(screen.getByRole("menuitem", { name: "Delete permanently" }));
+      fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+      await waitFor(() =>
+        expect(document.activeElement?.getAttribute("aria-label")).toBe(next),
+      );
+    }
+  });
+
+  it("presses and sends nothing with an Enter still held when the focus moves on", async () => {
+    const runtime = new TestRuntime([project], [thread, other]);
+    render(<App runtime={runtime} />);
+    const box = await screen.findByLabelText("Task instruction");
+    fireEvent.change(box, { target: { value: "not ready yet" } });
+    const more = screen.getByRole("button", { name: "Session actions for Other task" });
+    fireEvent.keyDown(screen.getByRole("button", { name: /^New Session/ }), { key: "Enter" });
+    act(() => more.focus());
+    // False: the browser presses no button with it.
+    expect(fireEvent.keyDown(more, { key: "Enter", repeat: true })).toBe(false);
+    act(() => box.focus());
+    fireEvent.keyDown(box, { key: "Enter", repeat: true });
+    expect(runtime.calls).not.toContain("turn/start");
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(runtime.calls).toContain("turn/start"));
+  });
+
+  it("says that a lost message may have arrived only in its own Session, and of no other action", async () => {
+    const runtime = new TestRuntime([project], [thread, other]);
+    let lost = true;
+    answering(runtime, (method) =>
+      lost && ["thread/rename", "turn/start"].includes(method)
+        ? Promise.reject({ code: "RESULT_UNKNOWN", message: "", retryable: false })
+        : undefined,
+    );
+    const result = await opened(runtime);
+    const said = () => shownError(result.current.state)?.code;
+    await act(() => result.current.renameThread(thread.id, "One"));
+    expect(said()).toBe("RESULT_UNKNOWN");
+    lost = false;
+    await act(() => result.current.renameThread(thread.id, "Two"));
+    expect(said()).toBeUndefined();
+
+    lost = true;
+    await act(async () => void (await result.current.sendTurn("first")));
+    lost = false;
+    await act(() => result.current.selectThread(other.id));
+    await act(async () => void (await result.current.sendTurn("something else")));
+    expect(said()).toBeUndefined();
+    await act(() => result.current.selectThread(thread.id));
+    expect(said()).toBe("RESULT_UNKNOWN");
+    await act(async () => void (await result.current.sendTurn("first")));
+    expect(said()).toBeUndefined();
   });
 
   it("tells before deleting a fork that its folder goes too, and asks for that", async () => {

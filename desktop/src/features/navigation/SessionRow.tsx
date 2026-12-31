@@ -18,6 +18,13 @@ import { sessionTitle } from "../../app/sessionTitle";
 import { RenameForm } from "./RenameForm";
 import styles from "./SessionRow.module.css";
 
+/** Archives or deletes a Session. ``places`` can have the focus afterwards, the
+ * first one still there. */
+export type RemoveSession = (
+  threadId: string,
+  places: Array<HTMLElement | undefined>,
+) => Promise<void>;
+
 interface SessionRowProps {
   thread: Thread;
   /** A quiet word after the title, such as the project it belongs to. */
@@ -31,8 +38,8 @@ interface SessionRowProps {
   onRenaming(name: string | null): void;
   onSelect(threadId: string): void;
   onRename(threadId: string, title: string): Promise<void>;
-  onArchive(threadId: string): Promise<void>;
-  onDelete(threadId: string): Promise<void>;
+  onArchive: RemoveSession;
+  onDelete: RemoveSession;
 }
 
 type RowMode = "closed" | "menu" | "archive" | "delete";
@@ -59,6 +66,18 @@ export function SessionRow({
   const status = mood === "waiting" ? mood : thread.status;
   const archiveDisabled =
     thread.status === "running" || thread.status === "waiting";
+  // The next row's menu button, or that of the one before or of the project.
+  // Its own comes first: the row stays when it could not be removed.
+  const removeWith = (remove: RemoveSession) => {
+    setMode("closed");
+    const buttons = Array.from(
+      rootRef.current
+        ?.closest("section")
+        ?.querySelectorAll<HTMLElement>("[aria-haspopup='menu']") ?? [],
+    );
+    const at = buttons.findIndex((button) => button === moreRef.current);
+    void remove(thread.id, [buttons[at], buttons[at + 1], buttons[at - 1]]);
+  };
 
   return (
     <div className={styles.row} data-active={active} ref={rootRef}>
@@ -71,7 +90,7 @@ export function SessionRow({
               aria-hidden="true"
             />
           }
-          name={thread.title}
+          name={title}
           draft={renaming}
           label={t("session.rename", "Rename Session")}
           saveLabel={t("session.saveName", "Save Session name")}
@@ -186,7 +205,7 @@ export function SessionRow({
             role="menuitem"
             onClick={() => {
               setMode("closed");
-              onRenaming(thread.title);
+              onRenaming(title);
             }}
           >
             <Pencil size={14} />
@@ -238,10 +257,7 @@ export function SessionRow({
           busy={busy}
           returnFocus={moreRef}
           onCancel={() => setMode("closed")}
-          onConfirm={() => {
-            setMode("closed");
-            void onArchive(thread.id);
-          }}
+          onConfirm={() => removeWith(onArchive)}
         >
           {t(
             "session.archiveNote",
@@ -259,10 +275,7 @@ export function SessionRow({
           busy={busy}
           returnFocus={moreRef}
           onCancel={() => setMode("closed")}
-          onConfirm={() => {
-            setMode("closed");
-            void onDelete(thread.id);
-          }}
+          onConfirm={() => removeWith(onDelete)}
         >
           {thread.worktreePath
             ? t(

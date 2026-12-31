@@ -71,7 +71,9 @@ export function RuntimeNotice({
         <span>{message}</span>
       </div>
       <div className={styles.actions}>
-        {error ? (
+        {/* What the service itself says stays until it is back. An error
+            behind it was not read yet. */}
+        {error && !(serviceOffline && runtime.errorCode) ? (
           <button
             className={styles.dismiss}
             type="button"

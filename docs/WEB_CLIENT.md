@@ -51,7 +51,7 @@ terminal keystrokes are never queued for later execution.
 | Operation | Recovery behavior |
 | --- | --- |
 | Declared reads | At most three request attempts; reconnect and read current state. |
-| Keyed Turn start/enqueue/input/Steer | Reuse the original `messageId`; existing receipts prevent duplicate submission. An uncertain Steer receipt is not reinjected. |
+| Keyed Turn start/enqueue/input/Steer | Reuse the original `messageId`; existing receipts prevent duplicate submission. An uncertain Steer receipt is not reinjected. When the attempts end without an answer, the page reports `RESULT_UNKNOWN`. |
 | Goal/Automation creation, configuration writes, approvals, file writes, terminal creation/input and other unlisted mutations | No automatic resend. A lost response reports `RESULT_UNKNOWN`; inspect current state before deciding what to do next. Existing revision and approval CAS checks still apply. |
 | Thread events | Recover from the contiguous cursor with a fixed replay cutoff; repair gaps without dropping unseen events. |
 | Terminal output | Discover the existing terminal and read its bounded byte window. Refresh does not create a replacement terminal or replay its input. |
@@ -66,7 +66,8 @@ specified in [SERVICE_RUNTIME.md](SERVICE_RUNTIME.md).
 ## Windows, addresses and frames
 
 The address of a page names its Session (`#session=…`, and `&beside=…` for a
-second one), so a reload or a second window keeps its own. The fragment never
+second one), so a reload or a second window keeps its own. When that Session was
+deleted, the page says so and opens no other. The fragment never
 reaches the service or a log. A Session beside another is the same page in a
 frame of the same origin: the page's policy is `frame-ancestors 'self'`, so no
 other site can frame DeepCode. System notices come from the open page, after the

@@ -427,6 +427,11 @@ export function TerminalPanel({
       {t("terminal.start", "Start terminal")}
     </button>
   );
+  const problem = error ? (
+    <p className={styles.error} role="alert">
+      {error}
+    </p>
+  ) : null;
   return (
     <div className={styles.panel} data-active={active}>
       {terminalInfo || ended ? (
@@ -452,9 +457,11 @@ export function TerminalPanel({
         <div className={styles.start}>
           <p>{t("terminal.empty", "A shell in this Session's folder.")}</p>
           {startButton}
+          {/* The start view covers the whole panel. */}
+          {problem}
         </div>
       )}
-      {error ? <p className={styles.error}>{error}</p> : null}
+      {terminalInfo || ended ? problem : null}
       <div
         className={styles.host}
         ref={host}

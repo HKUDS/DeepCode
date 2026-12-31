@@ -163,7 +163,8 @@ export function InstalledPluginPage({
       actions={actions}
     >
       {notices}
-      <McpNotices actions={mcpActions} />
+      {/* Turned off, it has none: what the last test said is old. */}
+      {servers.length ? <McpNotices actions={mcpActions} /> : null}
       {plugin.enabled && plugin.prompts.length ? (
         <div className={styles.prompts}>
           <span>{t("plugins.try", "Try it")}</span>

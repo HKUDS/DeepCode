@@ -134,12 +134,19 @@ export function usePluginCatalog(runtime: ClientRuntime) {
     [replace, runtime],
   );
 
+  /** Opens a plugin's page, or the list with null: what failed on the page
+   * before stays there. */
+  const select = useCallback((pluginId: string | null) => {
+    setSelectedId(pluginId);
+    setState((current) => ({ ...current, error: null }));
+  }, []);
+
   const selected: PluginInfo | null =
     state.plugins.find((plugin) => plugin.id === selectedId) ?? null;
   return {
     ...state,
     selected,
-    select: setSelectedId,
+    select,
     refresh: load,
     add,
     install,

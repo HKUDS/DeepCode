@@ -86,7 +86,7 @@ from core.providers.timeouts import (
 )
 from core.reasoning import ReasoningChannel
 
-_DEFAULT_ERROR_MESSAGE = "Sorry, I encountered an error calling the AI model."
+DEFAULT_ERROR_MESSAGE = "Sorry, I encountered an error calling the AI model."
 _PERSISTED_MODEL_ERROR_PLACEHOLDER = "[Assistant reply unavailable due to model error.]"
 _DEFAULT_MAX_ITERATIONS_MESSAGE = (
     "I reached the maximum number of tool call iterations ({max_iterations}) "
@@ -205,7 +205,7 @@ class AgentRunSpec:
     max_tokens: int | None = None
     reasoning_effort: str | None = None
     hook: AgentHook | None = None
-    error_message: str | None = _DEFAULT_ERROR_MESSAGE
+    error_message: str | None = DEFAULT_ERROR_MESSAGE
     max_iterations_message: str | None = None
     concurrent_tools: bool = False
     fail_on_tool_error: bool = False
@@ -1057,28 +1057,36 @@ class AgentRunner:
                     thinking_blocks=response.thinking_blocks,
                 )
 
+            failed = response.finish_reason == "error"
+            recovers = (
+                failed
+                and overflow_recoveries < 1
+                and is_context_window_error(response, message=clean)
+            )
             should_continue = await self._try_drain_injections(
                 spec,
                 messages,
                 assistant_message,
                 phase="after final response",
                 iteration=current_iteration,
+                # An error ends the run unless there is new input, so input
+                # that is still being saved is waited for before the hook
+                # hears whether the run goes on.
+                close_if_empty=failed and not recovers,
             )
             if should_continue:
                 had_injections = True
 
             if hook.wants_streaming():
-                await hook.on_stream_end(context, resuming=should_continue)
+                await hook.on_stream_end(context, resuming=should_continue or recovers)
 
             if should_continue:
                 take_new_input()
                 await hook.after_iteration(context)
                 continue
 
-            if response.finish_reason == "error":
-                if overflow_recoveries < 1 and is_context_window_error(
-                    response, message=clean
-                ):
+            if failed:
+                if recovers:
                     overflow_recoveries += 1
                     logger.info(
                         "Context-window overflow on turn {} for {}; recovering once",
@@ -1092,7 +1100,7 @@ class AgentRunner:
                     sampling_limit.reset()
                     await hook.after_iteration(context)
                     continue
-                final_content = clean or spec.error_message or _DEFAULT_ERROR_MESSAGE
+                final_content = clean or spec.error_message or DEFAULT_ERROR_MESSAGE
                 stop_reason = "error"
                 error = final_content
                 self._append_model_error_placeholder(messages)
@@ -1100,19 +1108,6 @@ class AgentRunner:
                 context.error = error
                 context.stop_reason = stop_reason
                 await hook.after_iteration(context)
-                should_continue = await self._try_drain_injections(
-                    spec,
-                    messages,
-                    None,
-                    phase="after LLM error",
-                    close_if_empty=True,
-                )
-                if should_continue:
-                    had_injections = True
-                    take_new_input()
-                    stop_reason = "completed"
-                    error = None
-                    continue
                 break
             if is_blank_text(clean):
                 final_content = EMPTY_FINAL_RESPONSE_MESSAGE

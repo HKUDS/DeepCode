@@ -241,9 +241,15 @@ function mcpServer(
   };
 }
 
+// jsdom has no layout, so also no scrolling: what was asked to come into view.
+const shown: Element[] = [];
 beforeEach(() => {
   initI18n();
   __setLocaleForTests("en");
+  shown.length = 0;
+  Element.prototype.scrollIntoView = function () {
+    shown.push(this);
+  };
 });
 afterEach(() => {
   cleanup();
@@ -433,6 +439,43 @@ test("asks for a missing key, saves it, then tries the server", async () => {
   // Gone from the page, and its name is all that is shown of it.
   expect(screen.queryByLabelText("SEARCH_KEY")).toBeNull();
   expect(screen.getByRole("button", { name: "Forget SEARCH_KEY" })).toBeTruthy();
+});
+
+test("brings the answer to Save and to Add into view", async () => {
+  const runtime = new McpRuntime();
+  const answer = runtime.request.bind(runtime);
+  vi.spyOn(runtime, "request").mockImplementation(async (method, params) => {
+    if (method === "mcp/upsert") throw new Error("That name cannot be used");
+    const result = await answer(method, params);
+    if (method === "mcp/preset/add")
+      runtime.inventory.servers[0].missingEnvKeys = ["CONTEXT7_KEY"];
+    return result;
+  });
+  render(
+    <McpPage
+      runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
+      project={project}
+    />,
+  );
+
+  await screen.findByText("No MCP servers configured");
+  fireEvent.click(screen.getByRole("button", { name: "New server" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "bad name" } });
+  fireEvent.change(screen.getByLabelText("Command"), { target: { value: "npx" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add custom server" }));
+  const refusal = await screen.findByText("That name cannot be used");
+  // Beside the button that was pressed, not above the whole form.
+  expect(
+    screen.getByText("More options").compareDocumentPosition(refusal) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await waitFor(() => expect(shown.at(-1)?.contains(refusal)).toBe(true));
+
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add server" }));
+  const key = await screen.findByLabelText("CONTEXT7_KEY");
+  await waitFor(() => expect(shown.at(-1)).toBe(key.closest("article")));
 });
 
 const lookupChange = {

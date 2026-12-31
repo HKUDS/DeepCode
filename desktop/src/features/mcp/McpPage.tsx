@@ -1,5 +1,7 @@
 import { ChevronLeft, ExternalLink, RefreshCw } from "lucide-react";
 import {
+  useEffect,
+  useRef,
   useState,
   type Dispatch,
   type ReactNode,
@@ -95,7 +97,14 @@ export function McpPage({
     draft !== null && JSON.stringify(draft) !== JSON.stringify(opened);
   useUnsavedEdits(dirty, onDirtyChange);
   const actions = useMcpActions(catalog);
-  const { busy, setFeedback, perform } = actions;
+  const { busy, feedback, setFeedback, perform } = actions;
+  // What was done may be far from where its answer is: go there.
+  const answerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (feedback?.tone === "error")
+      answerRef.current?.scrollIntoView({ block: "nearest" });
+  }, [feedback]);
+  const [arrived, setArrived] = useState<McpServerInfo | null>(null);
   const servers = catalog.inventory?.servers ?? [];
   const presets = catalog.presets?.presets ?? [];
   const canUseProjectScope = project?.trustState === "trusted";
@@ -103,6 +112,7 @@ export function McpPage({
   const openForm = (form: Draft) => {
     setFeedback(null);
     setProblem(null);
+    setArrived(null);
     setOpened(form);
     setDraft(form);
   };
@@ -112,6 +122,7 @@ export function McpPage({
     if (!draft || !name) return;
     const wrong = draftProblem(draft, servers, t);
     setProblem(wrong);
+    setFeedback(null);
     if (wrong) return;
     const editing = draft.isNew
       ? undefined
@@ -132,8 +143,10 @@ export function McpPage({
       const saved = after.servers.find(
         (item) => item.name === name && item.source === draft.scope,
       );
+      if (!saved) return;
+      setArrived(saved);
       // An old server stays off if it was off.
-      if (saved) await actions.connect(saved, draft.isNew);
+      await actions.connect(saved, draft.isNew);
     });
   };
 
@@ -169,10 +182,10 @@ export function McpPage({
   };
 
   const notices = (
-    <>
+    <div ref={answerRef}>
       {catalog.error ? <p className={styles.errorBanner}>{catalog.error}</p> : null}
       <McpNotices actions={actions} />
-    </>
+    </div>
   );
 
   if (draft) {
@@ -210,7 +223,6 @@ export function McpPage({
             )}
           </div>
         </header>
-        {notices}
         <div className={styles.formGrid}>
           <Field label={t("mcp.form.name", "Name")}><input autoFocus={draft.isNew} disabled={!draft.isNew} aria-describedby={draft.isNew ? undefined : "mcp-form-fixed"} value={draft.name} onChange={(event) => update(setDraft, "name", event.target.value)} /></Field>
           <Field label={t("mcp.form.transport", "Transport")}><select value={draft.transport} onChange={(event) => update(setDraft, "transport", event.target.value as Transport)}><option value="stdio">{mcpTransportLabel("stdio", t)}</option><option value="streamableHttp">{mcpTransportLabel("streamableHttp", t)}</option><option value="sse">{mcpTransportLabel("sse", t)}</option></select></Field>
@@ -252,6 +264,7 @@ export function McpPage({
           </div>
         </details>
         {problem ? <p className={styles.errorBanner} role="alert">{problem}</p> : null}
+        {notices}
         <div className={styles.formActions}>
           <button type="button" onClick={close}>{t("mcp.form.cancel", "Cancel")}</button>
           <button className={styles.primaryButton} type="button" disabled={busy !== null || !draft.name.trim()} onClick={() => void save()}>{draft.isNew ? t("mcp.form.add", "Add custom server") : t("mcp.form.saveChanges", "Save changes")}</button>
@@ -299,6 +312,11 @@ export function McpPage({
         {servers.length ? servers.map((server) => (
           <McpServerRow
             key={`${server.source}:${server.id}`}
+            ref={
+              server.id === arrived?.id && server.source === arrived.source
+                ? bringIntoView
+                : undefined
+            }
             server={server}
             catalog={catalog}
             actions={actions}
@@ -349,7 +367,9 @@ export function McpPage({
                   const added = after.servers.find(
                     (server) => server.name === preset.id && server.source === "user",
                   );
-                  if (added) await actions.connect(added, true);
+                  if (!added) return;
+                  setArrived(added);
+                  await actions.connect(added, true);
                 })}
               >
                 {t("mcp.templates.add", "Add server")}
@@ -366,6 +386,11 @@ export function McpPage({
       </section>
     </section>
   );
+}
+
+/** For the row of a server just saved or added: runs once it is in the list. */
+function bringIntoView(row: HTMLElement | null) {
+  row?.scrollIntoView({ block: "center" });
 }
 
 function Field({ label, wide = false, children }: { label: string; wide?: boolean; children: ReactNode }) {

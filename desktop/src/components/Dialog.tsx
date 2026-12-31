@@ -42,6 +42,13 @@ import {
 const ANCHOR_GAP = 6;
 const WINDOW_EDGE = 8;
 
+/** The control that has the focus, if any. */
+const focused = () =>
+  document.activeElement instanceof HTMLElement &&
+  document.activeElement !== document.body
+    ? document.activeElement
+    : null;
+
 export interface DialogProps
   extends Omit<HTMLAttributes<HTMLElement>, "role" | "title"> {
   /** The element the dialog panel renders as (a form keeps Enter-to-submit). */
@@ -101,12 +108,7 @@ export function Dialog({
   const panelRef = useRef<HTMLElement | null>(null);
   // Read on the first render: by the time an effect runs, an autoFocus
   // child has already taken focus away from the opener.
-  const [opener] = useState(() =>
-    document.activeElement instanceof HTMLElement &&
-    document.activeElement !== document.body
-      ? document.activeElement
-      : null,
-  );
+  const [opener] = useState(focused);
   const latest = useRef({ onClose, busy });
   useEffect(() => {
     latest.current = { onClose, busy };
@@ -119,6 +121,9 @@ export function Dialog({
   useEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
+    // A menu entry that opened it went with its menu, which has given the
+    // focus back to its own button by now.
+    const from = opener?.isConnected === false ? focused() : opener;
     pushDialog(panel);
     if (!panel.contains(document.activeElement)) {
       (initialFocus?.current ?? focusableWithin(panel)[0] ?? panel).focus();
@@ -165,7 +170,7 @@ export function Dialog({
       // exist now (see GoalRail).
       // eslint-disable-next-line react-hooks/exhaustive-deps
       const returnTo = returnFocus?.current;
-      const target = returnTo?.isConnected ? returnTo : opener;
+      const target = returnTo?.isConnected ? returnTo : from;
       if (hadFocus) restoreFocus(target);
     };
   }, [initialFocus, opener, returnFocus]);

@@ -188,7 +188,14 @@ export function forgetPromptDraft(threadId: string): void {
       ]) {
         storage.removeItem(key(threadId));
       }
-      for (const field of ["type", "source", "feedback"]) {
+      for (const field of [
+        "type",
+        "source",
+        "source.local",
+        "source.url",
+        "source.repository",
+        "feedback",
+      ]) {
         storage.removeItem(`${paper}.${field}`);
       }
     }

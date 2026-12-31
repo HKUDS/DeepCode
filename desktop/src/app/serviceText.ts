@@ -13,6 +13,7 @@ import i18n from "i18next";
 const TRUST_FIRST = "先信任这个项目的文件夹，才能这样做。";
 const BUSY = "这个会话正在做另一轮，做完或停下后再试。";
 const SESSION_GONE = "这个会话已经不在了。";
+const SKILL_GONE = "找不到这个技能，它可能被移走或删除了。";
 const FOLDER_GONE = "找不到这个会话的文件夹，它可能被移走或删除了：{path}";
 
 /** What the model libraries say themselves; it is not in our source. */
@@ -58,6 +59,24 @@ export const SERVICE_TEXT: Record<string, string> = {
   "The conversation has gone on since, so this can no longer be undone.":
     "之后又聊了新的内容，这次退回撤销不了了。",
   "A Paper2Code run cannot be taken back.": "论文任务不能退回。",
+  // Paper2Code runs
+  "Choose a PDF, Markdown, DOCX, HTML or text file":
+    "请选一个 PDF、Markdown、DOCX、HTML 或文本文件。",
+  "input '{path}': unsupported extension '{ending}'. Allowed: {endings}":
+    "论文转代码读不了 {ending} 文件。请选 PDF、Markdown、DOCX、HTML 或文本文件。",
+  "workflow URL must use HTTP or HTTPS": "网址要以 http:// 或 https:// 开头。",
+  "Paper2Code needs MCP servers that are not configured: {names}. Add them under tools > mcpServers in {path}, for example:":
+    "论文转代码还缺这些 MCP 服务器：{names}。请把它们加到 {path} 的 tools > mcpServers 里，例如：",
+  "Code planning exhausted {count} attempts without producing a usable plan":
+    "试了 {count} 次，模型都没给出能用的计划。请重试，或者换一个模型。",
+  "The code is written, but its tests did not pass.": "代码写完了，但测试没有通过。",
+  "No tests were found that show the code works.": "没有找到能证明代码可用的测试。",
+  "The run stopped before the code was finished. Files written: {done}, still missing: {missing}.":
+    "代码还没写完，运行就停下了。写好 {done} 个文件，还差 {missing} 个。",
+  "Paper2Code writes files and runs commands, which Read only does not allow: choose another default access in Settings, or another access for this Session.":
+    "论文转代码要写文件、运行命令，“只读”权限下不能用：请在“设置”里改默认权限，或者给这个会话换一个权限。",
+  "workflow interrupted by application restart": "DeepCode 重启时，这次运行中断了。",
+  "workflow interrupted after its worker crashed": "DeepCode 意外退出，这次运行中断了。",
   "This message's place in the conversation was not found.":
     "在会话文件里找不到这句话的位置，没法退回。",
   "cannot start a turn in an archived thread": "这个会话已归档，先恢复它再继续。",
@@ -86,6 +105,11 @@ export const SERVICE_TEXT: Record<string, string> = {
     "这个会话的文件还在，但现在读不出来（可能被占用、正在同步或已损坏）。没有删除任何东西。",
   "DeepCode has not loaded this Session since it started. Send a message first; after that it can be compacted.":
     "DeepCode 启动后还没有载入这个会话。先发一条消息，然后就能压缩上文。",
+  "This conversation is still too short to compact.": "对话还太短，不用压缩。",
+  "Compaction could not produce a useful summary. The conversation is unchanged.":
+    "没能写出有用的摘要，对话没有变。",
+  "Compaction would not shrink the conversation. The conversation is unchanged.":
+    "压缩后不会变短，所以对话没有变。",
   "Compaction is unavailable while a Turn is active.": "这一轮做完之前，不能压缩上文。",
   "Compaction is unavailable while DeepCode is shutting down.":
     "DeepCode 正在关闭，现在不能压缩上文。",
@@ -93,6 +117,63 @@ export const SERVICE_TEXT: Record<string, string> = {
   "input may contain at most {count} characters": "一条消息最多 {count} 个字符。",
   "Turn input mailbox is full": "补充的话太多了，等 DeepCode 读完再说。",
   "a turn may select at most {count} Skills": "一次最多选 {count} 个技能。",
+  "This folder has no {file}": "这个文件夹里没有 {file}。",
+  "a managed Skill named {name} already exists": "已经有一个叫 {name} 的技能了。",
+  "Skill not found: {skill}": SKILL_GONE,
+  "Skill is no longer available: {skill}": SKILL_GONE,
+  "Skill is disabled: {name}": "技能 {name} 已停用。",
+  "Skill is invalid: {name}: {reason}": "技能 {name} 用不了：{reason}",
+  "Skill source must not be a symlink": "这个文件夹是符号链接，请选它指向的那个文件夹。",
+  "Skill imports may not contain symlinks: {path}":
+    "这个文件夹里有符号链接，不能导入：{path}",
+  "Skill import exceeds {count} files": "这个文件夹里的文件太多，最多 {count} 个。",
+  "Skill resource exceeds {count} bytes: {file}": "文件 {file} 太大，最多 {count} 字节。",
+  "Skill import exceeds {count} total bytes": "这个文件夹太大，最多 {count} 字节。",
+  "Skill catalog is limited to {count} entries; remaining directories were not loaded":
+    "最多读取 {count} 个技能，其余的文件夹没有读。",
+  "{source} Skill provider returned an invalid resource: {reason}":
+    "这个技能读不了：{reason}",
+  "{path}: SKILL.md exceeds {count} bytes": "{path}：SKILL.md 超过了 {count} 字节。",
+  "{path}: SKILL.md must open with a YAML frontmatter block":
+    "{path}：SKILL.md 开头要有一段 YAML，用两行 --- 包起来。",
+  "{path}: invalid YAML frontmatter: {reason}":
+    "{path}：SKILL.md 开头的 YAML 写错了：{reason}",
+  "{path}: frontmatter must be a mapping":
+    "{path}：SKILL.md 开头的 YAML 要写成“名称: 内容”。",
+  "{path}: Skill {name} needs a description": "{path}：技能 {name} 缺少 description（说明）。",
+  "{path}: description exceeds {count} characters":
+    "{path}：description（说明）超过了 {count} 个字符。",
+  "{path}: Skill {name} has no instructions": "{path}：技能 {name} 没有正文。",
+  "{path}: Skill name must be 1-80 characters": "{path}：技能名称要有 1 到 80 个字符。",
+  "{path}: Skill name may contain letters, numbers, '.', '_' and '-'":
+    "{path}：技能名称只能用字母、数字、“.”、“_”和“-”。",
+  "{path}: allowed-tools must be a list or CSV":
+    "{path}：allowed-tools 要写成列表，或用逗号隔开。",
+  "{path}: allowed-tools exceeds {count} entries":
+    "{path}：allowed-tools 最多写 {count} 项。",
+  "{path}: ignored allowed-tools entry {entry}":
+    "{path}：没有用上 allowed-tools 里的 {entry}。",
+  "{path}: allowed-tools entry {entry} allows all of {tool}; argument patterns are not enforced":
+    "{path}：allowed-tools 里的 {entry} 会放行整个 {tool}，括号里的限制不起作用。",
+  // Those of a plugin keep to a stricter standard.
+  "{path}: Agent Skill name must be a string": "{path}：技能名称必须是文字。",
+  "{path}: Agent Skill name must be 1-64 lowercase letters, numbers, or hyphens without leading, trailing, or consecutive hyphens":
+    "{path}：技能名称只能用小写字母、数字和单个短横线，不能以短横线开头或结尾，最多 64 个字符。",
+  "{path}: Agent Skill name {name} must match directory {folder}":
+    "{path}：技能名称 {name} 要和文件夹名 {folder} 一样。",
+  "{path}: Agent Skill description must be a non-empty string":
+    "{path}：技能缺少 description（说明）。",
+  "{path}: Agent Skill description exceeds {count} characters":
+    "{path}：description（说明）超过了 {count} 个字符。",
+  "{path}: Agent Skill compatibility must be a 1-{count} character string":
+    "{path}：compatibility 要是 1 到 {count} 个字符的文字。",
+  "{path}: Agent Skill license must be a string": "{path}：license 必须是文字。",
+  "{path}: Agent Skill metadata must map strings to strings":
+    "{path}：metadata 里的名称和内容都必须是文字。",
+  "{path}: Agent Skill allowed-tools must be a space-delimited string":
+    "{path}：allowed-tools 要写成一行，用空格隔开。",
+  "{path}: Agent Skill allowed-tools cannot be empty when declared":
+    "{path}：写了 allowed-tools 就不能留空。",
 
   // Projects and folders
   "project not found: {project}": "这个项目已经不在列表里了。",
@@ -126,6 +207,8 @@ export const SERVICE_TEXT: Record<string, string> = {
   "worktree isolation requires the opened Project to be the Git root":
     "只有项目文件夹是 Git 仓库的最上层时，才能用独立工作树。",
   "worktree could not be set up: {reason}": "没能建好工作树：{reason}",
+  "This repository has no commit yet. Make a first commit, then try again.":
+    "这个仓库还没有提交过。先提交一次，再试。",
   "This Session's folder is being removed. Open the terminal again when that is done.":
     "正在移除这个会话的工作树，等它结束后再打开终端。",
   "This Session works in the project folder again, but its own folder could not be deleted completely. Delete what is left of it yourself: {path}":
@@ -146,7 +229,9 @@ export const SERVICE_TEXT: Record<string, string> = {
   "binary file cannot be displayed as text: {path}": "这不是文本文件，没法显示：{path}",
   "file is not valid UTF-8 text: {path}": "这个文件不是 UTF-8 文本，没法显示：{path}",
   "desktop edits are limited to {count} bytes": "这里只能编辑 {count} 字节以内的文件。",
+  "This folder is not managed by Git.": "这个文件夹没有用 Git 管理。",
   "Git command timed out": "Git 没有及时做完，请再试一次。",
+  "Git output exceeds the configured limit": "改动的文件太多，Git 列不完。",
   "tests are already running in this folder": "这个文件夹里已经在跑测试了。",
   "cannot run verification while a Turn is active": "这一轮做完之前，不能跑测试。",
   "terminal could not start: {reason}": "终端没能打开：{reason}",
@@ -212,6 +297,7 @@ export const SERVICE_TEXT: Record<string, string> = {
   "Credential loaded from DeepCode private storage": "用的是保存好的密钥。",
   "Credential loaded from legacy DeepCode configuration": "用的是旧配置文件里的密钥。",
   "This connection does not require a credential": "不需要密钥。",
+  "No key is saved, so none was sent": "没有保存密钥，这次没带密钥去试。",
   "Unsaved credential supplied for this verification only":
     "只在这次检查里用刚填的密钥，还没有保存。",
   "Credential bound to the signed-in OpenRouter account": "用的是登录的 OpenRouter 账号。",
@@ -221,7 +307,32 @@ export const SERVICE_TEXT: Record<string, string> = {
   "Not checked": "没有检查。",
   "Choose a model to run a minimal verification request": "选一个模型才能检查。",
   "The provider accepted a real inference request": "模型回答了一次真实的请求。",
+  "Model declared without tool calling; Agent compatibility cannot be established":
+    "模型标明不支持调用工具，没法确认它能不能干活。",
+  "Tool calling is disabled": "没有开启调用工具。",
+  "Text stream checked": "检查了逐字输出。",
+  "Expected one completed tool call": "模型没有像要求的那样调用一次工具。",
+  "The tool call name, ID or arguments were invalid": "模型调用工具时，名称、编号或参数不对。",
+  "One valid tool call executed by the local verification function":
+    "模型正确调用了一次测试工具。",
+  "The model did not consume and reproduce the tool result": "模型没有用上工具给它的结果。",
+  "The model consumed the tool result with production reasoning-history serialization":
+    "模型用上了工具给它的结果。",
+  "Text deltas received": "文字是一点点送来的。",
+  "No text deltas received": "文字没有一点点送来。",
+  "Provider reasoning deltas observed and history accepted": "收到了推理内容，带着它也能继续。",
+  "No reasoning deltas observed; reasoning remains unverified":
+    "没有收到推理内容，还不能确定它会不会推理。",
+  "Image input is not explicitly declared": "没有标明能看图片，所以没有检查。",
+  "Image request accepted; visual understanding is not evaluated":
+    "模型收下了带图片的请求；看得懂多少没有检查。",
+  "Compatibility verification exceeded its 90 second budget": "检查超过 90 秒，没有做完。",
+  "Compatibility verification could not be completed": "检查没能做完。",
+  "An earlier stage did not complete": "有一步没通过，所以这一步没有做。",
   "Error calling LLM: {reason}": "调用模型失败：{reason}",
+  "Sorry, I encountered an error calling the AI model.": "调用模型时出错了。",
+  "Chat stream ended before its terminal event": "回答还没说完，连接就断了。",
+  "Responses stream ended before its terminal event": "回答还没说完，连接就断了。",
   "timed out after {seconds}s": "等了 {seconds} 秒没有回答",
   "stream stalled for more than {seconds} seconds": "超过 {seconds} 秒没有新内容",
   "Hint: this is a local model endpoint. Check that the local server is reachable at {url}, and if you are using a proxy/tunnel, make sure it can reach your local Ollama/vLLM service instead of routing localhost through the remote host.":
@@ -291,6 +402,21 @@ export const SERVICE_TEXT: Record<string, string> = {
     "自动化已经建好，但它的会话还没准备好。请刷新或重新打开 DeepCode，不要重复新建。",
   "Goal objective may contain at most {count} characters": "目标最多 {count} 个字符。",
   "Goal no longer exists": "这个目标已经不在了。",
+  "Stopped: the last {count} automatic Turns did no work. Resume the Goal to keep working.":
+    "已停下：最近 {count} 轮自动继续都没做任何事。恢复目标就会接着做。",
+  "Stopped: the last {count} automatic Turns had no step that succeeded. Resume the Goal to keep working.":
+    "已停下：最近 {count} 轮自动继续没有一步成功。恢复目标就会接着做。",
+  "Stopped after {count} automatic continuations without a Goal decision; resume the Goal to keep working.":
+    "已停下：自动继续了 {count} 轮，智能体一直没说目标有没有达成。恢复目标就会接着做。",
+  "The plan was not changed: {reason}": "计划没有改成，还是原来那份：{reason}",
+  "missing required sections: {names}": "缺少必需的部分：{names}",
+  "YAML issue: {reason}": "YAML 写错了：{reason}",
+  "Maximum modification rounds reached ({count}); approve, replace manually, or cancel.":
+    "计划最多改 {count} 次，已经到上限了。请同意这份计划，或者取消。",
+  "missing YAML frontmatter block": "文件开头要有一段 YAML，用两行 --- 包起来。",
+  "invalid YAML frontmatter: {reason}": "文件开头的 YAML 写错了：{reason}",
+  "frontmatter must be a mapping": "文件开头的 YAML 要写成“名称: 内容”。",
+  "Invalid plugin.json: {reason}": "plugin.json 写错了：{reason}",
 
   // Voice
   "Voice input is not configured. Add a dictation block with the Parakeet endpoint to your DeepCode config.":
@@ -327,6 +453,11 @@ export const SERVICE_TEXT: Record<string, string> = {
     "等待回应超时，任务可能仍在运行。",
   "{method} may have been applied. Reconnect and inspect its state before trying again.":
     "上一个操作可能已经生效。请重新连接，看看现在的情况再决定要不要重试。",
+
+  // How a test run went. Last, since "{label} timed out" also fits others above.
+  "{label} passed": "{label} 通过",
+  "{label} timed out": "{label} 超时",
+  "{label} failed with exit code {code}": "{label} 没通过，退出码 {code}",
 };
 
 const SENTENCES = Object.entries({ ...LIBRARY_TEXT, ...SERVICE_TEXT }).map(

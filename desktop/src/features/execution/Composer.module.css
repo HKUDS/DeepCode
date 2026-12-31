@@ -14,6 +14,11 @@
   pointer-events: none;
 }
 
+/* The companion sits on the box, but an open menu lies over it. */
+.region:has([data-popover], [role="listbox"]) {
+  z-index: 14;
+}
+
 /* Before the first message the box stands in the middle of the page (App's
    data-fresh), under the heading. */
 :global([data-fresh="true"]) .region {
@@ -452,6 +457,12 @@
 .attachments > span button:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
+}
+
+.attachments > small {
+  flex-basis: 100%;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
 }
 
 .accessStatusRail {

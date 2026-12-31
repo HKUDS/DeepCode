@@ -48,6 +48,7 @@ import {
   approvalOutcome,
   isWarning,
   itemStatusText,
+  itemSummary,
   presentItem,
   wasStopped,
   workflowStageText,
@@ -488,7 +489,7 @@ function stepSubject(item: Item, t: TFunction): string {
     item.summary &&
     item.summary !== item.payload.name &&
     !item.payload.interactionId;
-  return named ? item.summary : stepLabel(item, t);
+  return named ? itemSummary(item) : stepLabel(item, t);
 }
 
 /** What kind of step this is, in words. */

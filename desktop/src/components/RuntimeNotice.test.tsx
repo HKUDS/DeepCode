@@ -86,7 +86,7 @@ it("keeps reconnection available for network failures", () => {
   render(
     <RuntimeNotice
       runtime={{ ...stopped, errorCode: "CONNECTION_LOST", message: "Network unavailable" }}
-      error={null}
+      error={{ code: "RESULT_UNKNOWN", message: "", retryable: false }}
       busy={false}
       browserHost
       onRestart={reconnect}
@@ -98,6 +98,8 @@ it("keeps reconnection available for network failures", () => {
   expect(screen.getByRole("alert").textContent).toContain(
     "The service is unavailable. Reconnect when it is ready.",
   );
+  // Not shown yet, so not to be dismissed either.
+  expect(screen.queryByRole("button", { name: "Dismiss error" })).toBeNull();
 });
 
 it("says a request timed out, not that the connection was lost", () => {

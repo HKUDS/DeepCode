@@ -79,10 +79,9 @@ class WorkspaceService:
         must_exist: bool = True,
         allow_root: bool = False,
     ) -> Path:
-        clean = relative_path.strip()
-        if "\x00" in clean:
+        if "\x00" in relative_path:
             raise InvalidArgumentError("path contains a null byte")
-        relative = Path(clean or ".")
+        relative = Path(relative_path)
         if relative.is_absolute() or ".." in relative.parts:
             raise WorkspaceOutOfScopeError("path must stay inside the thread workspace")
         if relative == Path(".") and not allow_root:

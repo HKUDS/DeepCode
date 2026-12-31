@@ -21,6 +21,14 @@ Paper2Code runs in the Desktop and Web clients:
 4. Read the plan when it asks you to, then follow the stages. Generated files
    appear in the review panel.
 
+A run writes files and runs commands in the project without asking each time,
+so it does not start while the Session's access is **Read only**.
+
+**Study the code it cites** also needs two MCP servers that DeepCode does not
+bring, `fetch` and `filesystem`, for a file or a link. If they are missing,
+**Start** shows the entries to add under `tools.mcpServers` in
+`~/.deepcode/deepcode_config.json`.
+
 The CLI command `deepcode test` that ran an old Paper2Code script has been
 removed. The workflow's runtime design is in
 [P5 Paper2Code architecture](P5_PAPER2CODE_ARCHITECTURE.md).

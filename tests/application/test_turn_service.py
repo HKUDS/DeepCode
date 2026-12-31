@@ -1532,7 +1532,8 @@ def test_open_recovers_incomplete_turn_and_pending_approval(tmp_path: Path) -> N
         assert recovered_goal.tokens_used == 40
         # Nobody may be watching after a restart: the Goal waits for the user.
         assert recovered_goal.status.value == "paused"
-        assert recovered.threads.read(thread_id).status is ThreadStatus.IDLE
+        # Idle would be announced as finished.
+        assert recovered.threads.read(thread_id).status is ThreadStatus.FAILED
         event_types = [event.type for event in recovered.events.replay(thread_id)]
         assert "turn.recovered" in event_types
         assert "thread.status_changed" in event_types
@@ -1726,6 +1727,8 @@ def test_application_close_drains_running_and_queued_turns(tmp_path: Path) -> No
             assert ended.status is TurnStatus.INTERRUPTED
             # Not "interrupted": that is what the user's own stop is called.
             assert ended.stop_reason == "application_closed"
+            # Idle would be announced as finished.
+            assert reopened.threads.read(ended.thread_id).status is ThreadStatus.FAILED
         event_types = [event.type for event in reopened.events.replay(second_thread.id)]
         assert "turn.completed" in event_types
         assert "turn.recovered" not in event_types

@@ -16,10 +16,6 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from core.application.automation_scheduler import AutomationSchedulerPort
-from core.application.automation_permission_policy import (
-    AutomationPermissionPolicy,
-    WorkspaceAutomationPermissionPolicy,
-)
 from core.application.automation_schedule_policy import (
     AutomationOverlapDecision,
     AutomationSchedulePolicy,
@@ -150,7 +146,6 @@ class AutomationService:
         goals: GoalExtension,
         *,
         schedule_policy: AutomationSchedulePolicy | None = None,
-        permission_policy: AutomationPermissionPolicy | None = None,
     ) -> None:
         self.database = database
         self.broker = broker
@@ -159,9 +154,6 @@ class AutomationService:
         self.turns = turns
         self.goals = goals
         self.schedule_policy = schedule_policy or DefaultAutomationSchedulePolicy()
-        self.permission_policy = (
-            permission_policy or WorkspaceAutomationPermissionPolicy()
-        )
         self._operation_lock = threading.RLock()
         self._scheduler: AutomationSchedulerPort | None = None
 
@@ -1062,9 +1054,6 @@ class AutomationService:
                     ExecutionClass.SCHEDULED_AUTOMATION
                     if current.trigger is AutomationTrigger.SCHEDULED
                     else ExecutionClass.MANUAL_AUTOMATION
-                ),
-                execution_permission_mode=self.permission_policy.resolve(
-                    thread.workspace_path
                 ),
             )
         except TurnAlreadyRunningError as exc:

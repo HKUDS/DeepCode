@@ -70,7 +70,7 @@ stopped before sending it again. See [Troubleshooting](troubleshooting.md).
 | Start a Session | **New Session** | `/new [title]` |
 | Resume local history | Select it under the Project | `/resume` |
 | Find history from every Project | Browse the project list | `/resume all` |
-| Attach a file | Composer attachment | `@path/to/file` |
+| Attach a file | Composer attachment (the model gets a picture as a file and cannot see it) | `@path/to/file` |
 | Change the next Turn's model | Composer model picker | `/model` |
 | Adjust reasoning effort | Composer effort picker | `/effort` |
 | Cap the Session's context window | Model picker context control | `/context` |

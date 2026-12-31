@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { fileName, isUpload, pastedFile, splitContextFiles, withContextFiles } from "./contextFiles";
+import { fileName, isPicture, isUpload, pastedFile, splitContextFiles, withContextFiles } from "./contextFiles";
 
 it("takes the attached files back out of the prompt that carries them", () => {
   const upload = "deepcode-upload-58de398276c05e1f58de3982-月报.png";
@@ -18,6 +18,11 @@ it("tells an uploaded copy from a file of the project", () => {
   expect(isUpload(upload)).toBe(true);
   expect(fileName(upload)).toBe("a.png");
   expect(isUpload("/work/src/a.py")).toBe(false);
+});
+
+it("knows a picture by its name; a drawing in SVG is text", () => {
+  expect(["/work/a.PNG", "b.jpeg", "photo.heic"].every(isPicture)).toBe(true);
+  expect(["a.svg", "png", "/work/a.png.md"].some(isPicture)).toBe(false);
 });
 
 it("names a picture from the clipboard after the time", () => {

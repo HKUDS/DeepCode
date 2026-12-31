@@ -39,7 +39,11 @@ import {
   type WorkspaceState,
 } from "./workspaceState";
 import { fileName } from "../features/execution/contextFiles";
-import { forgetPromptDraft } from "../features/execution/usePromptDraft";
+import {
+  forgetPromptDraft,
+  returnToDraft,
+  takeOutOfDraft,
+} from "../features/execution/usePromptDraft";
 import { goalPrompt } from "../features/thread/conversationModel";
 import {
   hasAddress,
@@ -96,8 +100,6 @@ export interface Rewound {
   rewind: Rewind;
   /** The message it went back to before. */
   turn: Turn;
-  /** The one of the step before that, which an undo leaves put away. */
-  earlier: Turn | null;
 }
 
 export interface WorkspaceController {
@@ -110,7 +112,8 @@ export interface WorkspaceController {
   updateProject(projectId: string, change: ProjectChange): Promise<void>;
   removeProject(projectId: string): Promise<void>;
   createThread(mode?: ThreadMode, title?: string): Promise<Thread | undefined>;
-  forkThread(): Promise<void>;
+  /** The fork, unless the window was sent elsewhere meanwhile. */
+  forkThread(): Promise<Thread | undefined>;
   selectThread(threadId: string): Promise<void>;
   renameThread(threadId: string, title: string): Promise<void>;
   archiveThread(threadId: string): Promise<void>;
@@ -118,7 +121,8 @@ export interface WorkspaceController {
   restoreThread(threadId: string): Promise<void>;
   /** The same for the Session on the page; a failure is shown there. */
   reopenThread(): Promise<void>;
-  deleteThread(threadId: string): Promise<void>;
+  /** False when it was not deleted (the error is already shown). */
+  deleteThread(threadId: string): Promise<boolean>;
   registerThread(thread: Thread): void;
   setThreadModel(model: string | null): Promise<void>;
   setThreadExecution(
@@ -251,8 +255,8 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
   const madeHereRef = useRef(new Set<string>());
   const landedOnRef = useRef<string | null>(null);
 
-  const reportError = useCallback((error: unknown) => {
-    dispatch({ type: "error", error: normalizeError(error) });
+  const reportError = useCallback((error: unknown, sentTo?: string) => {
+    dispatch({ type: "error", error: normalizeError(error), sentTo });
   }, []);
 
   const replayThread = useCallback(
@@ -340,13 +344,13 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
     [runtime],
   );
 
-  /** A Session was deleted, but not from here: nothing of it stays. */
+  /** A Session was deleted, but not from here: nothing of it stays. The address
+   * does, so that a reload says it again instead of opening another Session. */
   const dropDeleted = useCallback((threadId: string) => {
     forgetPromptDraft(threadId);
     if (threadId === selectedThreadRef.current) {
       selectedThreadRef.current = null;
       eventStreamRef.current?.stop();
-      rememberSession(null, shownRef.current.selectedProjectId);
     }
     dispatch({ type: "thread-remove", threadId, elsewhere: true });
   }, []);
@@ -384,12 +388,15 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
           if (!projects.some(({ id }) => id === unlisted?.projectId)) unlisted = null;
         } catch (error) {
           const { code, retryable } = normalizeError(error);
+          const deleted = code === "THREAD_NOT_FOUND";
           const onPage = preferredThreadId === selectedThreadRef.current;
-          // The page keeps what it shows; an address that leads nowhere does
-          // not keep the window from opening another Session.
-          if (retryable || (onPage && code !== "THREAD_NOT_FOUND")) throw error;
-          if (onPage) {
-            // It is on the page: that says so, and opens no other one.
+          // The page keeps what it shows; an address of something else that
+          // cannot be shown does not keep the window from opening a Session.
+          if (retryable || (onPage && !deleted)) throw error;
+          if (deleted && (onPage || !overtaken())) {
+            // The page says so, and opens no other one.
+            selectedThreadRef.current = preferredThreadId;
+            dispatch({ type: "select-thread", threadId: preferredThreadId });
             dropDeleted(preferredThreadId);
             dispatch({
               type: "threads",
@@ -658,13 +665,15 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
   const withBusy = useCallback(
     async <Result,>(
       operation: () => Promise<Result>,
+      /** The Session, when it is a message that is sent. */
+      sentTo?: string,
     ): Promise<Result | undefined> => {
       dispatch({ type: "busy", busy: true });
       dispatch({ type: "error", error: null });
       try {
         return await operation();
       } catch (error) {
-        reportError(error);
+        reportError(error, sentTo);
         return undefined;
       } finally {
         dispatch({ type: "busy", busy: false });
@@ -859,6 +868,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         selectedThreadRef.current = thread.id;
         rememberSession(thread.id, thread.projectId);
         await replayThread(thread.id);
+        return thread;
       }),
     [
       beginMove,
@@ -970,10 +980,10 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
   );
 
   const deleteThread = useCallback(
-    (threadId: string) =>
-      withBusy(async () => {
+    async (threadId: string) =>
+      (await withBusy(async () => {
         const target = state.threads.find((thread) => thread.id === threadId);
-        if (!target) return;
+        if (!target) return false;
         const wasShown = selectedThreadRef.current === threadId;
         const overtaken = watchMoves();
         await runtime.request("thread/delete", {
@@ -983,7 +993,8 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         });
         forgetPromptDraft(threadId);
         await removeThreadLocally(target, wasShown, overtaken);
-      }),
+        return true;
+      })) === true,
     [removeThreadLocally, runtime, state.threads, watchMoves, withBusy],
   );
 
@@ -1288,13 +1299,15 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       if (!selectedThread) return null;
       const firstMessage = state.turns.length === 0;
       const active = latestExecutingTurn(state.turns, selectedThread.id);
-      const result = await withBusy(() =>
-        sendInteractiveTurn(runtime, {
-          threadId: selectedThread.id,
-          prompt,
-          cachedActiveTurnId: active?.id ?? null,
-          skillIds,
-        }),
+      const result = await withBusy(
+        () =>
+          sendInteractiveTurn(runtime, {
+            threadId: selectedThread.id,
+            prompt,
+            cachedActiveTurnId: active?.id ?? null,
+            skillIds,
+          }),
+        selectedThread.id,
       );
       if (!result) return null;
       if (result.delivery === "started" || result.delivery === "queued") {
@@ -1342,7 +1355,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
           useCurrentSelection: true,
         });
         dispatch({ type: "snapshot", snapshot, sent: true });
-      });
+      }, turn?.threadId);
     },
     [
       resumeGoal,
@@ -1369,7 +1382,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         });
         dispatch({ type: "snapshot", snapshot, sent: true });
         return true;
-      });
+      }, selectedThread?.id);
       return accepted === true;
     },
     [runtime, selectedThread, withBusy],
@@ -1396,20 +1409,31 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
   // Undone only while nothing was said since.
   const lastRewind = whole.rewinds.at(-1) ?? null;
   const rewound = useMemo((): Rewound | null => {
-    const [turn, earlier] = [-1, -2].map((at) => {
-      const rewind = whole.rewinds.at(at);
-      if (!rewind || rewind.settled) return null;
-      const [first] = whole.turns
-        .filter((candidate) => rewind.turnIds.includes(candidate.id))
-        .sort((left, right) => left.ordinal - right.ordinal);
-      return first ?? null;
-    });
-    return lastRewind &&
-      turn &&
-      state.turns.every((left) => left.ordinal < turn.ordinal)
-      ? { rewind: lastRewind, turn, earlier }
+    if (!lastRewind || lastRewind.settled) return null;
+    const [turn] = whole.turns
+      .filter((candidate) => lastRewind.turnIds.includes(candidate.id))
+      .sort((left, right) => left.ordinal - right.ordinal);
+    return turn && state.turns.every((left) => left.ordinal < turn.ordinal)
+      ? { rewind: lastRewind, turn }
       : null;
-  }, [lastRewind, state.turns, whole.rewinds, whole.turns]);
+  }, [lastRewind, state.turns, whole.turns]);
+
+  // Undone, here or in another window, its message is in the conversation again
+  // and leaves the box. With an earlier step still standing, the message of that
+  // one is the one to change and send again.
+  const stoodRef = useRef(new Map<string, Rewound | null>());
+  useEffect(() => {
+    if (!whole.historyLoaded || !whole.selectedThreadId) return;
+    const stood = stoodRef.current.get(whole.selectedThreadId);
+    stoodRef.current.set(whole.selectedThreadId, rewound);
+    if (
+      !stood ||
+      whole.rewinds.some(({ rewindId }) => rewindId === stood.rewind.rewindId)
+    ) {
+      return;
+    }
+    if (takeOutOfDraft(stood.turn) && rewound) returnToDraft(rewound.turn);
+  }, [rewound, whole.historyLoaded, whole.rewinds, whole.selectedThreadId]);
 
   const showRewind = useCallback(
     (threadId: string, rewind: Rewind) =>
@@ -1611,7 +1635,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       respondToApproval,
       selectItem: (itemId: string | null) => dispatch({ type: "select-item", itemId }),
       restartRuntime,
-      dismissError: () => dispatch({ type: "error", error: null }),
+      dismissError: () => dispatch({ type: "error-dismiss" }),
     }),
     [
       createThread,

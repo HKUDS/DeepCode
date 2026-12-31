@@ -100,6 +100,11 @@ describe("GoalRail checks and reviews", () => {
     expect(onDismissChecks).toHaveBeenCalled();
   });
 
+  it("offers no checks to a Goal that is complete", () => {
+    renderRail({ goal: { ...goal, status: "complete" } });
+    expect(screen.queryByRole("region", { name: "Proposed checks" })).toBeNull();
+  });
+
   it("shows the latest review's verdict on the card and its table when opened", () => {
     renderRail({
       goal: { ...goal, proposedChecks: [] },
@@ -211,8 +216,14 @@ describe("mergeGoalReviews", () => {
     rerender(form({ goal }));
     act(() => opener.current?.openEditor());
     expect(text().value).toBe(goal.objective);
-    fireEvent.change(text(), { target: { value: "Something else" } });
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const minutes = screen.getByLabelText<HTMLInputElement>(/minutes/i);
+    fireEvent.change(minutes, { target: { value: "45" } });
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Close Goal editor" })),
+    );
+    expect(minutes.value).toBe("45");
+    fireEvent.change(text(), { target: { value: "Something else" } });
     await act(async () =>
       fireEvent.click(screen.getByRole("button", { name: "Close Goal editor" })),
     );

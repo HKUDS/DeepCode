@@ -9,7 +9,7 @@ A lanternfish lives on the page. Its lamp and movements show how your Sessions
 are doing: busy, waiting for you, finished, or stopped on an error. Click it to
 see which Sessions want you, and to answer an approval without leaving the page
 you are on. You can carry it, throw it, or move it with the arrow keys; **Back to
-its usual place** in its card puts it back above the message box.
+its usual place** in its card puts it back on the message box or in the corner.
 
 **Settings → Companion** has its name, colour, size and accessories, and
 **None** to hide it. To use one of your own:

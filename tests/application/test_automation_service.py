@@ -14,11 +14,13 @@ from core.application.errors import (
     InvalidArgumentError,
     ProjectNotTrustedError,
 )
+from core.config import home_config_path
 from core.domain import (
     AutomationActivationStatus,
     AutomationRunStatus,
     AutomationScheduleKind,
     AutomationStatus,
+    ExecutionAccessPreset,
     ExecutionPermissionMode,
     TrustState,
     TurnStatus,
@@ -719,6 +721,44 @@ def test_manual_automation_runs_through_normal_turn_and_session_lifecycle(
         assert session.messages[0].metadata["source"] == "automation"
         assert session.messages[1].metadata["client"] == "automation"
         assert factory.permission_modes == [ExecutionPermissionMode.DEFAULT]
+    finally:
+        application.close()
+
+
+def test_each_automation_run_follows_the_access_its_session_has_then(
+    tmp_path: Path,
+) -> None:
+    home_config_path().parent.mkdir(parents=True, exist_ok=True)
+    home_config_path().write_text(
+        '{"security":{"accessPreset":"full_access"}}', encoding="utf-8"
+    )
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    application = DeepCodeApplication.open(
+        tmp_path / "state.sqlite3", session_factory=AutomationFactory()
+    )
+    try:
+        project = application.projects.add(
+            str(workspace), trust_state=TrustState.TRUSTED
+        )
+        created = application.automations.create(
+            project_id=project.id,
+            name="Follow the Session",
+            prompt="Inspect the workspace",
+            schedule_kind=AutomationScheduleKind.MANUAL,
+        )
+        for chosen, expected in (
+            (ExecutionAccessPreset.READ_ONLY, ExecutionAccessPreset.READ_ONLY),
+            (None, ExecutionAccessPreset.FULL_ACCESS),
+        ):
+            application.threads.set_access_preset(created.thread.id, chosen)
+            execution = application.automations.run_now(created.automation.id)
+            assert execution.turn is not None
+            profile = execution.turn.execution_security_profile
+            assert profile is not None and profile.access_preset is expected
+            application.automations.wait_until_terminal(
+                execution.run.id, timeout=3, poll_interval=0.01
+            )
     finally:
         application.close()
 

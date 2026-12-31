@@ -407,6 +407,23 @@ def test_connection_verification_distinguishes_manual_catalog_from_failure(
     assert result["stages"][1]["modelCount"] == 1
     assert result["error"] is None
 
+    # A connection that may work without a key is not one that needs none.
+    for auth, detail in (
+        ("api_key", "No key is saved, so none was sent"),
+        ("none", "This connection does not require a credential"),
+    ):
+        service.upsert(
+            {
+                "id": "keyless",
+                "template": "custom",
+                "apiBase": "http://127.0.0.1:9/v1",
+                "auth": auth,
+                "modelCatalog": "manual",
+                "manualModels": ["some-model"],
+            }
+        )
+        assert service.test("keyless")["stages"][0]["detail"] == detail
+
 
 def test_connection_verification_sends_only_a_minimal_real_model_probe(
     tmp_path: Path,

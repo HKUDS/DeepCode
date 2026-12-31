@@ -58,9 +58,25 @@
   box-shadow: var(--shadow-menu);
 }
 
-/* Before the first message the box is mid-page, so there is less room above. */
+/* Before the first message the box is mid-page, so there is less room above,
+   below the page's header. */
 :global([data-fresh="true"]) .menu {
-  max-height: 56dvh;
+  /* The box's share of the page (App.module.css), less the header. */
+  max-height: calc(100dvh * 1.3 / 2.3 - 40px);
+}
+
+/* Short enough that the thinking and context below the list are seen. */
+:global([data-fresh="true"]) .menu > .models {
+  min-height: 84px;
+}
+
+:global([data-fresh="true"]) .menu > header {
+  min-height: 44px;
+}
+
+/* About a history there is none of yet. */
+:global([data-fresh="true"]) .menu > header span {
+  display: none;
 }
 
 .menu > header {
@@ -267,8 +283,10 @@
 }
 
 .effort > div:first-child {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
 }
 
 .effort strong {

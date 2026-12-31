@@ -79,6 +79,11 @@ const MAX_GOAL_SKILLS = 8;
 // GOAL_OBJECTIVE_INPUT_MAX_CHARS in core/domain/thread_goal.py.
 const MAX_OBJECTIVE_LENGTH = 4000;
 
+/** The limits as the form shows them. */
+const budgetText = (goal: Goal) => (goal.tokenBudget ? String(goal.tokenBudget) : "");
+const minutesText = (goal: Goal) =>
+  goal.timeBudgetSeconds ? String(Math.ceil(goal.timeBudgetSeconds / 60)) : "";
+
 export function GoalRail({
   ref,
   openerRef,
@@ -125,10 +130,8 @@ export function GoalRail({
     setResumeAfterSave(resume);
     if (goal) {
       setObjective(goal.objective);
-      setTokenBudget(goal.tokenBudget ? String(goal.tokenBudget) : "");
-      setTimeLimitMinutes(
-        goal.timeBudgetSeconds ? String(Math.ceil(goal.timeBudgetSeconds / 60)) : "",
-      );
+      setTokenBudget(budgetText(goal));
+      setTimeLimitMinutes(minutesText(goal));
       setSkillIds([...goal.skillIds]);
     }
     // A new Goal's form still holds what was typed and not started.
@@ -150,7 +153,10 @@ export function GoalRail({
       return;
     }
     if (
-      objective === goal.objective ||
+      (objective === goal.objective &&
+        tokenBudget === budgetText(goal) &&
+        timeLimitMinutes === minutesText(goal) &&
+        skillIds.join() === goal.skillIds.join()) ||
       (await confirmAction(
         t("goal.discardConfirm", "Discard what you changed in this Goal?"),
         {
@@ -324,7 +330,11 @@ export function GoalRail({
               </>
             )}
           </div>
-          {proposedChecks.length && onConfirmChecks && onDismissChecks ? (
+          {/* A complete Goal runs no checks; reopened, it offers them again. */}
+          {goal.status !== "complete" &&
+          proposedChecks.length &&
+          onConfirmChecks &&
+          onDismissChecks ? (
             <GoalCheckProposal
               checks={proposedChecks}
               busy={busy}

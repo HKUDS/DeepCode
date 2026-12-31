@@ -1385,13 +1385,15 @@ class GoalExtension(GoalRuntimeHandler):
         if not all(nothing_worked(work) for work in latest):
             return None
         if all(not work for work in latest):
-            code, what = "no_work", "did no work"
-        else:
-            code, what = "no_step_succeeded", "had no step that succeeded"
+            return (
+                "no_work",
+                f"Stopped: the last {GOAL_STALLED_TURN_LIMIT} automatic Turns did no "
+                "work. Resume the Goal to keep working.",
+            )
         return (
-            code,
-            f"Stopped: the last {GOAL_STALLED_TURN_LIMIT} automatic Turns {what}. "
-            "Resume the Goal to keep working.",
+            "no_step_succeeded",
+            f"Stopped: the last {GOAL_STALLED_TURN_LIMIT} automatic Turns had no step "
+            "that succeeded. Resume the Goal to keep working.",
         )
 
     def _block_unattended_locked(

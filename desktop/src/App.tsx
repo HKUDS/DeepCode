@@ -28,10 +28,12 @@ import {
   useBeside,
 } from "./app/sessionWindows";
 import { useFocusHandoff } from "./app/useFocusHandoff";
+import { useHeldEnter } from "./app/useHeldEnter";
 import { useMediaQuery } from "./app/useMediaQuery";
 import { useNavigationDrawer } from "./app/useNavigationDrawer";
 import { useComposerCommands } from "./app/useComposerCommands";
 import { useWorkspaceController } from "./app/useWorkspaceController";
+import { shownError } from "./app/workspaceState";
 import { BrandMark } from "./components/BrandMark";
 import { RuntimeNotice } from "./components/RuntimeNotice";
 import { needsAccess } from "./components/runtimeNoticeText";
@@ -52,6 +54,7 @@ import { lastMessageTurn } from "./features/thread/conversationModel";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
 import { OpenFileContext, SessionFolderContext } from "./features/thread/sessionFolder";
+import type { Thread } from "./generated/app-server";
 import type { ClientRuntime } from "./rpc/contracts";
 import { initI18n } from "./app/i18n";
 import styles from "./App.module.css";
@@ -112,6 +115,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const controller = useWorkspaceController(runtime);
   // Mounted for its effect: paints saved appearance preferences at startup.
   useAppearance();
+  useHeldEnter();
   const ui = useDesktopUi();
   const {
     narrow,
@@ -144,11 +148,29 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const rewindTurn = state.turns.find((turn) => turn.id === rewindTo);
   // Not asked again when its Session is opened the next time.
   useEffect(() => () => setRewindTo(null), [selectedThread?.id]);
-  const runComposerCommand = useComposerCommands(controller, ui, () => {
-    const last = lastMessageTurn(state.turns, state.items);
-    setRewindTo(last?.id ?? null);
-    return Boolean(last);
-  });
+  /** Opens a Session and goes on in its message box, unless the user is in
+   * another text field by the time it is there (Composer). */
+  const goInto = async (open: () => Promise<Thread | undefined>) => {
+    const from = document.activeElement;
+    const thread = await open();
+    if (!thread) return;
+    // The field it was asked from with the keyboard is done with.
+    if (from instanceof HTMLElement && from === document.activeElement) from.blur();
+    focusComposer(thread.id);
+  };
+  const newSession = () => goInto(controller.createThread);
+  const forkSession = () => goInto(controller.forkThread);
+  const runComposerCommand = useComposerCommands(
+    controller,
+    ui,
+    newSession,
+    forkSession,
+    () => {
+      const last = lastMessageTurn(state.turns, state.items);
+      setRewindTo(last?.id ?? null);
+      return Boolean(last);
+    },
+  );
   const activeTurn = latestExecutingTurn(state.turns, selectedThread?.id);
   const queuedTurns = state.turns
     .filter(
@@ -204,8 +226,11 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   "This Session's file can't be read right now.",
                 )
               : null;
+  // That a Session is gone is said first: it may be no Session of this project.
   const needsTrust =
-    workspaceAvailable && selectedProject?.trustState === "untrusted";
+    workspaceAvailable &&
+    selectedProject?.trustState === "untrusted" &&
+    !state.deletedElsewhere;
   const showingThreads = ui.destination === "threads";
   // Archived elsewhere while a file is being edited here: the editor stays
   // until the edit is saved or dropped.
@@ -295,7 +320,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
     <RuntimeNotice
       browserHost={runtime.host?.kind === "browser"}
       runtime={state.runtime}
-      error={state.error}
+      error={shownError(state)}
       busy={state.busy}
       onRestart={() => void controller.restartRuntime()}
       onDismissError={controller.dismissError}
@@ -388,9 +413,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         onCreateThread={() => {
           closeNavigation();
           void (async () => {
-            if (await ui.navigateTo("threads")) {
-              await controller.createThread();
-            }
+            if (await ui.navigateTo("threads")) await newSession();
           })();
         }}
         onSelectThread={openThread}
@@ -411,7 +434,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
           ) {
             return;
           }
-          await controller.deleteThread(threadId);
+          if (
+            (await controller.deleteThread(threadId)) &&
+            threadId === beside.opened?.threadId
+          ) {
+            beside.close();
+          }
         }}
       />
 
@@ -453,7 +481,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               onForkThread={() => {
                 void (async () => {
                   if (await ui.confirmDiscardInspectorDraft()) {
-                    await controller.forkThread();
+                    await forkSession();
                   }
                 })();
               }}
@@ -563,7 +591,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                         onClick={() => {
                           void (async () => {
                             if (await ui.confirmDiscardInspectorDraft()) {
-                              await controller.createThread();
+                              await newSession();
                             }
                           })();
                         }}
@@ -745,13 +773,8 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                       onUndo={async () => {
                         const undone = controller.rewound;
                         const kept = await controller.undoRewind();
-                        if (!kept || !undone) return kept;
-                        // With an earlier step still standing, its message is
-                        // the one to change and send again.
-                        if (takeOutOfDraft(undone.turn) && undone.earlier)
-                          returnToDraft(undone.earlier);
                         // Its button is gone: on to the message box.
-                        focusComposer(undone.turn.threadId);
+                        if (kept && undone) focusComposer(undone.turn.threadId);
                         return kept;
                       }}
                     />
@@ -781,14 +804,16 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 if (!(await ui.navigateTo("threads"))) return;
                 const created = await controller.createThread(
                   "code",
-                  "Create a Skill",
+                  t("skills.create", "Create Skill"),
                 );
                 if (!created) return;
                 setComposerIntent({
                   threadId: created.id,
-                  prompt:
+                  prompt: t(
+                    "skills.createPrompt",
                     skill.defaultPrompt ??
-                    `Use $${skill.name} to create a focused reusable Skill for this project.`,
+                      `Use $${skill.name} to create a focused reusable Skill for this project.`,
+                  ),
                   skillIds: [skill.id],
                 });
               }}
@@ -802,6 +827,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         {EMBEDDED ? null : (
           <Companion
             runtime={runtime}
+            connected={connected}
             projects={state.projects}
             threads={threads}
             moods={moods}
@@ -860,6 +886,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               runtime={runtime}
               thread={inspectedThread}
               trusted={selectedProject?.trustState === "trusted"}
+              historyLoaded={state.historyLoaded || threadUnreadable}
               turns={state.turns}
               items={state.items}
               workflows={state.workflows}
@@ -933,7 +960,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
             void (async () => {
               await controller.updateProject(trustPrompt.id, { trustState: "trusted" });
               if (trustPrompt === selectedProject && !selectedThread) {
-                await controller.createThread();
+                await newSession();
               }
             })();
           }}

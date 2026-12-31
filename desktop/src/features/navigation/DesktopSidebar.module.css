@@ -82,11 +82,13 @@
 }
 
 .search {
+  min-width: 0;
   cursor: text;
 }
 
 .search button {
   display: grid;
+  place-items: center;
   color: var(--text-tertiary);
 }
 
@@ -201,6 +203,14 @@
   flex: 0 0 auto;
   color: var(--text-tertiary);
   font-size: var(--text-xs);
+}
+
+.projectButton .folder {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .projectButton > .untrusted {

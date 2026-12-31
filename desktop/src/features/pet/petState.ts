@@ -81,6 +81,16 @@ export function changePet(patch: Partial<PetPreferences>): void {
   petPreferences.change((current) => sanitize({ ...current, ...patch }));
 }
 
+/** When the user's own pets were last changed, for all that show one. */
+export const petsChanged = storedState(
+  "deepcode.desktop.petsChanged.v1",
+  (value) => Number(value) || 0,
+);
+
+export function noteChangedPets(): void {
+  petsChanged.set(Date.now());
+}
+
 /** Each Project's colour, by age, so that no two of the first six share one
  * and a new Project changes nobody's. The blue is the companion's own. */
 export function projectColors(

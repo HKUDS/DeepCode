@@ -31,18 +31,18 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function Row() {
+function Row({ title = thread.title, onRename = vi.fn() }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   return (
     <SessionRow
-      thread={thread}
+      thread={{ ...thread, title }}
       active={false}
       mood="idle"
       busy={false}
       renaming={renaming}
       onRenaming={setRenaming}
       onSelect={vi.fn()}
-      onRename={vi.fn()}
+      onRename={onRename}
       onArchive={vi.fn()}
       onDelete={vi.fn()}
     />
@@ -85,4 +85,16 @@ it("can be used with the keyboard alone and gives the focus back", () => {
   press("Escape");
   expect(screen.queryByLabelText("Rename Session")).toBeNull();
   expect(document.activeElement).toBe(more());
+});
+
+it("renames from the name it shows, and saves nothing when that stays", () => {
+  const onRename = vi.fn();
+  render(<Row title="Fork of New task" onRename={onRename} />);
+  fireEvent.click(screen.getByRole("button", { name: /^Session actions/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+  const input = screen.getByLabelText<HTMLInputElement>("Rename Session");
+  expect(input.value).toBe("Fork of New Session");
+  fireEvent.submit(input);
+  expect(onRename).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText("Rename Session")).toBeNull();
 });

@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { serviceText } from "../../../app/serviceText";
 import type { AgentPresetEntry } from "../../../generated/app-server";
 import type { SettingsSectionProps } from "../settingsSections";
 import styles from "../../management/ManagementWorkspace.module.css";
@@ -83,7 +84,7 @@ export function PresetsSection({ runtime, project }: SettingsSectionProps) {
               {presetTrustLabel(entry.trust, t)}
             </span>
             {entry.broken ? (
-              <p className={styles.rowNotice}>{entry.broken}</p>
+              <p className={styles.rowNotice}>{serviceText(entry.broken)}</p>
             ) : null}
           </article>
         ))}

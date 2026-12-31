@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import type { PetInfo } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
-import { LANTERNFISH, petPreferences } from "./petState";
+import { LANTERNFISH, petPreferences, petsChanged } from "./petState";
 
 /** The pets on this machine: the user's own, and Codex's. */
 export function usePets(runtime: ClientRuntime) {
@@ -29,12 +29,14 @@ export function usePets(runtime: ClientRuntime) {
 }
 
 /** The companion as chosen: null while its picture's facts are on their way. */
-export function useChosenPet(runtime: ClientRuntime) {
+export function useChosenPet(runtime: ClientRuntime, connected = true) {
   const preferences = petPreferences.use();
+  const changed = petsChanged.use();
   const own = preferences.pet !== "" && preferences.pet !== LANTERNFISH;
   const [pet, setPet] = useState<PetInfo | null>(null);
   useEffect(() => {
-    if (!own) return;
+    // Asked before the connection stands, it would only be refused.
+    if (!own || !connected) return;
     let current = true;
     void runtime.request("pets/list", {}).then(
       ({ pets }) =>
@@ -47,7 +49,7 @@ export function useChosenPet(runtime: ClientRuntime) {
     return () => {
       current = false;
     };
-  }, [own, preferences.pet, runtime]);
+  }, [changed, connected, own, preferences.pet, runtime]);
   // Gone or broken: the lanternfish stands in for it.
   return { preferences, pet: own ? pet : null };
 }

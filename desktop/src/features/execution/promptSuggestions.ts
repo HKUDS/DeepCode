@@ -48,14 +48,16 @@ export function matchingFiles(entries: FileEntry[], query: string): FileEntry[] 
     .map((match) => match.entry);
 }
 
-/** The Session's files that answer a query; its top level for an empty one. */
+/** The Session's files that answer a query; its top level for an empty one.
+ * Null while there is nothing to show and the answer is not here yet. */
 export function useFileMatches(
   runtime: ClientRuntime,
   threadId: string | null,
   query: string | null,
-): FileEntry[] {
+): FileEntry[] | null {
   const [listed, setListed] = useState<{
     threadId: string;
+    query: string;
     entries: FileEntry[];
   } | null>(null);
 
@@ -69,7 +71,7 @@ export function useFileMatches(
       })
       .then(
         (result) => {
-          if (!cancelled) setListed({ threadId, entries: result.entries });
+          if (!cancelled) setListed({ threadId, query, entries: result.entries });
         },
         // A folder that cannot be read has nothing to offer.
         () => undefined,
@@ -80,11 +82,9 @@ export function useFileMatches(
   }, [query, runtime, threadId]);
 
   // The last answer serves, narrowed, until the next one arrives.
-  return useMemo(
-    () =>
-      query !== null && listed?.threadId === threadId
-        ? matchingFiles(listed.entries, query)
-        : [],
-    [listed, query, threadId],
-  );
+  return useMemo(() => {
+    if (query === null || listed?.threadId !== threadId) return null;
+    const matches = matchingFiles(listed.entries, query);
+    return matches.length || listed.query === query ? matches : null;
+  }, [listed, query, threadId]);
 }

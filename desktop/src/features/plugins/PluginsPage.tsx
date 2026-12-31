@@ -89,6 +89,7 @@ export function PluginsPage({
     description = "",
   ) => {
     const current = ++looking.current;
+    catalog.select(null);
     setLook({ title, description, preview: null, error: null });
     try {
       const { preview, catalogId } = await runtime.request("plugins/preview", params);

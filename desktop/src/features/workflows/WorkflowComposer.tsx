@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useDraftText } from "../../app/draftStorage";
+import { serviceText } from "../../app/serviceText";
 import type {
   JsonObject,
   WorkflowRun,
@@ -65,7 +66,13 @@ export function WorkflowComposer({
   const [storedType, setSourceType] = useDraftText(`${draftKey}.type`);
   const sourceType =
     sourceLabels.find(([value]) => value === storedType)?.[0] ?? "local";
-  const [source, setSource] = useDraftText(`${draftKey}.source`);
+  // Each kind of source keeps its own text; ".source" once held them all.
+  const [source, setSource] = {
+    local: useDraftText(`${draftKey}.source.local`),
+    url: useDraftText(`${draftKey}.source.url`),
+    repository: useDraftText(`${draftKey}.source.repository`),
+    requirement: useDraftText(`${draftKey}.source`),
+  }[sourceType];
   const [enableIndexing, setEnableIndexing] = useState(false);
   const [planReview, setPlanReview] = useState(true);
   const [feedback, setFeedback] = useDraftText(`${draftKey}.feedback`);
@@ -99,6 +106,7 @@ export function WorkflowComposer({
   const start = async () => {
     const value = source.trim();
     if (!value || !enabled || busy || active) return;
+    setFileError(null);
     await onStart(sourceType, value, { enableIndexing, planReview });
   };
 
@@ -217,7 +225,7 @@ export function WorkflowComposer({
                 aria-selected={sourceType === value}
                 onClick={() => {
                   setSourceType(value);
-                  setSource("");
+                  setFileError(null);
                 }}
               >
                 {t(`workflow.source.${value}`, label)}
@@ -312,6 +320,14 @@ export function WorkflowComposer({
         </form>
       )}
       {note ? <p className={styles.note}>{note}</p> : null}
+      {active ? null : (
+        <p className={styles.note}>
+          {t(
+            "workflow.noAsking",
+            "A run writes files and runs commands in this project without asking each time.",
+          )}
+        </p>
+      )}
     </footer>
   );
 }
@@ -346,7 +362,7 @@ function workflowInteraction(
           "workflow.interaction.description",
           "No code is written until you approve it.",
         ),
-      review ? lastError : null,
+      review && lastError ? serviceText(lastError) : null,
     ]
       .filter(Boolean)
       .join(" "),
@@ -372,7 +388,7 @@ function terminalSummary(
   if (workflow.status === "completed")
     return t("workflow.summary.completed", "The last run finished and its tests passed.");
   return (
-    workflow.errorMessage ??
+    (workflow.errorMessage && serviceText(workflow.errorMessage)) ||
     t("workflow.summary.retryable", "The last run can be picked up where it stopped.")
   );
 }

@@ -126,6 +126,9 @@ export function ConnectionSettings({
         )
       : null;
   const endpointRequired = Boolean(selectedTemplate?.requiresApiBase);
+  const saved = editing?.existing
+    ? connections.find(({ id }) => id === editing.id)
+    : undefined;
 
   const openEditor = (
     draft: Draft,
@@ -619,7 +622,8 @@ export function ConnectionSettings({
                             "settings.connections.keyFromEnvironment",
                             "Provided by the launch environment (read-only)",
                           )
-                        : editing.existing && !editing.shadowingEnvName
+                        : saved?.credentialSource === "credential_store" ||
+                            saved?.credentialSource === "legacy_config"
                           ? t(
                               "settings.connections.keepSavedKey",
                               "Leave blank to keep the saved key",
@@ -892,7 +896,7 @@ export function ConnectionSettings({
                       </small>
                     </span>
                   </label>
-                  {editing.existing ? (
+                  {editing.existing && !(saved && hasNoKey(saved)) ? (
                     <label
                       className={`${styles.credentialAction} ${styles.wide}`}
                     >
@@ -1006,7 +1010,17 @@ function modelFaceLabel(
       });
 }
 
+/** The service calls a key "not_required" also where it only tries without. */
+function hasNoKey({ auth, credentialSource }: ConnectionInfo): boolean {
+  return (
+    auth !== "oauth" &&
+    (credentialSource === "missing" ||
+      (credentialSource === "not_required" && auth !== "none"))
+  );
+}
+
 function credentialLabel(connection: ConnectionInfo, t: TFunction): string {
+  if (hasNoKey(connection)) return t("settings.credential.none", "No key");
   switch (connection.credentialSource) {
     case "environment":
       return connection.apiKeyEnv

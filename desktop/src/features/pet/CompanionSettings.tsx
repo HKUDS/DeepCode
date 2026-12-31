@@ -15,6 +15,7 @@ import {
   FISH_COLORS,
   FISH_EXTRAS,
   LANTERNFISH,
+  noteChangedPets,
   PET_SIZES,
   PET_STATES,
   petPreferences,
@@ -60,9 +61,18 @@ export function CompanionSettings({ runtime, project, onTry }: SettingsSectionPr
     setAdding(true);
     try {
       await operation();
+      noteChangedPets();
       await refresh();
     } catch (cause) {
-      setError((cause as { message?: string }).message ?? String(cause));
+      setError(
+        // The browser's own words for a picture it cannot read.
+        cause instanceof DOMException
+          ? t(
+              "settings.appearance.pictureFailed",
+              "That file can't be read as a picture.",
+            )
+          : ((cause as { message?: string }).message ?? String(cause)),
+      );
     } finally {
       setAdding(false);
     }

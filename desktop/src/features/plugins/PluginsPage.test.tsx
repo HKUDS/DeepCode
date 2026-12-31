@@ -109,7 +109,7 @@ class PluginRuntime {
     catalogId: null,
   };
   requests: Array<{ method: string; params: unknown }> = [];
-  listener: ((notification: AnyRpcNotification) => void) | null = null;
+  readonly listeners = new Set<(notification: AnyRpcNotification) => void>();
 
   async request<M extends RpcMethod>(
     method: M,
@@ -123,9 +123,23 @@ class PluginRuntime {
       this.catalog = { ...this.catalog, plugins: [{ ...offered, id: "plg_docs" }] };
     }
     if (method === "mcp/list") {
-      return { servers: [], userConfigPath: "", projectConfigPath: null } as unknown as MethodResults[M];
+      const servers = this.catalog.plugins.flatMap((one) =>
+        one.enabled
+          ? one.servers.map(({ id, name }) => ({
+              id,
+              name: `${one.name}/${name}`,
+              pluginId: one.id,
+              source: "plugin",
+              args: [],
+              missingEnvKeys: [],
+              savedKeyNames: [],
+            }))
+          : [],
+      );
+      return { servers, userConfigPath: "", projectConfigPath: null } as unknown as MethodResults[M];
     }
     if (method === "mcp/presets") return { presets: [] } as unknown as MethodResults[M];
+    if (method === "mcp/probe") return { ok: true, toolCount: 4 } as MethodResults[M];
     if (method === "plugins/set-enabled") {
       const request = params as MethodParams["plugins/set-enabled"];
       this.catalog = {
@@ -158,10 +172,13 @@ class PluginRuntime {
   }
 
   async onNotification(listener: (notification: AnyRpcNotification) => void) {
-    this.listener = listener;
-    return () => {
-      this.listener = null;
-    };
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  emitChanged() {
+    for (const listener of this.listeners)
+      listener({ jsonrpc: "2.0", method: "plugins.changed", params: {} });
   }
 }
 
@@ -263,12 +280,46 @@ test("reloads the registry after plugins.changed", async () => {
   await screen.findByRole("button", { name: /Docs/ });
   runtime.catalog = { ...runtime.catalog, plugins: [plugin] };
 
-  runtime.listener?.({
-    jsonrpc: "2.0",
-    method: "plugins.changed",
-    params: {},
-  });
+  runtime.emitChanged();
 
   await screen.findByRole("heading", { name: "Review tools" });
   await waitFor(() => expect(runtime.countOf("plugins/list")).toBe(2));
+});
+
+test("shows no test of a server whose plugin was turned off", async () => {
+  const runtime = new PluginRuntime();
+  runtime.catalog = { ...runtime.catalog, plugins: [offered] };
+  show(runtime);
+  fireEvent.click(await screen.findByRole("button", { name: "Docs" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Test connection" }));
+  await screen.findByText(/ works: /);
+
+  fireEvent.click(screen.getByRole("switch"));
+  await waitFor(() => expect(runtime.countOf("plugins/set-enabled")).toBe(1));
+  runtime.emitChanged();
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Test connection" })).toBeNull(),
+  );
+  expect(screen.queryByText(/ works: /)).toBeNull();
+  expect(screen.getByText("npx -y docs-mcp@1.2.3")).toBeTruthy();
+});
+
+test("leaves the error of one page behind when another is opened", async () => {
+  const runtime = new PluginRuntime();
+  runtime.catalog = { ...runtime.catalog, plugins: [plugin] };
+  const answer = runtime.request.bind(runtime);
+  vi.spyOn(runtime, "request").mockImplementation((method, params) =>
+    method === "plugins/add"
+      ? Promise.reject(new Error("This folder has no plugin.json"))
+      : answer(method, params),
+  );
+  show(runtime);
+  for (const name of ["Review tools", /About docs/]) {
+    fireEvent.click(await screen.findByRole("button", { name: "Add a folder" }));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name }));
+    await screen.findByRole("heading", { level: 1, name: /Review tools|Docs/ });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Plugins" }));
+  }
 });

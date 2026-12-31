@@ -79,7 +79,13 @@ export function useMcpCatalog(runtime: ClientRuntime, project: Project | null) {
     if (typeof runtime.onNotification === "function") {
       void runtime
         .onNotification((notification) => {
-          if (active && notification.method === "mcp.changed") void load();
+          // Plugins bring servers of their own.
+          if (
+            active &&
+            (notification.method === "mcp.changed" ||
+              notification.method === "plugins.changed")
+          )
+            void load();
         })
         .then((dispose) => {
           if (active) unsubscribe = dispose;

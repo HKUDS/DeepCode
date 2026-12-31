@@ -34,6 +34,14 @@
   z-index: 1;
 }
 
+/* Greys and links are chosen for a plain page; over a picture they are too
+   weak. */
+.workspace[data-backdrop] > :is(header, .threadViewport) {
+  --text-secondary: var(--text-primary);
+  --text-tertiary: var(--text-primary);
+  --signal: var(--signal-strong);
+}
+
 /* A Session with nothing said yet: the heading and the message box meet a
    little below the middle, with room above for the box's menus. */
 .workspace[data-fresh="true"] {

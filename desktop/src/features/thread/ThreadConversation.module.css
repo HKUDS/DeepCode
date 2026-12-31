@@ -316,6 +316,26 @@
   color: var(--danger);
 }
 
+/* No mix of the red and the amber can be read on every picture: over an own one
+   they stand on the page's own colour. */
+:global([data-backdrop])
+  :is(
+    .runStatus[data-status="waiting_approval"] > span,
+    .runStatus[data-status="failed"] > span,
+    .runError,
+    .workTallies > [data-failed="true"],
+    .queueState button[data-tone="danger"]
+  ) {
+  width: fit-content;
+  border-radius: var(--radius-xs);
+  background: var(--surface-canvas);
+  box-shadow: 0 0 0 4px var(--surface-canvas);
+}
+
+:global([data-backdrop]) .queueState button[data-tone="danger"]:hover:not(:disabled) {
+  background: linear-gradient(var(--danger-soft) 0 0), var(--surface-canvas);
+}
+
 .timeline {
   display: grid;
   gap: 2px;
@@ -327,7 +347,7 @@
   margin-inline: -8px;
 }
 
-.activityEntry > section {
+.activityEntry > :is(section, p) {
   margin-inline: 8px;
 }
 
@@ -605,6 +625,7 @@ div.runStep {
   color: var(--danger);
   font-size: var(--text-sm);
   line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .runActions {

@@ -7,6 +7,8 @@ import type { WorkspaceController } from "./useWorkspaceController";
 export function useComposerCommands(
   controller: WorkspaceController,
   ui: DesktopUiController,
+  newSession: () => Promise<void>,
+  forkSession: () => Promise<void>,
   /** False when nothing was said yet. */
   rewindLast: () => boolean,
 ) {
@@ -15,7 +17,7 @@ export function useComposerCommands(
       switch (command.type) {
         case "new":
           if (!(await ui.confirmDiscardInspectorDraft())) return false;
-          await controller.createThread();
+          await newSession();
           return true;
         case "paper":
           if (!(await ui.confirmDiscardInspectorDraft())) return false;
@@ -26,7 +28,7 @@ export function useComposerCommands(
           return true;
         case "fork":
           if (!(await ui.confirmDiscardInspectorDraft())) return false;
-          await controller.forkThread();
+          await forkSession();
           return true;
         case "rewind":
           return rewindLast();
@@ -51,6 +53,6 @@ export function useComposerCommands(
           return controller.setAccessPreset(command.accessPreset);
       }
     },
-    [controller, rewindLast, ui],
+    [controller, forkSession, newSession, rewindLast, ui],
   );
 }

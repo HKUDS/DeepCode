@@ -15,6 +15,7 @@ import type {
 } from "../generated/app-server";
 import {
   initialWorkspaceState,
+  shownError,
   workspaceReducer,
   type WorkspaceAction,
   type WorkspaceState,
@@ -481,12 +482,73 @@ describe("workspace event projection", () => {
     expect(list(back).status).toBe(thread.status);
     // What arrives after the connection is back counts again.
     expect(list(news(back, "running", 10)).status).toBe("running");
-    // With the connection the access is back; another error is still true.
-    for (const [code, left] of [["AUTH_REQUIRED", undefined], ["OTHER", "OTHER"]]) {
+    // That there was no access or no connection is over; another error is still true.
+    for (const [code, left] of [
+      ["AUTH_REQUIRED", undefined],
+      ["CONNECTION_LOST", undefined],
+      ["OTHER", "OTHER"],
+    ]) {
       const error = { code: code!, message: "" } as WorkspaceState["error"];
       expect(phase({ ...heard, error }, "starting").error?.code).toBe(code);
       expect(phase({ ...heard, error }, "ready").error?.code).toBe(left);
     }
+  });
+
+  it("says that a message may have arrived until dismissed or sent again", () => {
+    const unknown = { code: "RESULT_UNKNOWN", message: "", retryable: false };
+    const lost = { ...unknown, code: "CONNECTION_LOST" };
+    const said = (state: WorkspaceState) => shownError(state)?.code;
+    const after = (state: WorkspaceState, ...actions: WorkspaceAction[]) =>
+      actions.reduce(workspaceReducer, state);
+    const ready: WorkspaceAction = {
+      type: "runtime",
+      status: { ...initialWorkspaceState.runtime, phase: "ready" },
+    };
+    // Reconnecting starts an action, and what reads meanwhile fails.
+    const back = after(
+      { ...initialWorkspaceState, selectedThreadId: turn.threadId },
+      { type: "error", error: unknown, sentTo: turn.threadId },
+      { type: "error", error: null },
+      { type: "error", error: lost },
+      ready,
+    );
+    expect(said(back)).toBe("RESULT_UNKNOWN");
+
+    const again = {
+      type: "snapshot" as const,
+      snapshot: { turn, items: [], approvals: [] },
+      sent: true,
+    };
+    expect(said(after(back, again))).toBeUndefined();
+    // Closing another error that covers it is not closing this one.
+    const covered = after(back, { type: "error", error: lost }, { type: "error-dismiss" });
+    expect(said(covered)).toBe("RESULT_UNKNOWN");
+    const dismissed = after(covered, { type: "error-dismiss" });
+    expect(said(after(dismissed, { type: "error", error: null }, ready))).toBeUndefined();
+
+    // Another Session has nothing to do with it, and sending there settles nothing.
+    const elsewhere = after(back, { type: "select-thread", threadId: "thread-2" }, {
+      ...again,
+      snapshot: { ...again.snapshot, turn: { ...turn, threadId: "thread-2" } },
+    });
+    expect(said(elsewhere)).toBeUndefined();
+    expect(
+      said(after(elsewhere, { type: "select-thread", threadId: turn.threadId })),
+    ).toBe("RESULT_UNKNOWN");
+  });
+
+  it("does not say 'not sent' over a message that may have arrived", () => {
+    const say = (code: string) => ({ code, message: "", retryable: false });
+    const lost = [
+      { type: "error" as const, error: say("RESULT_UNKNOWN"), sentTo: turn.threadId },
+      { type: "error" as const, error: null },
+      // Another Session clicked while the service was away.
+      { type: "error" as const, error: say("NOT_CONNECTED") },
+      { type: "runtime" as const, status: { ...initialWorkspaceState.runtime, phase: "ready" as const } },
+    ].reduce<WorkspaceState>(workspaceReducer, { ...initialWorkspaceState, selectedThreadId: turn.threadId });
+    expect(shownError(lost)?.code).toBe("RESULT_UNKNOWN");
+    const closed = workspaceReducer(lost, { type: "error-dismiss" });
+    expect(shownError(closed)).toBeNull();
   });
 
   it("projects workflow state from the same durable event stream", () => {

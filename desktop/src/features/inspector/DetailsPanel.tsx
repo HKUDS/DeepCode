@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import type { Item } from "../../generated/app-server";
-import { itemStatusText, presentItem } from "../execution/itemPresentation";
+import { itemStatusText, itemSummary, presentItem } from "../execution/itemPresentation";
 import { pathInFolder, readableCommand } from "../thread/sessionFolder";
 import { InspectorEmpty } from "./InspectorEmpty";
 import styles from "./Inspector.module.css";
@@ -34,7 +34,7 @@ export function DetailsPanel({
             type="button"
             onClick={() => onSelectItem(item.id)}
           >
-            {readableCommand(item.summary, folder)}
+            {readableCommand(itemSummary(item), folder)}
           </button>
         ))}
       </div>
@@ -42,7 +42,7 @@ export function DetailsPanel({
   }
 
   const presentation = presentItem(selected, t);
-  const title = pathInFolder(readableCommand(selected.summary, folder), folder);
+  const title = pathInFolder(readableCommand(itemSummary(selected), folder), folder);
   return (
     <div className={styles.content}>
       <h2 className={styles.detailTitle}>{title}</h2>

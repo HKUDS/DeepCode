@@ -34,6 +34,8 @@ interface ProjectRowProps extends ProjectActions {
   project: Project | null;
   name: string;
   description: string;
+  /** Shown after its name when another project has the same one. */
+  folder?: string;
   active: boolean;
   expanded: boolean;
   /** The id of the list it folds. */
@@ -50,6 +52,7 @@ export function ProjectRow({
   project,
   name,
   description,
+  folder,
   active,
   expanded,
   controls,
@@ -112,6 +115,7 @@ export function ProjectRow({
       >
         <Icon size={16} />
         <strong>{name}</strong>{" "}
+        {folder ? <small className={styles.folder}>{folder}</small> : null}{" "}
         {missing ? (
           <small>{t("sidebar.project.missing", "Missing")}</small>
         ) : null}

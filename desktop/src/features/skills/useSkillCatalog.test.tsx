@@ -1,5 +1,5 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
 
 import type {
   MethodParams,
@@ -15,6 +15,8 @@ import type {
 import { useSkillCatalog } from "./useSkillCatalog";
 
 const projectId = "proj_skill_catalog_test";
+
+afterEach(cleanup);
 
 function skill(description: string): SkillInfo {
   return {
@@ -121,7 +123,7 @@ test("shares one catalog request across Desktop consumers", async () => {
 test("refreshes every consumer after skills.changed", async () => {
   const backend = new CatalogRuntime();
   const runtime = backend as unknown as ClientRuntime;
-  const view = render(
+  render(
     <>
       <Consumer runtime={runtime} label="composer" />
       <Consumer runtime={runtime} label="management" />
@@ -139,7 +141,23 @@ test("refreshes every consumer after skills.changed", async () => {
     method: "skills/list",
     params: { projectId, refresh: true },
   });
+});
 
+test("asks again for what changed while no view showed it, and only then", async () => {
+  const backend = new CatalogRuntime();
+  const runtime = backend as unknown as ClientRuntime;
+  const view = render(<Consumer runtime={runtime} label="composer" />);
+  await screen.findByText("composer:First description");
   view.unmount();
-  await waitFor(() => expect(backend.listeners.size).toBe(0));
+  const again = render(<Consumer runtime={runtime} label="composer" />);
+  expect(screen.getByText("composer:First description")).toBeTruthy();
+  again.unmount();
+  expect(backend.requests).toHaveLength(1);
+
+  // As when a plugin is added on its own page.
+  backend.current = catalog("Second description", "c");
+  backend.emitChanged();
+  render(<Consumer runtime={runtime} label="management" />);
+  expect(await screen.findByText("management:Second description")).toBeTruthy();
+  expect(backend.requests).toHaveLength(2);
 });

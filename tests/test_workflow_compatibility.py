@@ -6,10 +6,13 @@ from types import SimpleNamespace
 import pytest
 
 from core.application.workflow_adapter import (
+    BUNDLED_SERVERS,
     DefaultWorkflowRunner,
     WorkflowCallbacks,
     WorkflowExecutionRequest,
+    with_bundled_servers,
 )
+from core.compat import Agent
 from core.compat.runtime import DeepCodeRuntime, use_runtime
 from core.config import ConfigError, DeepCodeConfig
 from workflows import agent_orchestration_engine as engine
@@ -186,6 +189,24 @@ async def test_workflow_refuses_to_start_without_the_mcp_servers_it_uses(
 
 
 @pytest.mark.asyncio
+async def test_the_servers_that_ship_with_deepcode_start_in_any_folder(
+    tmp_path, monkeypatch
+) -> None:
+    # DeepCode may be started in a project with a ``tools`` package of its own.
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "__init__.py").touch()
+    monkeypatch.chdir(tmp_path)
+    with use_runtime(DeepCodeRuntime(with_bundled_servers(DeepCodeConfig()))):
+        async with Agent(
+            name="servers", instruction="", server_names=list(BUNDLED_SERVERS)
+        ) as agent:
+            tools = agent.tool_registry.tool_names
+
+    for server in BUNDLED_SERVERS:
+        assert any(tool.startswith(f"mcp_{server}_") for tool in tools), server
+
+
+@pytest.mark.asyncio
 async def test_a_paper_file_gets_past_the_preparation(
     tmp_path, monkeypatch, caplog
 ) -> None:
@@ -222,6 +243,22 @@ async def test_a_paper_file_gets_past_the_preparation(
             await DefaultWorkflowRunner().run(
                 request, WorkflowCallbacks(progress=progress, interact=interact)
             )
+
+
+@pytest.mark.parametrize(
+    ("result", "summary"),
+    [
+        ({"inner_status": "test_failed"}, "its tests did not pass"),
+        ({"inner_status": "unverified"}, "No tests were found"),
+        (
+            {"files_completed": 2, "unimplemented_files": ["a.py"]},
+            "Files written: 2, still missing: 1.",
+        ),
+    ],
+)
+def test_an_unfinished_run_says_why_in_one_line(result, summary) -> None:
+    said = engine._unfinished_summary(result)
+    assert summary in said and "\n" not in said
 
 
 def test_the_chat_plan_format_passes_plan_validation() -> None:

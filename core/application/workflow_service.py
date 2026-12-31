@@ -28,6 +28,7 @@ from core.application.execution_coordinator import (
     OrphanedExecution,
 )
 from core.application.execution_registry import ExecutionRegistry
+from core.application.execution_security_policy import ExecutionSecurityPolicy
 from core.application.llm_configuration_service import LLMConfigurationService
 from core.application.views import (
     artifact_view,
@@ -42,6 +43,7 @@ from core.application.workflow_adapter import (
     WorkflowExecutionRequest,
     WorkflowOutcome,
     WorkflowRunner,
+    with_bundled_servers,
 )
 from core.application.workspace_service import WorkspaceService
 from core.compat.runtime import DeepCodeRuntime, use_runtime
@@ -49,11 +51,12 @@ from core.config import load_config_for_workspace
 from core.domain.artifact import Artifact
 from core.domain.common import JsonObject, new_id, utc_now, validate_json_object
 from core.domain.event import DomainEvent
+from core.domain.execution_permission import ExecutionPermissionMode
 from core.domain.execution_profile import ExecutionProfile, ExecutionSelection
 from core.domain.item import Item, ItemKind, ItemStatus
 from core.domain.project import TrustState
 from core.domain.runtime_coordination import ResourceClaim
-from core.domain.thread import ThreadStatus
+from core.domain.thread import Thread, ThreadStatus
 from core.domain.turn import Turn, TurnExecutor, TurnStatus
 from core.domain.workflow import WorkflowRun, WorkflowStatus
 from core.persistence.coordination_repository import RuntimeCoordinationRepository
@@ -386,6 +389,11 @@ class WorkflowService:
             thread = threads.get(run.thread_id)
             if thread is None:
                 raise ThreadNotFoundError(f"thread not found: {run.thread_id}")
+            # Every other answer lets the run go on.
+            if clean_response.get("action") != "cancel" or clean_response.get(
+                "skipped"
+            ):
+                _refuse_read_only(thread)
             resumed_thread = thread.with_turn_status(ThreadStatus.RUNNING, now)
             threads.update(resumed_thread)
             item_id = interaction.get("itemId")
@@ -496,10 +504,10 @@ class WorkflowService:
             raise WorkflowNotFoundError(
                 f"workflow for Turn not found: {dispatch.turn_id}"
             )
-        workspace = self.workspaces.resolve(
-            run.thread_id,
-            require_trusted=True,
-        ).root
+        context = self.workspaces.resolve(run.thread_id, require_trusted=True)
+        # The access may have changed while the run waited for its turn.
+        _refuse_read_only(context.thread)
+        workspace = context.root
         self.registry.start(
             dispatch.turn_id,
             lambda: self._execute(
@@ -670,7 +678,7 @@ class WorkflowService:
         preflight = getattr(self.runner, "preflight", None)
         if preflight is not None:
             preflight(
-                load_config_for_workspace(context.root),
+                with_bundled_servers(load_config_for_workspace(context.root)),
                 source_type=clean_source_type,
                 options=clean_options,
                 workspace=context.root,
@@ -699,6 +707,7 @@ class WorkflowService:
                 )
             if thread.status is ThreadStatus.ARCHIVED:
                 raise ConflictError("cannot start a workflow in an archived thread")
+            _refuse_read_only(thread)
             selection = ExecutionSelection(
                 connection_id=thread.connection_id,
                 model_id=thread.model,
@@ -860,7 +869,7 @@ class WorkflowService:
                 checkpoint=run.checkpoint,
             )
             runtime = DeepCodeRuntime(
-                load_config_for_workspace(workspace),
+                with_bundled_servers(load_config_for_workspace(workspace)),
                 credential_store=self.llm_configuration.credentials,
                 phase_execution_profiles=_execution_profiles(run.input),
                 config_loader=lambda: load_config_for_workspace(workspace),
@@ -926,11 +935,15 @@ class WorkflowService:
             )
             raise
         except Exception as exc:  # noqa: BLE001 - durable failure boundary
+            # The user reads the message; what kind of error it was is logged.
+            logging.getLogger(__name__).warning(
+                "workflow run %s failed", run_id, exc_info=True
+            )
             self._finish(
                 run_id,
                 status=WorkflowStatus.FAILED,
                 error_code="WORKFLOW_EXECUTION_ERROR",
-                error_message=f"{type(exc).__name__}: {exc}",
+                error_message=str(exc) or type(exc).__name__,
                 checkpoint_patch={"resumable": True},
                 claim=claim,
             )
@@ -1595,7 +1608,8 @@ class WorkflowService:
                 ThreadStatus.RUNNING
                 if next_queued is not None
                 else ThreadStatus.FAILED
-                if status is WorkflowStatus.FAILED
+                # A reason of its own: DeepCode cut the run off.
+                if status is WorkflowStatus.FAILED or turn_stop_reason is not None
                 else ThreadStatus.IDLE,
                 now,
             )
@@ -1803,6 +1817,18 @@ def _execution_profiles(value: JsonObject) -> dict[str, ExecutionProfile]:
             )
         profiles[phase] = profile
     return profiles
+
+
+def _refuse_read_only(thread: Thread) -> None:
+    """A run never asks and does not follow the Session's access."""
+
+    access = ExecutionSecurityPolicy().resolve(thread)
+    if access.permission_mode is ExecutionPermissionMode.PLAN:
+        raise ConflictError(
+            "Paper2Code writes files and runs commands, which Read only does not "
+            "allow: choose another default access in Settings, or another access "
+            "for this Session."
+        )
 
 
 def _validate_input(

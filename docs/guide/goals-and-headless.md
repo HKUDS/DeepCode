@@ -224,9 +224,13 @@ deepcode automation enable AUTO_ID
 ```
 
 To pause future runs, use `deepcode automation disable AUTO_ID`. A task already
-running will keep going; open its Session if you want to stop it. Review the
-Project's permissions before unattended use, since tasks that need approval
-still require your response.
+running will keep going; open its Session if you want to stop it.
+
+A run has the access chosen in the Automation's Session, or the default access in
+your settings. With **Ask**, tasks that need approval still wait for your response.
+With **Read only** they are denied, and with **Full access** they run without asking.
+Automations you made in an earlier version follow this rule from their next run. To
+keep one asking, open its Session and choose **Ask** there.
 
 You can close Desktop, Web, and the TUI while an Automation is scheduled. Keep
 the computer awake and the background service running. Use

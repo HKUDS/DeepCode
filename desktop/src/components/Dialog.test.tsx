@@ -15,6 +15,7 @@ import { confirmAction } from "../platform/confirmAction";
 import { ConfirmHost } from "./ConfirmHost";
 import { Dialog, type DialogProps } from "./Dialog";
 import { __resetDialogsForTests } from "./dialogStack";
+import { Menu } from "./Menu";
 
 initI18n();
 
@@ -139,6 +140,38 @@ describe("Dialog", () => {
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it("gives focus back to the menu's button when a menu entry opened it", () => {
+    function Asking() {
+      const root = useRef<HTMLDivElement | null>(null);
+      const button = useRef<HTMLButtonElement | null>(null);
+      const [open, setOpen] = useState<"menu" | "question" | null>("menu");
+      return (
+        <div ref={root}>
+          <button ref={button} type="button">
+            More
+          </button>
+          {open === "menu" ? (
+            <Menu label="Menu" button={button} within={root} onClose={vi.fn()}>
+              <button type="button" role="menuitem" onClick={() => setOpen("question")}>
+                Ask
+              </button>
+            </Menu>
+          ) : null}
+          {open === "question" ? (
+            <Dialog label="Question" onClose={() => setOpen(null)}>
+              <button type="button">Yes</button>
+            </Dialog>
+          ) : null}
+        </div>
+      );
+    }
+    render(<Asking />);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Ask" }));
+    expect(document.activeElement?.textContent).toBe("Yes");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "More" }));
   });
 
   it("ignores Escape while busy and while an IME is composing", () => {

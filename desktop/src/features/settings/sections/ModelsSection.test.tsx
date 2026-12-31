@@ -505,6 +505,41 @@ test("clearing the environment variable lets a key be typed at once", async () =
   expect(field("API key").placeholder).toBe("Paste API key");
 });
 
+test("a key is called saved, or not needed, only where that is so", async () => {
+  const service = new Service([
+    connection("kept"),
+    connection("tries", { credentialSource: "not_required" }),
+    connection("lacks", { credentialSource: "missing", configured: false }),
+    connection("open", { auth: "none", credentialSource: "not_required" }),
+  ]);
+  show(service);
+  expect((await row("kept")).getByText(/^Key saved/)).toBeTruthy();
+  expect((await row("tries")).getByText(/^No key ·/)).toBeTruthy();
+  expect((await row("lacks")).getByText(/^No key ·/)).toBeTruthy();
+  expect((await row("open")).getByText(/^No key needed/)).toBeTruthy();
+
+  for (const [name, saved] of [["kept", true], ["tries", false]] as const) {
+    await edit(name);
+    expect(field("API key").placeholder).toBe(
+      saved ? "Leave blank to keep the saved key" : "Paste API key",
+    );
+    expect(screen.queryByLabelText("Remove saved API key") !== null).toBe(saved);
+    press("Cancel");
+    await waitFor(() => expect(editor()).toBeNull());
+  }
+});
+
+test("a token limit that is no whole number says what is wrong", async () => {
+  show(new Service([connection("lab")]));
+  await row("lab");
+  expect(screen.queryByRole("alert")).toBeNull();
+  type(/^Max output tokens/, "12.5");
+  expect(screen.getByRole("alert").textContent).toBe("Enter a whole number above 0.");
+  expect(button("Save defaults").disabled).toBe(true);
+  type(/^Max output tokens/, "4096");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("a refused save says so beside the button, in its own editor only", async () => {
   const service = new Service([connection("lab"), connection("other")]);
   service.answers["provider/upsert"] = () => {
@@ -554,6 +589,31 @@ test("a removed default connection is named, not replaced by another", async () 
   (await row("work")).getByTitle("Remove connection").click();
   await waitFor(() => expect(asked).toHaveLength(2));
   expect(asked[1]).not.toContain("New Sessions");
+});
+
+test("a removed default named like a template is not shown as working", async () => {
+  const service = new Service([connection("custom")]);
+  answer = true;
+  // The service goes on listing the template of that name.
+  service.answers["provider/remove"] = () => {
+    service.connections = [
+      connection("custom", { configured: false, explicit: false, credentialSource: "missing" }),
+    ];
+    delete service.answers["provider/remove"];
+    return service.runtime.request("provider/list", {});
+  };
+  show(service, { user: { defaults: { connection: "custom", model: "m", maxTokens: 8192 } } });
+  await row("custom");
+  await waitFor(() => expect(button("Save and verify model").disabled).toBe(false));
+  press("Save and verify model");
+  await screen.findByText(/^Model request verified/);
+  (await row("custom")).getByTitle("Remove connection").click();
+  const select = (await screen.findByLabelText("Provider connection")) as HTMLSelectElement;
+  await waitFor(() =>
+    expect(select.selectedOptions[0].textContent).toBe("custom · credential needed"),
+  );
+  expect(button("Save and verify model").disabled).toBe(true);
+  expect(screen.queryByText(/^Model request verified/)).toBeNull();
 });
 
 test("user settings show and save their own values, not the project's", async () => {

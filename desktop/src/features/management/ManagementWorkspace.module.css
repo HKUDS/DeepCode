@@ -651,6 +651,10 @@
   line-height: 1.4;
 }
 
+.formGrid label > small[role="alert"] {
+  color: var(--danger);
+}
+
 .formGrid input,
 .formGrid select,
 .formGrid textarea {
@@ -688,6 +692,10 @@
 .formGrid textarea:focus {
   border-color: var(--signal);
   box-shadow: 0 0 0 2px var(--signal-soft);
+}
+
+.formGrid input[aria-invalid="true"] {
+  border-color: var(--danger);
 }
 
 .wideField {
@@ -914,7 +922,8 @@
   color: var(--danger);
 }
 
-.advancedSettings + .errorBanner {
+.advancedSettings + .errorBanner,
+.advancedSettings + div > .errorBanner {
   margin-top: 14px;
 }
 

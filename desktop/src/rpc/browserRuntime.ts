@@ -18,6 +18,8 @@ const RPC_PROTOCOL = "deepcode.rpc";
 const SESSION_PROTOCOL = "deepcode.session.";
 // Origin-scoped storage: unlike a cookie, it never reaches other local ports.
 const SESSION_KEY = "deepcode.web.session.v1";
+// What Paper2Code reads; the desktop app's chooser lists the same.
+const PAPER_FILES = [".pdf", ".md", ".markdown", ".txt", ".docx", ".html", ".htm"];
 
 function storedSession(): string | null {
   try {
@@ -130,6 +132,12 @@ export class BrowserRuntime implements ClientRuntime {
       credentials: "omit",
       cache: "no-store",
       signal: AbortSignal.timeout(15000),
+    }).catch(() => {
+      throw new BrowserRuntimeError(
+        "CONNECTION_LOST",
+        "Connection lost; the service may still be running",
+        true,
+      );
     });
     if (!response.ok) {
       if (response.status === 401)
@@ -435,12 +443,16 @@ export class BrowserRuntime implements ClientRuntime {
     const values = original as Record<string, unknown>;
     if (typeof values.projectId === "string" && this.projects.size < 500)
       this.projects.add(values.projectId);
+    const read = policy?.readMethods.includes(method);
     const safe =
-      policy?.readMethods.includes(method) ||
+      read ||
       (key &&
         typeof values[key] === "string" &&
         (values[key] as string).trim().length > 0);
+    // It went out at least once, and what came of it is not known.
+    let sent = false;
     for (let attempt = 0; ; attempt++) {
+      let sending = false;
       try {
         if (this.state.phase !== "ready") {
           if (!safe)
@@ -463,27 +475,31 @@ export class BrowserRuntime implements ClientRuntime {
               "The reconnected service no longer advertises safe retry for this operation. Inspect its state before trying again.",
             );
         }
+        sending = true;
         return await this.send(method, original);
       } catch (error) {
+        const code = error instanceof BrowserRuntimeError ? error.code : null;
         // A timed-out response closes the socket too: either way the
         // request may or may not have been applied.
-        const lost =
-          error instanceof BrowserRuntimeError &&
-          (error.code === "CONNECTION_LOST" || error.code === "RESPONSE_TIMEOUT");
-        const pending =
-          error instanceof BrowserRuntimeError &&
-          error.code === "INPUT_DELIVERY_PENDING";
-        if (lost && !safe)
+        const lost = code === "CONNECTION_LOST" || code === "RESPONSE_TIMEOUT";
+        const pending = code === "INPUT_DELIVERY_PENDING";
+        if (sending && (lost || pending)) sent = true;
+        if (safe && sent && (lost || pending) && attempt < 2) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, 250 * (attempt + 1)),
+          );
+          continue;
+        }
+        const answered =
+          sending && !lost && code !== "NOT_CONNECTED" && code !== "CLIENT_BUSY";
+        if (sent && !read && !answered)
           throw new BrowserRuntimeError(
             "RESULT_UNKNOWN",
             `${method} may have been applied. Reconnect and inspect its state before trying again.`,
             false,
             { method },
           );
-        if (!safe || (!lost && !pending) || attempt >= 2) throw error;
-        await new Promise((resolve) =>
-          setTimeout(resolve, 250 * (attempt + 1)),
-        );
+        throw error;
       }
     }
   }
@@ -526,11 +542,15 @@ export class BrowserRuntime implements ClientRuntime {
     return this.options.chooseDirectory();
   }
 
-  private chooseFiles(multiple: boolean): Promise<File[]> {
+  private chooseFiles(
+    multiple: boolean,
+    accept: readonly string[],
+  ): Promise<File[]> {
     return new Promise((resolve) => {
       const input = document.createElement("input");
       input.type = "file";
       input.multiple = multiple;
+      input.accept = accept.join();
       input.onchange = () => {
         resolve(Array.from(input.files ?? []));
         input.remove();
@@ -552,13 +572,22 @@ export class BrowserRuntime implements ClientRuntime {
     threadId: string | undefined,
     multiple: boolean,
     onUpload?: (names: string[]) => void,
+    accept: readonly string[] = [],
   ): Promise<string[]> {
     if (!threadId)
       throw new BrowserRuntimeError(
         "NO_THREAD",
         "Select a trusted workspace before uploading files",
       );
-    const files = await this.chooseFiles(multiple);
+    const files = await this.chooseFiles(multiple, accept);
+    // The chooser itself may let the user pick any file all the same.
+    const accepted = ({ name }: File) =>
+      accept.some((ending) => name.toLowerCase().endsWith(ending));
+    if (accept.length && !files.every(accepted))
+      throw new BrowserRuntimeError(
+        "UNSUPPORTED_FILE",
+        "Choose a PDF, Markdown, DOCX, HTML or text file",
+      );
     onUpload?.(files.map((file) => file.name));
     return this.uploadFiles(threadId, files);
   }
@@ -597,7 +626,9 @@ export class BrowserRuntime implements ClientRuntime {
     return this.upload(threadId, true, onUpload);
   }
   async pickFile(threadId?: string): Promise<string | null> {
-    return (await this.upload(threadId, false))[0] ?? null;
+    return (
+      (await this.upload(threadId, false, undefined, PAPER_FILES))[0] ?? null
+    );
   }
   async downloadFile(threadId: string, path: string): Promise<void> {
     const response = await this.http(

@@ -85,6 +85,9 @@ export interface WorkspaceState {
   sent: number;
   busy: boolean;
   error: BridgeError | null;
+  /** By Session, of a message that may have arrived: said there until it is
+   * dismissed or one is sent again, whatever is done and goes wrong meanwhile. */
+  unsettled: Partial<Record<string, BridgeError>>;
   logs: string[];
 }
 
@@ -124,7 +127,9 @@ export type WorkspaceAction =
   | { type: "live-stale" }
   | { type: "select-item"; itemId: string | null }
   | { type: "busy"; busy: boolean }
-  | { type: "error"; error: BridgeError | null }
+  /** ``sentTo`` is the Session, when it is about a message. */
+  | { type: "error"; error: BridgeError | null; sentTo?: string }
+  | { type: "error-dismiss" }
   | { type: "log"; message: string };
 
 export const initialRuntimeStatus: SidecarStatus = {
@@ -165,6 +170,7 @@ export const initialWorkspaceState: WorkspaceState = {
   sent: 0,
   busy: false,
   error: null,
+  unsettled: {},
   logs: [],
 };
 
@@ -523,6 +529,15 @@ function preserveEventVersion<T extends { id: string }>(
   return upsert(current, incoming);
 }
 
+/** What the notice says in the Session shown. */
+export function shownError(state: WorkspaceState): BridgeError | null {
+  const unsettled = state.unsettled[state.selectedThreadId ?? ""];
+  // "The request was not sent" would be read as said of that message.
+  return state.error && !(unsettled && state.error.code === "NOT_CONNECTED")
+    ? state.error
+    : (unsettled ?? null);
+}
+
 /** The Session an answer is about. */
 function answeredThread(action: WorkspaceAction): string | null {
   switch (action.type) {
@@ -555,9 +570,10 @@ export function workspaceReducer(
         runtime: action.status,
         // What was heard before a gap is no newer than the list read after it.
         entitySequences: action.status.phase === "ready" ? state.entitySequences : {},
-        // Connected again, so there is access again.
+        // Connected again, so there is access again and nothing is lost.
         error:
-          action.status.phase === "ready" && state.error?.code === "AUTH_REQUIRED"
+          action.status.phase === "ready" &&
+          ["AUTH_REQUIRED", "CONNECTION_LOST"].includes(state.error?.code ?? "")
             ? null
             : state.error,
       };
@@ -711,6 +727,9 @@ export function workspaceReducer(
       return {
         ...state,
         sent: action.sent ? state.sent + 1 : state.sent,
+        unsettled: action.sent
+          ? { ...state.unsettled, [action.snapshot.turn.threadId]: undefined }
+          : state.unsettled,
         turns: preserveEventVersion(
           state,
           "turn",
@@ -795,7 +814,26 @@ export function workspaceReducer(
     case "busy":
       return { ...state, busy: action.busy };
     case "error":
-      return { ...state, error: action.error };
+      return {
+        ...state,
+        error: action.error,
+        unsettled:
+          action.sentTo && action.error?.code === "RESULT_UNKNOWN"
+            ? { ...state.unsettled, [action.sentTo]: action.error }
+            : state.unsettled,
+      };
+    case "error-dismiss": {
+      const here = state.selectedThreadId ?? "";
+      // Another error stood before it: that one goes, and this one is read next.
+      const covered = state.error && shownError(state) !== state.unsettled[here];
+      return {
+        ...state,
+        error: null,
+        unsettled: covered
+          ? state.unsettled
+          : { ...state.unsettled, [here]: undefined },
+      };
+    }
     case "log":
       return { ...state, logs: [...state.logs.slice(-99), action.message] };
   }

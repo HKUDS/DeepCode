@@ -520,6 +520,10 @@ describe("AutomationsPage", () => {
       await screen.findByRole("button", { name: "It needs you, go to its Session" }),
     );
     expect(onOpenThread).toHaveBeenCalledWith(goalThread().id);
+    // The service would only skip another run, without a word on this page.
+    const runNow = screen.getByRole<HTMLButtonElement>("button", { name: "Run now" });
+    expect(runNow.disabled).toBe(true);
+    expect(runNow.title).toBe("The run before it is not finished");
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(runtime.count("automation/remove")).toBe(1));
     expect(vi.mocked(window.confirm).mock.calls[0][0]).toContain(

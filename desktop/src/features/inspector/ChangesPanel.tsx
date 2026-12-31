@@ -3,10 +3,13 @@ import { useTranslation } from "react-i18next";
 
 import type { FileDiff, Thread } from "../../generated/app-server";
 import { confirmAction } from "../../platform/confirmAction";
-import { fileName } from "../execution/contextFiles";
+import { fileName, normalizedPath } from "../execution/contextFiles";
 import type { CodeWorkbenchController } from "../workbench/useCodeWorkbench";
 import { InspectorEmpty } from "./InspectorEmpty";
 import styles from "./Inspector.module.css";
+
+/** As many changed files as the service lists. */
+const LISTED = 500;
 
 interface ChangesPanelProps {
   thread: Thread | null;
@@ -25,16 +28,26 @@ export function ChangesPanel({
 }: ChangesPanelProps) {
   const { t } = useTranslation();
   const cleanWorktree = async () => {
-    const dirty = Boolean(workbench.git?.entries.length);
+    if (!thread) return;
+    // What could not be read may hold changes as well.
+    const dirty = !workbench.git || workbench.git.entries.length > 0;
+    const branch = `deepcode/${thread.id}`;
     if (
-      dirty &&
       !(await confirmAction(
-        t(
-          "inspector.changes.cleanConfirm",
-          "This worktree has uncommitted changes. Permanently remove it and discard them?",
-        ),
+        dirty
+          ? t(
+              "inspector.changes.cleanConfirm",
+              "Remove this worktree and permanently discard its uncommitted changes? Commits made in it stay on the branch {{branch}} and are not in the project until you merge them. Everything else in its folder is deleted, also files that Git ignores.",
+              { branch },
+            )
+          : t(
+              "inspector.changes.removeConfirm",
+              "Remove this worktree? Commits made in it stay on the branch {{branch}} and are not in the project until you merge them. Everything else in its folder is deleted, also files that Git ignores.",
+              { branch },
+            ),
         {
           confirmLabel: t("inspector.changes.removeWorktree", "Remove worktree"),
+          destructive: true,
         },
       ))
     ) {
@@ -53,10 +66,11 @@ export function ChangesPanel({
         t(
           "inspector.changes.discardConfirm",
           "Discard every staged and unstaged change to {{path}}? This cannot be undone.",
-          { path },
+          { path: renamed(file.originalPath, path) },
         ),
         {
           confirmLabel: t("inspector.changes.discardChanges", "Discard changes"),
+          destructive: true,
         },
       ))
     ) {
@@ -73,10 +87,12 @@ export function ChangesPanel({
       <div className={styles.heading}>
         <GitBranch size={14} aria-hidden="true" />
         <strong title={workbench.git?.branch ?? undefined}>
-          {workbench.git?.branch ??
-            (workbench.loading
+          {workbench.git
+            ? (workbench.git.branch ??
+              t("inspector.changes.noBranch", "No Git branch"))
+            : workbench.loading
               ? t("inspector.changes.loading", "Reading the changes…")
-              : t("inspector.changes.noBranch", "No Git branch"))}
+              : t("inspector.changes.unreadable", "Changes cannot be shown")}
         </strong>
         {workbench.diffs.length ? (
           <span className={styles.lines}>
@@ -108,23 +124,46 @@ export function ChangesPanel({
       ) : workbench.diffs.length ? (
         <div className={styles.diffList}>
           {workbench.diffs.map((file) => (
-            <div key={file.path} className={styles.fileDiff}>
+            // A file taken out of Git but kept is listed twice: deleted, and new.
+            <div key={`${file.status} ${file.path}`} className={styles.fileDiff}>
               <details open={opensAtOnce(file, workbench.diffs.length)}>
-                <summary title={file.path}>
+                <summary title={renamed(file.originalPath, file.path)}>
                   <ChevronRight size={14} aria-hidden="true" />
-                  <strong data-status={file.status}>{fileName(file.path)}</strong>
-                  <small>{file.path.split("/").slice(0, -1).join("/")}</small>
+                  <strong data-status={file.status}>
+                    {renamed(
+                      file.originalPath && fileName(file.originalPath),
+                      fileName(file.path),
+                    )}
+                  </strong>
+                  <small>
+                    {renamed(
+                      file.originalPath && folderOf(file.originalPath),
+                      folderOf(file.path),
+                    )}
+                  </small>
                   <span className={styles.lines}>
-                    {file.binary ? null : (
+                    {file.additions + file.deletions ? (
                       <>
                         <b>+{file.additions}</b> <i>−{file.deletions}</i>
                       </>
-                    )}
+                    ) : null}
                   </span>
                 </summary>
-                {file.binary ? (
+                {!file.hunks.length ? (
                   <p className={styles.binaryNotice}>
-                    {t("inspector.changes.binary", "Binary file changed")}
+                    {isRepository(file)
+                      ? t(
+                          "inspector.changes.repository",
+                          "A Git repository of its own. What changed in it is not shown here.",
+                        )
+                      : file.binary
+                        ? t(
+                            "inspector.changes.binary",
+                            "Binary or very large file, its content is not shown",
+                          )
+                        : file.additions + file.deletions
+                          ? t("inspector.changes.tooLong", "Too much to show here.")
+                          : t("inspector.changes.sameLines", "No line changed.")}
                   </p>
                 ) : (
                   <div className={styles.diffLines}>
@@ -160,25 +199,38 @@ export function ChangesPanel({
               <div className={styles.fileActions}>
                 <button
                   type="button"
-                  disabled={file.binary || file.status === "deleted"}
+                  disabled={
+                    file.binary || file.status === "deleted" || isRepository(file)
+                  }
                   onClick={() => onOpenFile(file.path)}
                   aria-label={t("inspector.changes.openInEditor", "Open in editor")}
                   title={t("inspector.changes.openInEditor", "Open in editor")}
                 >
                   <SquarePen size={14} />
                 </button>
-                <button
-                  type="button"
-                  disabled={!trusted || hasActiveTurn || workbench.loading}
-                  onClick={() => void discardFile(file.path, file.revision)}
-                  aria-label={t("inspector.changes.discardFile", "Discard file")}
-                  title={t("inspector.changes.discardFile", "Discard file")}
-                >
-                  <Undo2 size={14} />
-                </button>
+                {isRepository(file) ? null : (
+                  <button
+                    type="button"
+                    disabled={!trusted || hasActiveTurn || workbench.loading}
+                    onClick={() => void discardFile(file.path, file.revision)}
+                    aria-label={t("inspector.changes.discardFile", "Discard file")}
+                    title={t("inspector.changes.discardFile", "Discard file")}
+                  >
+                    <Undo2 size={14} />
+                  </button>
+                )}
               </div>
             </div>
           ))}
+          {workbench.diffs.length >= LISTED ? (
+            <p className={styles.note}>
+              {t(
+                "inspector.changes.truncated",
+                "Only the first {{count}} changed files are listed.",
+                { count: LISTED },
+              )}
+            </p>
+          ) : null}
         </div>
       ) : workbench.loading ? null : (
         <InspectorEmpty
@@ -219,6 +271,20 @@ export function ChangesPanel({
       ) : null}
     </div>
   );
+}
+
+function folderOf(path: string): string {
+  return normalizedPath(path).split("/").slice(0, -1).join("/");
+}
+
+/** "old → new", or the one name there is. */
+function renamed(from: string | null, to: string): string {
+  return from === null || from === to ? to : `${from || "."} → ${to || "."}`;
+}
+
+/** Git lists a new folder only where it is a repository, and does not look into it. */
+function isRepository(file: FileDiff): boolean {
+  return file.path.endsWith("/");
 }
 
 /** A handful of small changes is read at once; more is a list to pick from. */

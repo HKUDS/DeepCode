@@ -1,10 +1,12 @@
 import { ChevronLeft, ChevronRight, FileText, Folder, Search } from "lucide-react";
 import { Fragment, lazy, Suspense, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { useDarkMode } from "../../app/useDarkMode";
 import { confirmDiscard } from "../../app/useUnsavedEdits";
 import type { FileEntry } from "../../generated/app-server";
+import { commandHeld } from "../../platform/commandKey";
 import type { ClientRuntime } from "../../rpc/contracts";
 import { useFileMatches } from "../execution/promptSuggestions";
 import type { CodeWorkbenchController } from "../workbench/useCodeWorkbench";
@@ -19,8 +21,10 @@ interface FilesPanelProps {
   trusted: boolean;
   hasActiveTurn: boolean;
   workbench: CodeWorkbenchController;
-  onOpenFile(path: string): Promise<void>;
-  onDownload?: (path: string) => Promise<void>;
+  /** Rises with each file opened from the conversation. */
+  linked: number;
+  /** Whether the file is the one shown now. */
+  onOpenFile(path: string): Promise<boolean>;
 }
 
 export function FilesPanel({
@@ -29,27 +33,47 @@ export function FilesPanel({
   trusted,
   hasActiveTurn,
   workbench,
+  linked,
   onOpenFile,
-  onDownload,
 }: FilesPanelProps) {
   const { t } = useTranslation();
-  const [downloadError, setDownloadError] = useState<string | null>(null);
   const darkMode = useDarkMode();
   const dirty = Boolean(
     workbench.file && workbench.draft !== workbench.file.content,
   );
+  const canSave =
+    trusted &&
+    !hasActiveTurn &&
+    !workbench.file?.truncated &&
+    dirty &&
+    !workbench.busy;
 
   const [query, setQuery] = useState("");
-  const [browsing, setBrowsing] = useState(false);
-  const matches = useFileMatches(runtime, threadId, query.trim() || null);
+  // The list stands before the open file until one is opened: here, or from
+  // the conversation, which raises `linked`.
+  const [listedAt, setListedAt] = useState<number | null>(null);
+  const browsing = listedAt === linked;
+  const matches = useFileMatches(runtime, threadId, query.trim() || null)?.filter(
+    (entry) => entry.kind === "file",
+  );
 
   const open = async (path: string) => {
-    await onOpenFile(path);
-    setBrowsing(false);
+    if (await onOpenFile(path)) setListedAt(null);
   };
+  const truncatedNotice = (depth: number) => (
+    <p className={styles.treeNotice} style={{ paddingLeft: `${depth * 14}px` }}>
+      {t(
+        "inspector.files.truncated",
+        "File list limited to the first 750 entries.",
+      )}
+    </p>
+  );
   const rows = (entries: FileEntry[], depth: number): ReactNode =>
     entries.map((entry) => {
-      const folder = workbench.folders[entry.path];
+      // One may be named "constructor".
+      const folder = Object.hasOwn(workbench.folders, entry.path)
+        ? workbench.folders[entry.path]
+        : undefined;
       return (
         <Fragment key={entry.path}>
           <button
@@ -76,7 +100,8 @@ export function FilesPanel({
             )}
             <strong>{entry.name}</strong>
           </button>
-          {folder ? rows(folder, depth + 1) : null}
+          {folder ? rows(folder.entries, depth + 1) : null}
+          {folder?.truncated ? truncatedNotice(depth + 1) : null}
         </Fragment>
       );
     });
@@ -103,35 +128,39 @@ export function FilesPanel({
           aria-label={t("inspector.files.label", "Workspace files")}
         >
           {query.trim()
-            ? matches
-                .filter((entry) => entry.kind === "file")
-                .map((entry) => (
-                  <button key={entry.path} type="button" onClick={() => void open(entry.path)}>
-                    <FileText size={14} aria-hidden="true" />
-                    <strong>{entry.name}</strong>
-                    <small>{entry.path.split("/").slice(0, -1).join("/")}</small>
-                  </button>
-                ))
+            ? matches?.map((entry) => (
+                <button key={entry.path} type="button" onClick={() => void open(entry.path)}>
+                  <FileText size={14} aria-hidden="true" />
+                  <strong>{entry.name}</strong>
+                  <small>{entry.path.split("/").slice(0, -1).join("/")}</small>
+                </button>
+              ))
             : rows(workbench.entries, 0)}
-          {workbench.entriesTruncated && !query.trim() ? (
-            <p className={styles.treeNotice}>
-              {t(
-                "inspector.files.truncated",
-                "File list limited to the first 750 entries.",
-              )}
+          {matches?.length === 0 ? (
+            <p className={styles.treeNotice} role="status">
+              {t("inspector.files.noMatch", "No matching file.")}
             </p>
           ) : null}
+          {workbench.entriesTruncated && !query.trim() ? truncatedNotice(0) : null}
         </div>
       </div>
     );
   }
 
   return (
-      <div className={styles.fileEditor}>
+      <div
+        className={styles.fileEditor}
+        onKeyDown={(event) => {
+          if (!commandHeld(event) || event.key.toLowerCase() !== "s") return;
+          // Or the browser saves the page.
+          event.preventDefault();
+          if (canSave) void workbench.saveFile();
+        }}
+      >
         <header>
           <button
           type="button"
-          onClick={() => setBrowsing(true)}
+          onClick={() => setListedAt(linked)}
           aria-label={t("inspector.files.back", "All files")}
           title={t("inspector.files.back", "All files")}
         >
@@ -139,10 +168,14 @@ export function FilesPanel({
         </button>
         <span title={workbench.file.path}>{workbench.file.path}</span>
           <div>
-            {onDownload && <button type="button" onClick={() => {
-              setDownloadError(null);
-              void onDownload(workbench.file!.path).catch((error) => setDownloadError(error instanceof Error ? error.message : String(error)));
-            }}>{t("inspector.files.download", "Download")}</button>}
+            {workbench.downloadFile ? (
+              <button
+                type="button"
+                onClick={() => void workbench.downloadFile?.(workbench.file!.path)}
+              >
+                {t("inspector.files.download", "Download")}
+              </button>
+            ) : null}
             {workbench.file.truncated ? (
               <small>
                 {t("inspector.files.truncatedReadOnly", "Truncated · read-only")}
@@ -153,13 +186,7 @@ export function FilesPanel({
             <button
               type="button"
               onClick={() => void workbench.saveFile()}
-              disabled={
-                !trusted ||
-                hasActiveTurn ||
-                workbench.file.truncated ||
-                !dirty ||
-                workbench.loading
-              }
+              disabled={!canSave}
             >
               {t("inspector.files.save", "Save")}
             </button>
@@ -167,7 +194,6 @@ export function FilesPanel({
         </header>
         {/* Always there: the editor is the grid's third row. */}
         <div>
-          {downloadError && <p role="alert">{downloadError}</p>}
           {workbench.conflict ? (
             <div className={styles.conflict} role="alert">
               <span>
@@ -178,14 +204,14 @@ export function FilesPanel({
               </span>
               <button
                 type="button"
-                disabled={workbench.loading}
+                disabled={workbench.busy !== null}
                 onClick={() => void reload(workbench.file!.path)}
               >
                 {t("inspector.files.reload", "Reload")}
               </button>
               <button
                 type="button"
-                disabled={!trusted || hasActiveTurn || workbench.loading}
+                disabled={!trusted || hasActiveTurn || workbench.busy !== null}
                 onClick={() => void workbench.saveFile(true)}
               >
                 {t("inspector.files.overwrite", "Overwrite")}
@@ -201,15 +227,24 @@ export function FilesPanel({
           }
         >
           <LocalMonacoEditor
+            // One for each file, or undo brings back the text of the last one.
+            key={workbench.file.path}
             height="100%"
             language={languageFor(workbench.file.path)}
             value={workbench.draft}
-            onChange={(value) => workbench.setDraft(value ?? "")}
+            // Rendered at once, so Cmd+S right after a key saves its letter too.
+            onChange={(value) =>
+              flushSync(() => workbench.setDraft(value ?? ""))
+            }
             theme={darkMode ? "vs-dark" : "vs-light"}
             options={{
               minimap: { enabled: false },
+              // A file on its way replaces what is typed until it is there.
               readOnly:
-                !trusted || hasActiveTurn || workbench.file.truncated,
+                !trusted ||
+                hasActiveTurn ||
+                workbench.file.truncated ||
+                workbench.busy === "opening",
               fontSize: 12,
               lineHeight: 20,
               renderLineHighlight: "line",

@@ -4,6 +4,12 @@
   padding: 6px 24px 18px;
 }
 
+/* Above the picture, like the rest of the page (App.module.css). */
+:global([data-backdrop]) .region {
+  position: relative;
+  z-index: 1;
+}
+
 .composer,
 .console {
   display: grid;
@@ -196,6 +202,12 @@
 .note[role="alert"] {
   margin: 0 auto 8px;
   color: var(--danger);
+}
+
+/* Like the red in the conversation (ThreadConversation). */
+:global([data-backdrop]) .note[role="alert"] {
+  border-radius: var(--radius-xs);
+  background: var(--surface-canvas);
 }
 
 .consoleHead strong {

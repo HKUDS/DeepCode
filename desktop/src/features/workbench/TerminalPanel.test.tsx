@@ -363,6 +363,21 @@ describe("TerminalPanel recovery", () => {
     expect(test.request).not.toHaveBeenCalledWith("terminal/create", expect.anything());
   });
 
+  it("says in the start view why no terminal could be started", async () => {
+    const test = harness(false);
+    const answer = test.request.getMockImplementation()!;
+    test.request.mockImplementation(async (method, params) => {
+      if (method === "terminal/create") throw new Error("too many terminals");
+      return answer(method, params);
+    });
+    render(<TerminalPanel {...test.props} />);
+    const start = screen.getByRole("button", { name: "Start terminal" });
+    await waitFor(() => expect(start).toHaveProperty("disabled", false));
+    fireEvent.click(start);
+    const problem = await screen.findByText("too many terminals");
+    expect(start.parentElement!.contains(problem)).toBe(true);
+  });
+
   it("joins the terminal that another window started", async () => {
     const test = harness();
     test.backend.exists = false;

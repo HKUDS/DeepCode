@@ -79,7 +79,6 @@ from core.application.views import (
 from core.domain.approval import Approval, ApprovalStatus
 from core.domain.common import utc_now
 from core.domain.event import DomainEvent
-from core.domain.execution_permission import ExecutionPermissionMode
 from core.domain.execution_profile import ExecutionProfile, ExecutionSelection
 from core.domain.execution_security import (
     ExecutionSecurityProfile,
@@ -370,7 +369,6 @@ class TurnService:
         expected_goal_id: str | None = None,
         execution_class: ExecutionClass | None = None,
         execution_security_profile: ExecutionSecurityProfile | None = None,
-        execution_permission_mode: ExecutionPermissionMode | None = None,
     ) -> TurnSnapshot:
         with self._goal_submission(thread_id) as association:
             self._require_goal_association(association, expected_goal_id)
@@ -390,7 +388,6 @@ class TurnService:
                 input_delivery=TurnInputDelivery.CURRENT_TURN,
                 execution_class=(execution_class or _execution_class_for(input_source)),
                 execution_security_profile_override=execution_security_profile,
-                execution_permission_mode_override=execution_permission_mode,
                 goal_id=association.goal_id if association is not None else None,
                 goal_turn_settlement_ids=(
                     association.turn_settlement_ids
@@ -417,7 +414,6 @@ class TurnService:
         expected_goal_id: str | None = None,
         execution_class: ExecutionClass | None = None,
         execution_security_profile: ExecutionSecurityProfile | None = None,
-        execution_permission_mode: ExecutionPermissionMode | None = None,
     ) -> TurnSubmissionResult[ParticipantResultT]:
         """Start a Turn and atomically persist one owner-provided sidecar.
 
@@ -445,7 +441,6 @@ class TurnService:
                 input_delivery=TurnInputDelivery.CURRENT_TURN,
                 execution_class=(execution_class or _execution_class_for(input_source)),
                 execution_security_profile_override=execution_security_profile,
-                execution_permission_mode_override=execution_permission_mode,
                 goal_id=association.goal_id if association is not None else None,
                 goal_turn_settlement_ids=(
                     association.turn_settlement_ids
@@ -517,7 +512,6 @@ class TurnService:
         event_observer: Callable[[Event], None] | None,
         execution_profile_override: ExecutionProfile | None = None,
         execution_security_profile_override: ExecutionSecurityProfile | None = None,
-        execution_permission_mode_override: ExecutionPermissionMode | None = None,
         goal_id: str | None = None,
         goal_turn_settlement_ids: frozenset[str] = frozenset(),
         input_message_id: str | None = None,
@@ -560,7 +554,6 @@ class TurnService:
                 delivery=input_delivery,
                 execution_class=execution_class,
                 security_override=execution_security_profile_override,
-                permission_override=execution_permission_mode_override,
             )
             if input_message_id is not None
             else None
@@ -715,7 +708,7 @@ class TurnService:
             execution_security_profile = self.execution_security_policy.resolve(
                 thread,
                 explicit_profile=execution_security_profile_override,
-                explicit_permission_mode=execution_permission_mode_override,
+                execution_class=execution_class,
                 goal_turns=goal_turns,
             )
             execution_permission_mode = execution_security_profile.permission_mode
@@ -871,7 +864,6 @@ class TurnService:
                 # policy resolves current Session access; Automation-owned Goals
                 # still inherit their authoritative owner policy there.
                 execution_security_profile_override=None,
-                execution_permission_mode_override=None,
                 goal_id=association.goal_id if association is not None else None,
                 goal_turn_settlement_ids=(
                     association.turn_settlement_ids
@@ -2327,9 +2319,13 @@ class TurnService:
                 thread_status = ThreadStatus.RUNNING
                 schedule_next_id = next_queued.id
             else:
+                # Cut off by DeepCode, not stopped by its user: not done either.
+                cut_off = (
+                    status is TurnStatus.INTERRUPTED and stop_reason != "interrupted"
+                )
                 thread_status = (
                     ThreadStatus.FAILED
-                    if status is TurnStatus.FAILED
+                    if status is TurnStatus.FAILED or cut_off
                     else ThreadStatus.IDLE
                 )
             settled_thread = thread.with_turn_status(thread_status, now)
@@ -2512,7 +2508,7 @@ class TurnService:
                     status=(
                         ThreadStatus.RUNNING
                         if next_queued is not None
-                        else ThreadStatus.IDLE
+                        else ThreadStatus.FAILED
                     ),
                     updated_at=now,
                 )

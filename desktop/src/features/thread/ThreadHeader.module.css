@@ -141,13 +141,19 @@
   font-weight: var(--weight-medium);
 }
 
+/* Its tint is see-through in the dark: the page's own colour keeps a picture
+   from showing under the words. */
 .attentionAction {
-  background: var(--attention-soft);
+  background: linear-gradient(var(--attention-soft) 0 0), var(--surface-canvas);
   color: var(--attention);
 }
 
 .attentionAction:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--attention) 16%, var(--attention-soft));
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--attention) 16%, var(--attention-soft)) 0 0
+    ),
+    var(--surface-canvas);
 }
 
 .reviewAction {

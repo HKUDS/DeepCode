@@ -87,13 +87,24 @@ class GitService:
     def status(self, thread_id: str) -> GitStatus:
         context = self.workspaces.resolve(thread_id)
         repository_root = self.repository_root(context.root)
+        prefix = self._run_bytes(context.root, "rev-parse", "--show-prefix").stdout
+        prefix = prefix.removesuffix(b"\n")
+
+        def name(record: bytes) -> str:
+            # Status names a file from the top of the repository. The other Git
+            # commands here and all of DeepCode name it from the workspace.
+            return record.removeprefix(prefix).decode("utf-8", errors="replace")
+
         completed = self._run_bytes(
             context.root,
             "status",
             "--porcelain=v1",
             "-z",
             "--branch",
+            "--renames",
             "--untracked-files=all",
+            "--",
+            ".",
         )
         branch: str | None = None
         upstream: str | None = None
@@ -115,10 +126,10 @@ class GitService:
             if len(raw) < 4:
                 continue
             xy = raw[:2].decode("ascii", errors="replace")
-            path = raw[3:].decode("utf-8", errors="replace")
+            path = name(raw[3:])
             original: str | None = None
-            if xy[0] in {"R", "C"} and index < len(records):
-                original = records[index].decode("utf-8", errors="replace")
+            if "R" in xy and index < len(records):
+                original = name(records[index])
                 index += 1
             entries.append(
                 GitStatusEntry(
@@ -129,10 +140,8 @@ class GitService:
                     kind=_status_kind(xy),
                 )
             )
-            if len(entries) > MAX_DIFF_FILES:
-                raise InvalidArgumentError(
-                    f"Git status contains more than {MAX_DIFF_FILES} changed files"
-                )
+            if len(entries) == MAX_DIFF_FILES:
+                break
         return GitStatus(
             repository_root=str(repository_root),
             branch=branch,
@@ -154,23 +163,14 @@ class GitService:
             raise InvalidArgumentError("scope must be all, staged, or working")
         context = self.workspaces.resolve(thread_id)
         status = self.status(thread_id)
-        selected_path: str | None = None
-        if path is not None:
-            selected = self.workspaces.path(context, path, must_exist=False)
-            selected_path = selected.relative_to(context.root).as_posix()
         candidates = [
             entry
             for entry in status.entries
             if entry.kind != "ignored"
-            and (selected_path is None or entry.path == selected_path)
+            and (path is None or entry.path == path)
             and _entry_in_scope(entry, scope)
         ]
-        if len(candidates) > MAX_DIFF_FILES:
-            raise InvalidArgumentError(
-                f"diff contains more than {MAX_DIFF_FILES} changed files"
-            )
         files: list[FileDiff] = []
-        total_bytes = 0
         total_lines = 0
         total_text_bytes = 0
         has_head = self._has_head(context.root)
@@ -198,23 +198,27 @@ class GitService:
                     else [entry.path]
                 )
                 arguments.extend(("--", *paths))
-                patch = self._run_bytes(context.root, *arguments).stdout
-                total_bytes += len(patch)
-                if total_bytes > MAX_GIT_OUTPUT:
-                    raise InvalidArgumentError(
-                        "structured diff exceeds the output limit"
-                    )
-                file_diff = _attach_revision(_parse_file_patch(entry, patch), patch)
-            total_lines += sum(len(hunk.lines) for hunk in file_diff.hunks)
-            total_text_bytes += sum(
+                try:
+                    patch = self._run_bytes(context.root, *arguments).stdout
+                except InvalidArgumentError:
+                    file_diff = _unread_diff(context.root, entry, entry.kind)
+                else:
+                    file_diff = _attach_revision(_parse_file_patch(entry, patch), patch)
+            lines = sum(len(hunk.lines) for hunk in file_diff.hunks)
+            text_bytes = sum(
                 len(line.text.encode("utf-8"))
                 for hunk in file_diff.hunks
                 for line in hunk.lines
             )
-            if total_lines > MAX_DIFF_LINES or total_text_bytes > MAX_DIFF_TEXT_BYTES:
-                raise InvalidArgumentError(
-                    "structured diff exceeds the display-safe limit; select one file"
-                )
+            if (
+                total_lines + lines > MAX_DIFF_LINES
+                or total_text_bytes + text_bytes > MAX_DIFF_TEXT_BYTES
+            ):
+                # Too much to show: the file is listed without its content.
+                file_diff = replace(file_diff, hunks=())
+            else:
+                total_lines += lines
+                total_text_bytes += text_bytes
             files.append(file_diff)
         return tuple(files)
 
@@ -225,20 +229,24 @@ class GitService:
                 raise ConflictError(
                     "cannot discard changes while the thread Turn is active"
                 )
+        # Two for a file taken out of Git but kept: deleted, and new.
         current = self.diff(thread_id, scope="all", path=path)
-        if len(current) != 1:
+        if not current:
             raise FileChangedError("the selected change no longer exists")
-        file_diff = current[0]
-        if file_diff.revision != expected_revision:
+        file_diff = next(
+            (change for change in current if change.revision == expected_revision),
+            None,
+        )
+        if file_diff is None:
             raise FileChangedError(
                 "the selected change changed since it was reviewed",
                 details={
                     "expected": expected_revision,
-                    "actual": file_diff.revision,
+                    "actual": current[0].revision,
                 },
             )
-        selected = self.workspaces.path(context, file_diff.path, must_exist=False)
         if file_diff.status == "untracked":
+            selected = self.workspaces.path(context, file_diff.path, must_exist=False)
             if selected.is_symlink() or selected.is_file():
                 selected.unlink()
             else:
@@ -250,6 +258,11 @@ class GitService:
             if file_diff.original_path is not None
             else [file_diff.path]
         )
+        selected = context.root / file_diff.path
+        # What stands at the path of a deleted file is not the listed change.
+        reviewed = None if file_diff.status == "deleted" else selected
+        for name in paths:
+            _require_free(context.root, name, reviewed)
         if not self._has_head(context.root):
             self._run_bytes(context.root, "rm", "--cached", "--", *paths)
             if selected.is_symlink() or selected.is_file():
@@ -267,7 +280,12 @@ class GitService:
         return file_diff.path
 
     def repository_root(self, workspace: Path) -> Path:
-        completed = self._run_bytes(workspace, "rev-parse", "--show-toplevel")
+        try:
+            completed = self._run_bytes(workspace, "rev-parse", "--show-toplevel")
+        except GitUnavailableError as exc:
+            if "not a git repository" not in str(exc):
+                raise
+            raise GitUnavailableError("This folder is not managed by Git.") from exc
         value = completed.stdout.decode("utf-8", errors="strict").strip()
         try:
             return Path(value).resolve(strict=True)
@@ -310,9 +328,7 @@ class GitService:
         with path.open("rb") as handle:
             raw = handle.read(MAX_GIT_OUTPUT + 1)
         if len(raw) > MAX_GIT_OUTPUT:
-            raise InvalidArgumentError(
-                f"untracked file is too large to diff: {entry.path}"
-            )
+            return _unread_diff(root, entry, status)
         if b"\x00" in raw:
             return _attach_revision(
                 FileDiff(entry.path, entry.original_path, status, True, 0, 0, ()),
@@ -326,9 +342,11 @@ class GitService:
                 raw,
             )
         source_lines = _split_git_lines(text)
+        # Lines that diff() would drop again are not worth making.
+        shown = len(raw) <= MAX_DIFF_TEXT_BYTES and len(source_lines) <= MAX_DIFF_LINES
         lines = tuple(
             DiffLine(kind="addition", text=line, old_line=None, new_line=index)
-            for index, line in enumerate(source_lines, start=1)
+            for index, line in enumerate(source_lines if shown else (), start=1)
         )
         hunk = DiffHunk(
             old_start=0,
@@ -346,7 +364,7 @@ class GitService:
                 binary=False,
                 additions=len(source_lines),
                 deletions=0,
-                hunks=(hunk,),
+                hunks=(hunk,) if shown else (),
             ),
             raw,
         )
@@ -355,7 +373,13 @@ class GitService:
     def _run_bytes(
         workspace: Path, *arguments: str, check: bool = True
     ) -> subprocess.CompletedProcess[bytes]:
-        environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"}
+        environment = {
+            **os.environ,
+            "GIT_OPTIONAL_LOCKS": "0",
+            # A path is one file, also where its name looks like a pattern.
+            "GIT_LITERAL_PATHSPECS": "1",
+            "LC_ALL": "C",
+        }
         try:
             process = subprocess.Popen(
                 ["git", *safe_git_options(workspace), *arguments],
@@ -409,6 +433,45 @@ class GitService:
             detail = bytes(stderr).decode("utf-8", errors="replace").strip()
             raise GitUnavailableError(detail or f"git {arguments[0]} failed")
         return completed
+
+
+def _require_free(root: Path, path: str, reviewed: Path | None) -> None:
+    """Refuse a discard that would delete more than the ``reviewed`` file.
+
+    Git clears away whatever stands where a file comes back: a new file under
+    the old name of a renamed one, a folder in place of a deleted file, or a
+    link in place of its folder. And where names that differ only in case are
+    one file, it may delete that last. What is reached through a link is not in
+    the way, but is another file.
+    """
+    target = there = root / path
+    while not os.path.lexists(there):
+        there = there.parent
+    if there.is_dir() and not there.is_symlink():
+        free = there != target
+    else:
+        free = there == reviewed
+    if not free or there.parent.resolve() != there.parent:
+        raise ConflictError(
+            f"{path} cannot be changed back: something else is in its place, or "
+            "its folder cannot be written. Nothing was changed."
+        )
+
+
+def _unread_diff(root: Path, entry: GitStatusEntry, status: str) -> FileDiff:
+    """A change too large to read, listed like a binary file.
+
+    Its revision is the state of the file on disk instead of its content.
+    """
+    try:
+        info = (root / entry.path).lstat()
+        state = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    except (FileNotFoundError, NotADirectoryError):
+        state = ()
+    return _attach_revision(
+        FileDiff(entry.path, entry.original_path, status, True, 0, 0, ()),
+        repr(state).encode(),
+    )
 
 
 def _attach_revision(file_diff: FileDiff, material: bytes) -> FileDiff:

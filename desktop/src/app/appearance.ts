@@ -271,7 +271,8 @@ const ACCENT_TOKENS = {
     `color-mix(in oklab, ${accent} 13%, var(--surface-canvas))`,
 };
 
-export const BACKDROP_STRENGTH = { min: 10, max: 70, step: 5 } as const;
+/** Above 35 %, words over a colourful picture fall below a contrast of 4.5. */
+export const BACKDROP_STRENGTH = { min: 10, max: 35, step: 5 } as const;
 
 export const APPEARANCE_SETTINGS = [
   THEME,

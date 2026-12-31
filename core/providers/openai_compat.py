@@ -1389,15 +1389,17 @@ class OpenAICompatProvider(LLMProvider):
                 stream, timeout_s=idle_timeout_s
             ):
                 chunks.append(chunk)
-                if on_content_delta and chunk.choices:
-                    text = getattr(chunk.choices[0].delta, "content", None)
-                    if text:
-                        await on_content_delta(text)
+                # One chunk can hold the end of the thinking and the first
+                # words of the answer.
                 if chunk.choices:
                     await self._emit_stream_reasoning(
                         chunk.choices[0].delta,
                         on_reasoning_delta,
                     )
+                if on_content_delta and chunk.choices:
+                    text = getattr(chunk.choices[0].delta, "content", None)
+                    if text:
+                        await on_content_delta(text)
             if not any(
                 choice.finish_reason is not None
                 for chunk in chunks

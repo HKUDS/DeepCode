@@ -1,5 +1,5 @@
 import { Check, LogOut, Pencil, Play, Trash2 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { McpServerInfo, Project } from "../../generated/app-server";
@@ -50,12 +50,14 @@ export function McpNotices({ actions }: { actions: McpActions }) {
 
 /** One server: its state, what it still needs, and what can be done with it. */
 export function McpServerRow({
+  ref,
   server,
   catalog,
   actions,
   project,
   onEdit,
 }: {
+  ref?: Ref<HTMLElement>;
   server: McpServerInfo;
   catalog: McpCatalog;
   actions: McpActions;
@@ -71,7 +73,7 @@ export function McpServerRow({
     ...(server.runtimeState === "failed" ? server.savedKeyNames : []),
   ];
   return (
-    <article className={styles.row}>
+    <article ref={ref} className={styles.row}>
       <div>
         {/* A plugin's page names the plugin already. */}
         <h3>{onEdit ? server.name : server.name.split("/").pop()}</h3>

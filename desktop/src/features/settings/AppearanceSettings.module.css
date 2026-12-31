@@ -118,7 +118,8 @@
   );
 }
 
-.colors button[aria-pressed="true"] {
+.colors button[aria-pressed="true"],
+.colors input[aria-current="true"] {
   box-shadow:
     0 0 0 2px var(--surface-raised),
     0 0 0 4px var(--text-primary);

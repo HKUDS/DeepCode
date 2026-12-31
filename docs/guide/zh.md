@@ -272,6 +272,8 @@ deepcode exec "解释这个项目的测试结构，不要修改文件" --workspa
 
 持续到达成目标为止的任务用 `deepcode loop`。定期执行的任务用 `deepcode automation`，
 先创建暂停的计划，确认模型和权限，再手动运行一次并检查记录。启用计划后需保持电脑唤醒、后台服务运行。
+自动化使用它自己会话里选的权限，没选就用你设置里的默认权限：Ask 会停下来等你批准，Read only 直接拒绝，
+Full access 不再询问。以前建的自动化从下一次运行起也按这条规则；想让它继续先问你，打开它的会话，把权限选成 Ask。
 `deepcode schedule` 则只在前台调度进程运行期间提交新任务。
 
 [定时任务示例](goals-and-headless.md#persistent-interval-automations) · [命令行参考（中文）](../HEADLESS_AND_AUTOMATION.md#中文)

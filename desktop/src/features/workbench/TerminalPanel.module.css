@@ -28,6 +28,14 @@
   margin: 0;
 }
 
+/* On the page's own ground, not the terminal's. */
+.start .error {
+  margin: 0 16px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--text-xs);
+}
+
 .start button {
   min-height: 34px;
   padding: 0 14px;

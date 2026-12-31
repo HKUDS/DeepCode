@@ -202,3 +202,10 @@ describe("monospace font preference", () => {
     }
   });
 });
+
+describe("session backdrop", () => {
+  it("brings a strength saved before the limit back to where words are readable", () => {
+    expect(sanitizeAppearance({ backdropStrength: 70 }).backdropStrength).toBe(35);
+    expect(sanitizeAppearance({ backdropStrength: 20 }).backdropStrength).toBe(20);
+  });
+});

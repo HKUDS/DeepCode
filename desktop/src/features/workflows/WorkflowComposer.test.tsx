@@ -60,12 +60,38 @@ describe("WorkflowComposer", () => {
     expect(screen.getByRole("tablist", { name: "论文从哪来" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "文件" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "开始" })).toBeTruthy();
+    expect(screen.getByText(/不会每次都先问你/)).toBeTruthy();
     unmount();
 
     render(composer(waiting));
     expect(screen.getByText("第 2 次尝试")).toBeTruthy();
     expect(screen.getByText("看一下计划")).toBeTruthy();
     expect(screen.getByRole("button", { name: "同意，开始写" })).toBeTruthy();
+  });
+
+  it("keeps the text of each kind of source", () => {
+    render(composer(null, "paper-kinds"));
+    const pick = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
+    const write = (value: string) =>
+      fireEvent.change(screen.getByRole("textbox"), { target: { value } });
+    pick("In your words");
+    write("a small app");
+    pick("In your words");
+    expect(screen.getByDisplayValue("a small app")).toBeTruthy();
+    pick("Link");
+    expect(screen.queryByDisplayValue("a small app")).toBeNull();
+    write("https://example.com");
+    pick("In your words");
+    expect(screen.getByDisplayValue("a small app")).toBeTruthy();
+    pick("Link");
+    expect(screen.getByDisplayValue("https://example.com")).toBeTruthy();
+  });
+
+  it("says why the last run failed in the interface language", () => {
+    __setLocaleForTests("zh-CN");
+    const errorMessage = "The code is written, but its tests did not pass.";
+    render(composer({ ...waiting, status: "failed", errorMessage }));
+    expect(screen.getByText("代码写完了，但测试没有通过。")).toBeTruthy();
   });
 
   it("keeps what is written for each paper Session", () => {
