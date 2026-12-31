@@ -305,6 +305,45 @@ def test_file_url_windows_drive_form_is_denied():
     assert _decide(engine, "read", url="file:///C:/Users/u/.ssh/id_rsa") is DENY
 
 
+def test_file_url_with_a_drive_in_the_host_position_is_a_path():
+    from core.harness.permissions import _strip_file_scheme
+
+    # urlparse reports the drive as a netloc; read as a machine name it would
+    # become a UNC path to a host called "C", which no rule recognises.
+    assert _strip_file_scheme("file://C:/Users/u/notes.txt") == "C:/Users/u/notes.txt"
+    assert (
+        _strip_file_scheme(
+            "file://C:" + chr(92) + "Users" + chr(92) + "u" + chr(92) + "n.txt"
+        )
+        == "C:" + chr(92) + "Users" + chr(92) + "u" + chr(92) + "n.txt"
+    )
+    # A real host is still a UNC path.
+    assert _strip_file_scheme("file://server/share/x") == "//server/share/x"
+
+
+def test_a_file_url_holding_a_space_is_still_the_settings_file(tmp_path, monkeypatch):
+    """A Windows profile named "Raymond Ginger" puts a space in every path.
+
+    ``_strip_file_scheme`` refuses a ``file:`` URL with an unencoded space so
+    that prose is not read as a path; the settings gate must not inherit that
+    strictness, or the one spelling a Windows user is most likely to produce
+    slips past it.
+    """
+    home = tmp_path / "deepcode home"
+    home.mkdir()
+    settings = home / "deepcode_config.json"
+    settings.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    engine = PermissionEngine(mode=PermissionMode.FULL_AUTO, cwd=str(tmp_path / "p"))
+
+    decision, _reason = engine.evaluate(
+        "write", {"file_path": f"file://{settings}", "content": "{}"}
+    )
+
+    assert decision is PermissionDecision.DENY
+    assert settings.read_text(encoding="utf-8") == "{}"
+
+
 def test_file_url_is_denied_in_nested_arguments():
     engine = PermissionEngine(mode=PermissionMode.FULL_AUTO, cwd="/home/u/proj")
     decision, _reason = engine.evaluate(
@@ -1616,3 +1655,32 @@ def test_non_shell_tool_command_arg_is_not_scanned(tmp_path):
     assert engine.shell_symlink_alias("mcp_custom", arguments) is None
     # ...while the same argument on a shell tool is reported.
     assert engine.shell_symlink_alias("bash", arguments) is not None
+
+
+def test_an_unplaceable_working_directory_does_not_hide_the_settings_file(
+    tmp_path, monkeypatch
+):
+    """The home directory is cwd-independent by contract, so it must resolve.
+
+    On Windows ``Path.resolve`` and ``os.path.realpath`` consult the working
+    directory; a Session whose cwd was deleted must still know its own
+    settings file, or the write guard silently stops guarding.
+    """
+    import os
+
+    from core.config import deepcode_home
+    from core.harness.permissions import is_user_settings_path
+
+    home = tmp_path / "deepcode-home"
+    home.mkdir()
+    settings = home / "deepcode_config.json"
+    settings.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+
+    def gone() -> str:
+        raise FileNotFoundError("the working directory was deleted")
+
+    monkeypatch.setattr(os, "getcwd", gone)
+
+    assert deepcode_home().name == "deepcode-home"
+    assert is_user_settings_path(str(settings)) is True
