@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import os
 import secrets
@@ -12,6 +13,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 import json_repair
 from loguru import logger
@@ -215,6 +217,70 @@ def _is_direct_openai_base(api_base: str | None) -> bool:
     return "api.openai.com" in normalized and "openrouter" not in normalized
 
 
+_OPEN_TURN_SELF_HOSTED_SPECS = frozenset(
+    {"vllm", "sglang", "llamacpp", "llama_cpp", "llama.cpp"}
+)
+_OPEN_TURN_LOCAL_HOSTNAMES = frozenset(
+    {"localhost", "::1", "0.0.0.0", "host.docker.internal"}
+)
+_OPEN_TURN_LOCAL_SUFFIXES = (".localhost", ".local", ".internal")
+_KNOWN_HOSTED_COMMERCIAL_DOMAINS = (
+    "openai.com",
+    "anthropic.com",
+    "deepseek.com",
+    "openrouter.ai",
+    "googleapis.com",
+    "requesty.ai",
+    "opper.ai",
+    "tensorblock.co",
+    "amazonaws.com",
+    "bigmodel.cn",
+    "aliyuncs.com",
+    "minimax.io",
+)
+
+
+def _parse_host_and_port(api_base: str | None) -> tuple[str | None, int | None]:
+    if not api_base or not isinstance(api_base, str):
+        return None, None
+    try:
+        parsed = urlparse(api_base.strip())
+        host = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port
+    except ValueError:
+        return None, None
+    return (host or None), port
+
+
+def _is_known_commercial_host(host: str) -> bool:
+    return any(
+        host == domain or host.endswith(f".{domain}")
+        for domain in _KNOWN_HOSTED_COMMERCIAL_DOMAINS
+    )
+
+
+def _is_local_or_private_host(api_base: str | None) -> bool:
+    """Return True when *api_base* targets a verified local or private host."""
+    host, port = _parse_host_and_port(api_base)
+    if not host:
+        return False
+    # Ollama's OpenAI-compatible server silently ignores unknown prefill flags
+    # and returns HTTP 200; never auto-enable on its default host/port.
+    if host == "ollama" or port == 11434:
+        return False
+    if host in _OPEN_TURN_LOCAL_HOSTNAMES:
+        return True
+    if host.endswith(_OPEN_TURN_LOCAL_SUFFIXES):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        # Dotless LAN/container hostnames (e.g. http://vllm:8000/v1) are local;
+        # public DNS names contain a dot.
+        return "." not in host
+    return ip.is_loopback or (ip.is_private and not ip.is_link_local)
+
+
 def _responses_circuit_key(
     model: str | None,
     default_model: str,
@@ -242,6 +308,7 @@ class OpenAICompatProvider(LLMProvider):
         protocol: str = "auto",
         compat: ProviderCompat | None = None,
         auth_mode: str = "api_key",
+        open_turn_continuation: bool | None = None,
     ):
         super().__init__(api_key, api_base)
         self.default_model = default_model
@@ -253,6 +320,8 @@ class OpenAICompatProvider(LLMProvider):
         self.auth_mode = auth_mode
         self.compat = compat or ProviderCompat()
         self.compat.validate_protocol(protocol)
+        self._open_turn_continuation = open_turn_continuation
+        self._open_turn_continuation_disabled = False
 
         # The credential travels only on this instance and its client. It is
         # deliberately never exported to os.environ: in a long-lived App
@@ -290,6 +359,47 @@ class OpenAICompatProvider(LLMProvider):
         # probe again after _RESPONSES_PROBE_INTERVAL_S seconds.
         self._responses_failures: dict[str, int] = {}
         self._responses_tripped_at: dict[str, float] = {}
+
+    def _is_open_turn_continuation_endpoint(self) -> bool:
+        explicit = getattr(self, "_open_turn_continuation", None)
+        if explicit is not None:
+            return bool(explicit)
+
+        effective_base = getattr(self, "_effective_base", None) or getattr(
+            self, "api_base", None
+        )
+        if not effective_base:
+            # No explicit base URL means the OpenAI SDK defaults to api.openai.com.
+            return False
+
+        host, _ = _parse_host_and_port(effective_base)
+        if not host or _is_known_commercial_host(host):
+            return False
+
+        spec = getattr(self, "_spec", None)
+        if spec is not None:
+            spec_name = (spec.name or "").lower()
+            if spec_name in _OPEN_TURN_SELF_HOSTED_SPECS:
+                return True
+            if spec_name != "custom":
+                # Never auto-enable for hosted commercial APIs or Ollama.
+                return False
+
+        return _is_local_or_private_host(effective_base)
+
+    def supports_open_turn_continuation(
+        self,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+    ) -> bool:
+        if getattr(self, "_open_turn_continuation_disabled", False):
+            return False
+        if self._should_use_responses_api(model, reasoning_effort):
+            return False
+        return self._is_open_turn_continuation_endpoint()
+
+    def disable_open_turn_continuation(self) -> None:
+        self._open_turn_continuation_disabled = True
 
     async def aclose(self) -> None:
         await self._client.close()
@@ -420,6 +530,7 @@ class OpenAICompatProvider(LLMProvider):
         *,
         preserve_provider_state: bool = False,
         normalize_tool_ids: bool = True,
+        preserve_trailing_assistant: bool = False,
     ) -> list[dict[str, Any]]:
         """Strip non-standard keys, normalize tool_call IDs."""
         allowed_keys = (
@@ -464,7 +575,10 @@ class OpenAICompatProvider(LLMProvider):
                     clean["content"] = None
             if "tool_call_id" in clean and clean["tool_call_id"]:
                 clean["tool_call_id"] = map_id(clean["tool_call_id"])
-        return self._enforce_role_alternation(sanitized)
+        return self._enforce_role_alternation(
+            sanitized,
+            preserve_trailing_assistant=preserve_trailing_assistant,
+        )
 
     def _rehydrate_provider_state(
         self, messages: list[dict[str, Any]]
@@ -500,6 +614,8 @@ class OpenAICompatProvider(LLMProvider):
         temperature: float,
         reasoning_effort: str | None,
         tool_choice: str | dict[str, Any] | None,
+        *,
+        continue_final_message: bool = False,
     ) -> dict[str, Any]:
         """Assemble the request from a resolved :class:`ModelCompat`.
 
@@ -512,6 +628,10 @@ class OpenAICompatProvider(LLMProvider):
         messages = self._pictures_after_tool_results(messages)
         model_name = model or self.default_model
         spec = self._spec
+        wants_open_turn = bool(
+            continue_final_message
+            and self.supports_open_turn_continuation(model_name, reasoning_effort)
+        )
 
         if spec and spec.supports_prompt_caching:
             if any(model_name.lower().startswith(k) for k in ("anthropic/", "claude")):
@@ -524,7 +644,8 @@ class OpenAICompatProvider(LLMProvider):
         kwargs: dict[str, Any] = {
             "model": compat.model_name,
             "messages": self._sanitize_messages(
-                self._sanitize_empty_content(self._rehydrate_provider_state(messages))
+                self._sanitize_empty_content(self._rehydrate_provider_state(messages)),
+                preserve_trailing_assistant=wants_open_turn,
             ),
         }
 
@@ -556,12 +677,29 @@ class OpenAICompatProvider(LLMProvider):
         if compat.thinking_extra_body:
             kwargs.setdefault("extra_body", {}).update(compat.thinking_extra_body)
 
+        use_open_turn = (
+            wants_open_turn
+            and bool(kwargs["messages"])
+            and kwargs["messages"][-1].get("role") == "assistant"
+            and not kwargs["messages"][-1].get("tool_calls")
+            and isinstance(kwargs["messages"][-1].get("content"), str)
+            and bool(kwargs["messages"][-1]["content"].strip())
+        )
+        if use_open_turn:
+            extra_body = dict(kwargs.get("extra_body") or {})
+            extra_body["continue_final_message"] = True
+            extra_body["add_generation_prompt"] = False
+            kwargs["extra_body"] = extra_body
+
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = tool_choice or "auto"
 
         if compat.inject_empty_reasoning_content:
-            for msg in kwargs["messages"]:
+            target_messages = (
+                kwargs["messages"][:-1] if use_open_turn else kwargs["messages"]
+            )
+            for msg in target_messages:
                 if msg.get("role") == "assistant" and "reasoning_content" not in msg:
                     msg["reasoning_content"] = ""
 
@@ -581,13 +719,16 @@ class OpenAICompatProvider(LLMProvider):
         reasoning_effort: str | None,
     ) -> bool:
         """Explicit choices are authoritative; auto retains the legacy heuristic."""
-        if self.protocol == "openai_responses":
+        protocol = getattr(self, "protocol", "auto")
+        if protocol == "openai_responses":
             return True
-        if self.protocol == "openai_chat":
+        if protocol == "openai_chat":
             return False
-        if self._spec and self._spec.name != "openai":
+        spec = getattr(self, "_spec", None)
+        if spec and spec.name != "openai":
             return False
-        if not _is_direct_openai_base(self._effective_base):
+        effective_base = getattr(self, "_effective_base", None)
+        if not _is_direct_openai_base(effective_base):
             return False
 
         model_name = (model or self.default_model).lower()
@@ -1278,6 +1419,7 @@ class OpenAICompatProvider(LLMProvider):
         temperature: float = 0.7,
         reasoning_effort: str | None = None,
         tool_choice: str | dict[str, Any] | None = None,
+        continue_final_message: bool = False,
     ) -> LLMResponse:
         started = time.monotonic()
         response: LLMResponse | None = None
@@ -1320,6 +1462,7 @@ class OpenAICompatProvider(LLMProvider):
                 temperature,
                 reasoning_effort,
                 tool_choice,
+                continue_final_message=continue_final_message,
             )
             response = self._parse(
                 await self._client.chat.completions.create(
@@ -1354,6 +1497,7 @@ class OpenAICompatProvider(LLMProvider):
         tool_choice: str | dict[str, Any] | None = None,
         on_content_delta: Callable[[str], Awaitable[None]] | None = None,
         on_reasoning_delta: ReasoningDeltaCallback | None = None,
+        continue_final_message: bool = False,
     ) -> LLMResponse:
         idle_timeout_s = resolve_stream_idle_timeout_s()
         started = time.monotonic()
@@ -1424,6 +1568,7 @@ class OpenAICompatProvider(LLMProvider):
                 temperature,
                 reasoning_effort,
                 tool_choice,
+                continue_final_message=continue_final_message,
             )
             kwargs["stream"] = True
             kwargs["stream_options"] = {"include_usage": True}
