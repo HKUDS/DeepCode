@@ -7,6 +7,10 @@ from typing import Protocol
 
 from core.domain.common import require_non_empty, require_prefixed_id
 
+# A Turn keeps its place while it waits for an answer, so a few Sessions left
+# waiting must not stop the work of all others.
+DEFAULT_MAX_CONCURRENT_TURNS = 8
+
 
 @dataclass(frozen=True, slots=True)
 class ExecutionScope:

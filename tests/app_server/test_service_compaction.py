@@ -91,10 +91,12 @@ def test_compaction_runs_on_the_turn_loop(tmp_path):
 
 
 def test_compaction_refusal_reaches_the_client_as_its_reason(tmp_path):
-    factory = _LoopRecordingFactory(refusal="No compactable history yet.")
+    factory = _LoopRecordingFactory(
+        refusal="This conversation is still too short to compact."
+    )
 
     with pytest.raises(RemoteApplicationError) as raised:
         _compact_after_one_turn(tmp_path, factory)
 
-    assert "No compactable history yet." in str(raised.value)
+    assert "This conversation is still too short to compact." in str(raised.value)
     assert raised.value.code != "INTERNAL_ERROR"

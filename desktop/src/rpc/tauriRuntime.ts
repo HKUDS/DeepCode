@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, confirm } from "@tauri-apps/plugin-dialog";
+import { serviceText } from "../app/serviceText";
 import { setConfirmHandler } from "../platform/confirmAction";
 
 import type {
@@ -25,7 +26,7 @@ export class DesktopRuntimeError extends Error implements BridgeError {
   readonly data?: unknown;
 
   constructor(error: BridgeError) {
-    super(error.message);
+    super(serviceText(error.message));
     this.name = "DesktopRuntimeError";
     this.code = error.code;
     this.retryable = error.retryable;
@@ -173,6 +174,19 @@ class TauriDesktopRuntime implements ClientRuntime {
     });
     if (typeof selection === "string") return [selection];
     return Array.isArray(selection) ? selection : [];
+  }
+
+  // The webview hands over no files itself, only these events do.
+  async onFileDrag(
+    listener: (paths: string[] | null) => void,
+  ): Promise<() => void> {
+    const stops = await Promise.all([
+      listenTo("tauri://drag-over", () => listener(null)),
+      listenTo<{ paths: string[] }>("tauri://drag-drop", ({ paths }) =>
+        listener(paths),
+      ),
+    ]);
+    return () => stops.forEach((stop) => stop());
   }
 
   async exportDiagnostics(

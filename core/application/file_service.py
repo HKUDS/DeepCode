@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import itertools
 import codecs
 import os
 import tempfile
+from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +21,7 @@ from core.application.errors import (
     InvalidArgumentError,
 )
 from core.application.workspace_service import WorkspaceService
+from core.harness.tools.search import SKIP_DIRS
 from core.persistence.database import Database
 from core.persistence.execution_repository import TurnRepository
 
@@ -28,6 +30,7 @@ DEFAULT_READ_LIMIT = 128 * 1024
 MAX_READ_LIMIT = 128 * 1024
 MAX_EDIT_BYTES = 128 * 1024
 MAX_TREE_ENTRIES = 750
+MAX_SEARCHED_ENTRIES = 50_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +65,10 @@ class FileService:
         path: str = "",
         depth: int = 2,
         limit: int = 750,
+        query: str = "",
     ) -> tuple[list[FileEntry], bool]:
+        """A folder's tree or, with ``query``, whatever below it has that in its path."""
+
         if not 1 <= depth <= 8:
             raise InvalidArgumentError("depth must be between 1 and 8")
         if not 1 <= limit <= MAX_TREE_ENTRIES:
@@ -76,18 +82,38 @@ class FileService:
         entries: list[FileEntry] = []
         truncated = False
 
+        def entry_for(child: os.DirEntry[str]) -> FileEntry:
+            try:
+                stat = child.stat(follow_symlinks=False)
+            except OSError:
+                stat = None
+            kind = (
+                "symlink"
+                if child.is_symlink()
+                else "directory"
+                if child.is_dir(follow_symlinks=False)
+                else "file"
+            )
+            return FileEntry(
+                path=Path(child.path).relative_to(context.root).as_posix(),
+                name=child.name,
+                kind=kind,
+                size=stat.st_size if stat is not None and kind == "file" else None,
+                modified_at=_timestamp(stat.st_mtime) if stat is not None else None,
+                hidden=child.name.startswith("."),
+            )
+
+        if query:
+            return self._find(root, query.casefold(), limit, entry_for)
+
         def visit(directory: Path, remaining: int) -> None:
             nonlocal truncated
             if truncated:
                 return
             try:
-                remaining_slots = limit - len(entries)
                 with os.scandir(directory) as scan:
                     children = sorted(
-                        itertools.islice(
-                            (entry for entry in scan if entry.name != ".git"),
-                            remaining_slots + 1,
-                        ),
+                        (entry for entry in scan if entry.name != ".git"),
                         key=lambda entry: (
                             not entry.is_dir(follow_symlinks=False),
                             entry.name.lower(),
@@ -102,37 +128,43 @@ class FileService:
                 if len(entries) >= limit:
                     truncated = True
                     return
-                try:
-                    stat = child.stat(follow_symlinks=False)
-                except OSError:
-                    stat = None
-                kind = (
-                    "symlink"
-                    if child.is_symlink()
-                    else "directory"
-                    if child.is_dir(follow_symlinks=False)
-                    else "file"
-                )
-                child_path = Path(child.path)
-                entries.append(
-                    FileEntry(
-                        path=child_path.relative_to(context.root).as_posix(),
-                        name=child.name,
-                        kind=kind,
-                        size=stat.st_size
-                        if stat is not None and kind == "file"
-                        else None,
-                        modified_at=_timestamp(stat.st_mtime)
-                        if stat is not None
-                        else None,
-                        hidden=child.name.startswith("."),
-                    )
-                )
-                if kind == "directory" and remaining > 1:
-                    visit(child_path, remaining - 1)
+                entry = entry_for(child)
+                entries.append(entry)
+                if entry.kind == "directory" and remaining > 1:
+                    visit(Path(child.path), remaining - 1)
 
         visit(root, depth)
         return entries, truncated
+
+    @staticmethod
+    def _find(
+        root: Path,
+        query: str,
+        limit: int,
+        entry_for: Callable[[os.DirEntry[str]], FileEntry],
+    ) -> tuple[list[FileEntry], bool]:
+        """Nearest matches first, leaving out what tools install or generate."""
+
+        found: list[FileEntry] = []
+        folders = deque([root])
+        seen = 0
+        while folders:
+            try:
+                with os.scandir(folders.popleft()) as scan:
+                    children = sorted(scan, key=lambda entry: entry.name.lower())
+            except OSError:
+                continue
+            for child in children:
+                if child.name in SKIP_DIRS:
+                    continue
+                seen += 1
+                if len(found) >= limit or seen > MAX_SEARCHED_ENTRIES:
+                    return found, True
+                if query in Path(child.path).relative_to(root).as_posix().casefold():
+                    found.append(entry_for(child))
+                if child.is_dir(follow_symlinks=False):
+                    folders.append(Path(child.path))
+        return found, False
 
     def read(
         self, thread_id: str, path: str, *, max_bytes: int = DEFAULT_READ_LIMIT

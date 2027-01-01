@@ -25,7 +25,8 @@ export function TranscriptModePicker({
         "Transcript detail · Ctrl+O cycles modes",
       )}
     >
-      <Rows3 size={12} aria-hidden="true" />
+      <Rows3 size={16} aria-hidden="true" />
+      <span>{t("composer.transcript.label", "Transcript detail")}</span>
       <select
         aria-label={t("composer.transcript.label", "Transcript detail")}
         value={mode}

@@ -191,7 +191,8 @@ def test_rebuild_from_jsonl_shows_tool_activity_and_stays_idempotent(
     )
     sid = session.session_id
     store.append_message(sid, "user", "list the files")
-    store.append_message(sid, "assistant", "", metadata={"toolCalls": [{"id": "c1"}]})
+    call = {"id": "c1", "function": {"name": "bash", "arguments": '{"command": "ls"}'}}
+    store.append_message(sid, "assistant", "", metadata={"toolCalls": [call]})
     store.append_message(
         sid, "tool", "total 0", metadata={"toolCallId": "c1", "name": "bash"}
     )
@@ -227,6 +228,9 @@ def test_rebuild_from_jsonl_shows_tool_activity_and_stays_idempotent(
     command = next(item for item in first if item.kind is ItemKind.COMMAND_EXECUTION)
     assert command.payload["name"] == "bash"
     assert command.payload["callId"] == "c1"
+    # Named by the command it ran, as a live step is, not by what that printed.
+    assert command.summary == "ls"
+    assert command.payload["activity"]["kind"] == "run"
 
 
 def test_compaction_checkpoint_does_not_open_a_desktop_turn(
@@ -395,6 +399,7 @@ def test_projection_rebuild_rejects_a_corrupt_canonical_security_snapshot(
 
 def test_session_access_preset_is_canonical_and_forks_fail_closed(
     tmp_path: Path,
+    monkeypatch,
 ) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -426,6 +431,11 @@ def test_session_access_preset_is_canonical_and_forks_fail_closed(
         assert application.events.replay(source.id)[-1].type == (
             "thread.permission_changed"
         )
+        # A limit is not a grant: it stays, unless the default is stricter.
+        kept = application.threads.fork(source.id)
+        assert kept.access_preset_override is ExecutionAccessPreset.ASK
+        monkeypatch.setenv("DEEPCODE_PERMISSION_MODE", "plan")
+        assert application.threads.fork(source.id).access_preset_override is None
     finally:
         application.close()
 

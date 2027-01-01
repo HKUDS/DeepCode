@@ -14,12 +14,14 @@
  * It owns no visuals: callers pass the class names they already use, so
  * moving a component onto it leaves its look unchanged. With
  * `backdropClassName` it renders over the page (and is `aria-modal`);
- * without one it is an anchored popover.
+ * without one it is an anchored popover, and `anchor` keeps it inside the
+ * window.
  */
 
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type HTMLAttributes,
@@ -36,11 +38,22 @@ import {
   restoreFocus,
 } from "./dialogStack";
 
+/** Between a popover and its button, and between it and the window's edge. */
+const ANCHOR_GAP = 6;
+const WINDOW_EDGE = 8;
+
+/** The control that has the focus, if any. */
+const focused = () =>
+  document.activeElement instanceof HTMLElement &&
+  document.activeElement !== document.body
+    ? document.activeElement
+    : null;
+
 export interface DialogProps
   extends Omit<HTMLAttributes<HTMLElement>, "role" | "title"> {
   /** The element the dialog panel renders as (a form keeps Enter-to-submit). */
   as?: "div" | "section" | "form";
-  role?: "dialog" | "alertdialog";
+  role?: "dialog" | "alertdialog" | "menu";
   /** Id of the visible title. Prefer this to ``label``. */
   labelledBy?: string;
   /** Accessible name when there is no visible title to point at. */
@@ -57,6 +70,14 @@ export interface DialogProps
    * the trigger and the popover) closes the dialog.
    */
   dismissOnPressOutside?: RefObject<HTMLElement | null>;
+  /**
+   * Popovers: the button this one hangs from. It opens below it, or above
+   * where the window has no room below, and never past the window's sides;
+   * a scrolling list around it does not cut it off.
+   */
+  anchor?: RefObject<HTMLElement | null>;
+  /** The side of the button it lines up with. */
+  align?: "start" | "end";
   /** The control to focus on open, instead of the first one. */
   initialFocus?: RefObject<HTMLElement | null>;
   /**
@@ -77,6 +98,8 @@ export function Dialog({
   backdropClassName,
   closeOnBackdrop = false,
   dismissOnPressOutside,
+  anchor,
+  align = "start",
   initialFocus,
   returnFocus,
   children,
@@ -85,12 +108,7 @@ export function Dialog({
   const panelRef = useRef<HTMLElement | null>(null);
   // Read on the first render: by the time an effect runs, an autoFocus
   // child has already taken focus away from the opener.
-  const [opener] = useState(() =>
-    document.activeElement instanceof HTMLElement &&
-    document.activeElement !== document.body
-      ? document.activeElement
-      : null,
-  );
+  const [opener] = useState(focused);
   const latest = useRef({ onClose, busy });
   useEffect(() => {
     latest.current = { onClose, busy };
@@ -103,6 +121,9 @@ export function Dialog({
   useEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
+    // A menu entry that opened it went with its menu, which has given the
+    // focus back to its own button by now.
+    const from = opener?.isConnected === false ? focused() : opener;
     pushDialog(panel);
     if (!panel.contains(document.activeElement)) {
       (initialFocus?.current ?? focusableWithin(panel)[0] ?? panel).focus();
@@ -149,7 +170,7 @@ export function Dialog({
       // exist now (see GoalRail).
       // eslint-disable-next-line react-hooks/exhaustive-deps
       const returnTo = returnFocus?.current;
-      const target = returnTo?.isConnected ? returnTo : opener;
+      const target = returnTo?.isConnected ? returnTo : from;
       if (hadFocus) restoreFocus(target);
     };
   }, [initialFocus, opener, returnFocus]);
@@ -166,6 +187,37 @@ export function Dialog({
     document.addEventListener("mousedown", closeOnPressOutside);
     return () => document.removeEventListener("mousedown", closeOnPressOutside);
   }, [dismissOnPressOutside]);
+
+  // On every render: the button may have moved, or the panel grown.
+  useLayoutEffect(() => {
+    if (!anchor) return;
+    const place = () => {
+      const panel = panelRef.current;
+      if (!panel || !anchor.current) return;
+      // Out of the flow first: at the corner it has its natural size, and
+      // the button its own place.
+      Object.assign(panel.style, { position: "fixed", left: "0", top: "0" });
+      const button = anchor.current.getBoundingClientRect();
+      const { offsetWidth: width, offsetHeight: height } = panel;
+      const left = align === "end" ? button.right - width : button.left;
+      const below = button.bottom + ANCHOR_GAP;
+      const top =
+        below + height + WINDOW_EDGE > window.innerHeight
+          ? button.top - ANCHOR_GAP - height
+          : below;
+      const inside = (value: number, room: number) =>
+        `${Math.max(WINDOW_EDGE, Math.min(value, room - WINDOW_EDGE))}px`;
+      panel.style.left = inside(left, window.innerWidth - width);
+      panel.style.top = inside(top, window.innerHeight - height);
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  });
 
   const setPanel = useCallback((node: HTMLElement | null) => {
     panelRef.current = node;

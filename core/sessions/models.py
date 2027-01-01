@@ -130,6 +130,10 @@ class Session:
     messages: list[SessionMessage] = field(default_factory=list)
     tasks: list[SessionTask] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
+    # The last time the conversation was taken back, while that can be undone.
+    rewound: str | None = None
+    # Whether it ever was.
+    went_back: bool = False
 
     # ------------------------------------------------------------------
     # Mutation helpers
@@ -150,6 +154,7 @@ class Session:
             metadata=metadata,
         )
         self.messages.append(msg)
+        self.rewound = None
         self.updated_at = msg.timestamp
         if not self.title and role == "user":
             self.title = self._title_from(content)

@@ -1160,6 +1160,9 @@ class GoalExtension(GoalRuntimeHandler):
                     elapsed_seconds=elapsed,
                 ),
                 reason=reason,
+                reason_code=(
+                    turn.stop_reason if turn.status is TurnStatus.FAILED else None
+                ),
             )
         except ThreadGoalConflictError:
             logger.info(
@@ -1270,12 +1273,13 @@ class GoalExtension(GoalRuntimeHandler):
                 and len(automatic) >= GOAL_UNATTENDED_CONTINUATION_LIMIT
             ):
                 stalled = (
+                    "no_decision",
                     f"Stopped after {GOAL_UNATTENDED_CONTINUATION_LIMIT} automatic "
                     "continuations without a Goal decision; resume the Goal to "
-                    "keep working."
+                    "keep working.",
                 )
             if stalled is not None:
-                self._block_unattended_locked(latest, stalled)
+                self._block_unattended_locked(latest, *stalled)
                 return
         try:
             self._start_continuation_locked(
@@ -1361,8 +1365,11 @@ class GoalExtension(GoalRuntimeHandler):
         return found
 
     @staticmethod
-    def _stalled_reason(automatic: list[list[Item]]) -> str | None:
-        """Why the latest automatic Turns show the Goal is stuck, if they do."""
+    def _stalled_reason(automatic: list[list[Item]]) -> tuple[str, str] | None:
+        """Why the latest automatic Turns show the Goal is stuck, if they do.
+
+        A code for clients that say it in their own words, and the sentence.
+        """
 
         latest = automatic[:GOAL_STALLED_TURN_LIMIT]
         if len(latest) < GOAL_STALLED_TURN_LIMIT:
@@ -1378,15 +1385,20 @@ class GoalExtension(GoalRuntimeHandler):
         if not all(nothing_worked(work) for work in latest):
             return None
         if all(not work for work in latest):
-            what = "did no work"
-        else:
-            what = "had no step that succeeded"
+            return (
+                "no_work",
+                f"Stopped: the last {GOAL_STALLED_TURN_LIMIT} automatic Turns did no "
+                "work. Resume the Goal to keep working.",
+            )
         return (
-            f"Stopped: the last {GOAL_STALLED_TURN_LIMIT} automatic Turns {what}. "
-            "Resume the Goal to keep working."
+            "no_step_succeeded",
+            f"Stopped: the last {GOAL_STALLED_TURN_LIMIT} automatic Turns had no step "
+            "that succeeded. Resume the Goal to keep working.",
         )
 
-    def _block_unattended_locked(self, goal: ThreadGoal, reason: str) -> None:
+    def _block_unattended_locked(
+        self, goal: ThreadGoal, reason_code: str, reason: str
+    ) -> None:
         try:
             updated = self.store.update(
                 goal.thread_id,
@@ -1394,6 +1406,7 @@ class GoalExtension(GoalRuntimeHandler):
                 # The same runtime stop as after a failed Turn.
                 transform=lambda current: current.block_after_error(),
                 reason=reason,
+                reason_code=reason_code,
                 source="runtime",
             )
         except ThreadGoalConflictError:

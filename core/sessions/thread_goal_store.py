@@ -164,6 +164,7 @@ class ThreadGoalStore:
         turn_id: str,
         transform: Callable[[ThreadGoal], ThreadGoal],
         reason: str,
+        reason_code: str | None = None,
     ) -> tuple[ThreadGoal, bool]:
         """Account one runtime Turn exactly once across recovery retries."""
 
@@ -189,6 +190,7 @@ class ThreadGoalStore:
                 reason=reason,
                 source="runtime",
                 turn_id=turn_id,
+                reason_code=reason_code,
             )
             if entry.get("_type") != "thread_goal.noop":
                 self._append_entry(directory, entry)
@@ -410,6 +412,7 @@ class ThreadGoalStore:
         reason: str,
         source: str,
         turn_id: str | None = None,
+        reason_code: str | None = None,
         guard: Callable[[ThreadGoalRecord], None] | None = None,
     ) -> ThreadGoal:
         """Transform the latest Goal while holding its cross-process guard.
@@ -430,6 +433,7 @@ class ThreadGoalStore:
                 reason=reason,
                 source=source,
                 turn_id=turn_id,
+                reason_code=reason_code,
             )
 
         return self._mutate(thread_id, mutation)
@@ -508,6 +512,7 @@ class ThreadGoalStore:
         reason: str,
         source: str,
         turn_id: str | None,
+        reason_code: str | None = None,
     ) -> tuple[dict[str, Any], ThreadGoal]:
         matched = cls._matching_goal(current, expected_goal_id)
         goal = transform(matched)
@@ -525,6 +530,7 @@ class ThreadGoalStore:
                 reason=reason,
                 source=source,
                 turn_id=turn_id,
+                reason_code=reason_code,
             ),
             goal,
         )
@@ -659,9 +665,11 @@ class ThreadGoalStore:
             raise ThreadGoalLedgerCorruptError(
                 "Goal outcome turnId must be a non-empty string"
             )
+        code = entry.get("reasonCode")
         return GoalOutcome(
             status=goal.status,
             reason=reason,
+            reason_code=code if isinstance(code, str) else None,
             source=source,
             decided_by_turn_id=turn_id,
             decided_at=goal.updated_at,
@@ -684,6 +692,7 @@ class ThreadGoalStore:
         reason: str,
         source: str,
         turn_id: str | None = None,
+        reason_code: str | None = None,
     ) -> dict[str, Any]:
         return {
             "_type": THREAD_GOAL_SNAPSHOT,
@@ -692,6 +701,7 @@ class ThreadGoalStore:
             "reason": cls._clean_reason(reason),
             "source": cls._clean_source(source),
             **({"turnId": turn_id} if turn_id is not None else {}),
+            **({"reasonCode": reason_code} if reason_code else {}),
         }
 
     @staticmethod

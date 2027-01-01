@@ -45,9 +45,7 @@ function projectCatalog(projectId: string): SkillCatalogState {
 
 class SkillCatalogStore {
   private readonly entries = new Map<string, CatalogEntry>();
-  private subscriberCount = 0;
-  private notificationGeneration = 0;
-  private unsubscribeNotifications: (() => void) | null = null;
+  private listening = false;
 
   constructor(private readonly runtime: ClientRuntime) {}
 
@@ -59,13 +57,10 @@ class SkillCatalogStore {
     if (!projectId) return () => undefined;
     const entry = this.entry(projectId);
     entry.listeners.add(listener);
-    this.subscriberCount += 1;
-    if (this.subscriberCount === 1) this.startNotifications();
+    this.listen();
     if (!entry.loaded && entry.request === null) void this.load(projectId);
     return () => {
-      if (!entry.listeners.delete(listener)) return;
-      this.subscriberCount -= 1;
-      if (this.subscriberCount === 0) this.stopNotifications();
+      entry.listeners.delete(listener);
     };
   }
 
@@ -145,37 +140,32 @@ class SkillCatalogStore {
     for (const listener of entry.listeners) listener();
   }
 
-  private startNotifications(): void {
-    const generation = ++this.notificationGeneration;
+  /** For as long as the runtime lives: a list may also change while no view
+   * shows it, as on the Plugins page. */
+  private listen(): void {
+    if (this.listening) return;
+    this.listening = true;
     void this.runtime
       .onNotification((notification) => this.onNotification(notification))
-      .then((unsubscribe) => {
-        if (
-          generation !== this.notificationGeneration ||
-          this.subscriberCount === 0
-        ) {
-          unsubscribe();
-          return;
-        }
-        this.unsubscribeNotifications = unsubscribe;
-      })
       .catch(() => {
         // Catalog requests and manual reload remain available if the runtime
         // cannot establish its optional notification channel.
+        this.listening = false;
       });
-  }
-
-  private stopNotifications(): void {
-    this.notificationGeneration += 1;
-    this.unsubscribeNotifications?.();
-    this.unsubscribeNotifications = null;
   }
 
   private onNotification(notification: AnyRpcNotification): void {
     if (notification.method !== "skills.changed") return;
     const entry = this.entries.get(notification.params.projectId);
-    if (!entry?.listeners.size) return;
-    void this.load(notification.params.projectId, true);
+    if (!entry) return;
+    if (entry.listeners.size) {
+      void this.load(notification.params.projectId, true);
+      return;
+    }
+    // The next view asks again, and an answer on its way is old.
+    entry.generation += 1;
+    entry.request = null;
+    entry.loaded = false;
   }
 }
 
@@ -213,7 +203,22 @@ export function useSkillCatalog(
     [projectId, store],
   );
   const activeSkills = useMemo<SkillInfo[]>(
-    () => state.skills.filter((skill) => skill.selectable && skill.enabled),
+    () =>
+      state.skills.filter(
+        (skill, index, all) =>
+          skill.selectable &&
+          skill.enabled &&
+          // The same Skill installed in two places is one choice.
+          !all.some(
+            (other, place) =>
+              other.selectable &&
+              other.enabled &&
+              other.name === skill.name &&
+              other.revision === skill.revision &&
+              (other.id === skill.shadowedBy ||
+                (place < index && other.shadowedBy === skill.shadowedBy)),
+          ),
+      ),
     [state.skills],
   );
   return {

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from core.application.errors import ApplicationError
@@ -95,6 +95,12 @@ class TuiGoalController:
     def _status(self) -> GoalCommandResult:
         application, thread_id = self._context()
         goal, outcome, reviews = application.goals.read_state(thread_id, limit=1)
+        if self._was_taken_back(outcome):
+            goal, outcome, reviews = (
+                replace(goal, status=ThreadGoalStatus.PAUSED),
+                None,
+                (),
+            )
         text = self._format(goal, outcome)
         if goal is not None:
             text += "\n" + self._show_checks(goal)
@@ -331,6 +337,8 @@ class TuiGoalController:
         latest, outcome = application.goals.read_with_outcome(thread_id)
         if latest is not None:
             current = latest
+        if self._was_taken_back(outcome):
+            current, outcome = replace(current, status=ThreadGoalStatus.PAUSED), None
         suffix = (
             "\nStopped waiting; the Goal remains active."
             if stopped and current.status is ThreadGoalStatus.ACTIVE
@@ -340,6 +348,15 @@ class TuiGoalController:
             self._format(current, outcome) + suffix,
             refresh_session=True,
         )
+
+    def _was_taken_back(self, outcome: GoalOutcome | None) -> bool:
+        """Whether /rewind put away the Turn that ended the Goal. It is not
+        ended then, but waits to be resumed."""
+
+        if outcome is None or outcome.decided_by_turn_id is None:
+            return False
+        turns = self.owner.thread_client.list_turns()
+        return all(turn.id != outcome.decided_by_turn_id for turn in turns)
 
     def _context(self):
         return (

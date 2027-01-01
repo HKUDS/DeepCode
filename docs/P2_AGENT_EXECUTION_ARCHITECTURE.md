@@ -59,7 +59,7 @@ CLI/TUI/MCP ──▶ build_agent_session() + SessionStore (no TurnService depen
 5. Move the Thread to running and append durable projection events.
 6. Commit, publish the events, then enqueue the background execution.
 
-The registry defaults to two concurrent Turns across different Threads. A Turn
+The registry defaults to eight concurrent Turns across different Threads. A Turn
 waiting for the semaphore remains `queued`. Cancelling such a Turn invokes a
 pre-start cancellation callback so it cannot remain queued forever.
 

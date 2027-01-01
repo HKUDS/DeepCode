@@ -7,7 +7,14 @@ import time
 from dataclasses import dataclass
 
 from core.mcp.connection import CredentialResolver, McpConnection, OAuthProviderFactory
+from core.mcp.keys import needed_keys, server_environment
 from core.mcp.models import ResolvedMcpServer
+from core.mcp.oauth import McpAuthorizationRequiredError
+from core.observability.records import hide_url_secrets
+
+
+# The first start of an npx, uvx or docker server downloads it.
+_FIRST_START_SECONDS = 120.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +28,7 @@ class McpProbeResult:
     prompt_count: int
     elapsed_seconds: float
     error: str | None = None
+    needs_login: bool = False
 
 
 async def probe_mcp_server(
@@ -36,7 +44,10 @@ async def probe_mcp_server(
         oauth_provider_factory=oauth_provider_factory,
     )
     try:
-        tools = await connection.start()
+        limit = server.definition.startup_timeout_seconds
+        if server.definition.type == "stdio":
+            limit = max(limit, _FIRST_START_SECONDS)
+        tools = await connection.start(timeout_seconds=limit)
         return McpProbeResult(
             server.server_id,
             server.name,
@@ -62,25 +73,23 @@ async def probe_mcp_server(
             0,
             0,
             round(time.monotonic() - started, 3),
-            _safe_probe_error(exc, server),
+            _safe_probe_error(exc, connection),
+            needs_login=isinstance(exc, McpAuthorizationRequiredError),
         )
     finally:
         await connection.close()
 
 
-def _safe_probe_error(exc: BaseException, server: ResolvedMcpServer) -> str:
-    message = f"{type(exc).__name__}: {exc}"
-    names = {
-        *server.definition.required_env_vars,
-        *server.definition.env_url_params.values(),
-    }
-    import os
-
-    for name in names:
-        value = os.environ.get(name)
+def _safe_probe_error(exc: BaseException, connection: McpConnection) -> str:
+    server = connection.server
+    # "Connection closed" alone never says why a command stopped.
+    message = f"{type(exc).__name__}: {exc}\n{connection.last_words()}".strip()
+    available = server_environment(server)
+    for name in needed_keys(server.source, server.definition):
+        value = available.get(name)
         if value:
             message = message.replace(value, "••••••")
-    return message[:1_000]
+    return hide_url_secrets(message, keep_path=True)[:1_000]
 
 
 __all__ = ["McpProbeResult", "probe_mcp_server"]

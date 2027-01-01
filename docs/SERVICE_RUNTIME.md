@@ -188,10 +188,8 @@ Browser authentication is a separate flow:
    it. A browser-supplied management Authorization header does not bypass
    session authentication. No CORS origins or forwarded hosts are implicitly
    trusted.
-4. `POST /auth/logout` revokes that browser session and closes all its sockets.
-   Other sessions and admitted Agent tasks continue.
 
-Sessions expire after 12 hours, including already connected sockets. A service
+An open page keeps its session; one that is not used for 12 hours expires. A service
 restart invalidates all sessions and unused tickets. Limits are 64 pending
 tickets, 64 sessions, and 60 exchange attempts per minute per service. Sensitive
 responses use `Cache-Control: no-store`; the service disables access logging.

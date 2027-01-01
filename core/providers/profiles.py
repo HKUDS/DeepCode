@@ -179,16 +179,7 @@ class ConnectionResolver:
             if forced != "auto":
                 connection = self.resolve_connection(forced, model=model)
             else:
-                _provider, provider_name = self.config._match_provider(model)
-                if provider_name is None:
-                    inferred = find_by_model(model)
-                    connection = (
-                        self.resolve_connection(inferred.name, model=model)
-                        if inferred is not None
-                        else self._first_usable_connection(model)
-                    )
-                else:
-                    connection = self.resolve_connection(provider_name, model=model)
+                connection = self._automatic_connection(model)
         if not connection.enabled:
             raise ConfigError(f"LLM connection '{connection.id}' is disabled")
         return connection, model
@@ -471,6 +462,32 @@ class ConnectionResolver:
             ensure_ascii=False,
         ).encode()
         return hashlib.sha256(payload).hexdigest()[:16]
+
+    def _automatic_connection(self, model: str) -> ResolvedConnection:
+        """The provider the model's name points to, if it is set up.
+
+        A gateway may serve "gpt-lab" while OpenAI itself was never connected.
+        """
+        _provider, name = self.config._match_provider(model)
+        if name is None:
+            inferred = find_by_model(model)
+            if inferred is None:
+                return self._first_usable_connection(model)
+            name = inferred.name
+        named = self.resolve_connection(name, model=model)
+        if self._is_set_up(named):
+            return named
+        # With nothing else set up, the named provider is the one to report.
+        other = self._first_usable_connection(model)
+        return other if self._is_set_up(other) else named
+
+    def _is_set_up(self, connection: ResolvedConnection) -> bool:
+        """Added by the user, unlike the built-in local servers, which always
+        count as usable."""
+        if connection.id in self.config.providers.profiles:
+            return True
+        older = getattr(self.config.providers, connection.provider_name)
+        return connection.is_usable and (not connection.local or bool(older.api_base))
 
     def _first_usable_connection(self, model: str) -> ResolvedConnection:
         candidates = self.list_connections(include_unconfigured=False)

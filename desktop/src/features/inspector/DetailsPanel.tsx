@@ -1,8 +1,8 @@
 import { useTranslation } from "react-i18next";
 
 import type { Item } from "../../generated/app-server";
-import { itemStatusText, presentItem } from "../execution/itemPresentation";
-import { readableCommand } from "../thread/sessionFolder";
+import { itemStatusText, itemSummary, presentItem } from "../execution/itemPresentation";
+import { pathInFolder, readableCommand } from "../thread/sessionFolder";
 import { InspectorEmpty } from "./InspectorEmpty";
 import styles from "./Inspector.module.css";
 
@@ -26,7 +26,6 @@ export function DetailsPanel({
       <div className={styles.content}>
         <InspectorEmpty
           label={t("inspector.details.empty", "Select an activity to inspect it.")}
-          compact
         />
         {items.slice(-5).map((item) => (
           <button
@@ -35,7 +34,7 @@ export function DetailsPanel({
             type="button"
             onClick={() => onSelectItem(item.id)}
           >
-            {readableCommand(item.summary, folder)}
+            {readableCommand(itemSummary(item), folder)}
           </button>
         ))}
       </div>
@@ -43,32 +42,26 @@ export function DetailsPanel({
   }
 
   const presentation = presentItem(selected, t);
+  const title = pathInFolder(readableCommand(itemSummary(selected), folder), folder);
   return (
     <div className={styles.content}>
-      <p className={styles.eyebrow}>{presentation.stage}</p>
-      <h2 className={styles.detailTitle}>
-        {readableCommand(selected.summary, folder)}
-      </h2>
-      <dl className={styles.metadata}>
-        <div>
-          <dt>{t("inspector.details.kind", "Kind")}</dt>
-          <dd>{presentation.label}</dd>
-        </div>
-        <div>
-          <dt>{t("inspector.details.status", "Status")}</dt>
-          <dd>{itemStatusText(selected.status, t)}</dd>
-        </div>
-        <div>
-          <dt>{t("inspector.details.item", "Item")}</dt>
-          <dd>{selected.id}</dd>
-        </div>
-        <div>
-          <dt>{t("inspector.details.turn", "Turn")}</dt>
-          <dd>{selected.turnId}</dd>
-        </div>
-      </dl>
-      <h3>{t("inspector.details.payload", "Structured payload")}</h3>
-      <pre>{JSON.stringify(selected.payload, null, 2)}</pre>
+      <h2 className={styles.detailTitle}>{title}</h2>
+      <p className={styles.note}>
+        {presentation.label} · {itemStatusText(selected.status, t)}
+      </p>
+      {presentation.body && presentation.body !== selected.summary ? (
+        <pre>{presentation.body}</pre>
+      ) : null}
+      <details className={styles.raw}>
+        <summary>{t("inspector.details.payload", "Raw record")}</summary>
+        <pre>
+          {JSON.stringify(
+            { id: selected.id, turnId: selected.turnId, ...selected.payload },
+            null,
+            2,
+          )}
+        </pre>
+      </details>
     </div>
   );
 }

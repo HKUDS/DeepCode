@@ -150,7 +150,7 @@ def _validation_error(validation: dict[str, Any]) -> str:
         parts.append(f"missing required sections: {missing}")
     if yaml_error:
         parts.append(f"YAML issue: {yaml_error}")
-    return "; ".join(parts) or "plan failed validation"
+    return "\n".join(parts) or "plan failed validation"
 
 
 def _build_revision_prompt(
@@ -448,7 +448,7 @@ async def run_plan_review_gate(
                 continue
             replacement_validation = validate_plan_text(replacement)
             if not replacement_validation.get("valid", False):
-                last_error = _validation_error(replacement_validation)
+                last_error = f"The plan was not changed: {_validation_error(replacement_validation)}"
                 write_plan_file(path, plan)
                 append_plan_review_event(
                     paper_dir,
@@ -507,13 +507,15 @@ async def run_plan_review_gate(
                     logger=logger,
                 )
             except Exception as exc:
-                last_error = f"{type(exc).__name__}: {exc}"
+                last_error = (
+                    f"The plan was not changed: {str(exc) or type(exc).__name__}"
+                )
                 append_plan_review_event(
                     paper_dir,
                     {
                         "event": "revision_failed",
                         "round": modification_round,
-                        "error": last_error,
+                        "error": f"{type(exc).__name__}: {exc}",
                     },
                 )
                 continue

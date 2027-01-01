@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from app_server import runtime_probe
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_ROOT = REPOSITORY_ROOT / "desktop" / "scripts"
 
@@ -175,8 +177,11 @@ def test_sidecar_bundles_every_file_backed_runtime_resource():
 
     assert ("core/mcp/presets.json", "core/mcp") in bundled
     # Run as files by the frozen executable (core.platform_compat.script_command).
-    assert ("core/harness/windows_sandbox.py", "core/harness") in bundled
-    assert ("core/harness/code_mode/_runner.py", "core/harness/code_mode") in bundled
+    for script in runtime_probe.HELPER_SCRIPTS:
+        assert (script, script.rpartition("/")[0]) in bundled
+        assert (
+            script.removesuffix(".py").replace("/", ".") in sidecar_build.HIDDEN_IMPORTS
+        )
     assert ("app_server/web_assets", "app_server/web_assets") in bundled
     # The frontend is a generated release input; source-only Python test jobs
     # need not have run npm. build-sidecar itself requires it before packaging.

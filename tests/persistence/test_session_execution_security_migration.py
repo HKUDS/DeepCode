@@ -138,7 +138,9 @@ def test_v14_adds_session_override_and_immutable_turn_snapshot(
         TurnRepository(connection).add(snapshotted_turn)
 
     with database.read() as connection:
-        assert ThreadRepository(connection).get(updated_thread.id) == updated_thread
+        assert ThreadRepository(connection).get(updated_thread.id) == replace(
+            updated_thread, queued=True
+        )
         assert TurnRepository(connection).get(snapshotted_turn.id) == snapshotted_turn
         with pytest.raises(sqlite3.IntegrityError):
             connection.execute(
@@ -183,7 +185,9 @@ def test_v14_session_execution_security_migration_is_reversible(
         assert "execution_security_profile_json" not in {
             row["name"] for row in connection.execute("PRAGMA table_info(turns)")
         }
-        assert ThreadRepository(connection).get(thread.id) == thread
+        assert ThreadRepository(connection).get(thread.id) == replace(
+            thread, queued=True
+        )
         assert TurnRepository(connection).get(turn.id) == turn
 
         migrate(connection, 14)

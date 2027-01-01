@@ -26,6 +26,10 @@ Use `/goal show` to see progress. If you need a break, enter `/goal pause`;
 use `/goal resume` when you want to continue. To change the objective, enter
 `/goal edit` followed by the updated instructions.
 
+In Desktop and Web, `/goal` with your objective opens the Goal form with it filled
+in, and `/goal pause` and `/goal resume` work as well. The other actions are
+buttons on the Goal card above the message box.
+
 If your objective starts with the name of a Goal command, write `/goal set`
 before it, for example `/goal set clear out the unused feature flags`. Text
 after a command that takes no argument, such as `clear`, is also treated as a
@@ -119,7 +123,7 @@ use one. Checks run whatever `goal.completionVerifier` is set to.
 ### A verifier
 
 Set `goal.completionVerifier` in your [configuration](configuration.md), or
-in Desktop under **Settings → General → Goal completion checks**:
+in Desktop under **Settings → General → Before a Goal is recorded complete**:
 
 - `"rule"` turns the claim back while the latest check failed or nothing was
   done in that Turn. It reads a command's exit code, which for a pipeline is
@@ -220,9 +224,13 @@ deepcode automation enable AUTO_ID
 ```
 
 To pause future runs, use `deepcode automation disable AUTO_ID`. A task already
-running will keep going; open its Session if you want to stop it. Review the
-Project's permissions before unattended use, since tasks that need approval
-still require your response.
+running will keep going; open its Session if you want to stop it.
+
+A run has the access chosen in the Automation's Session, or the default access in
+your settings. With **Ask**, tasks that need approval still wait for your response.
+With **Read only** they are denied, and with **Full access** they run without asking.
+Automations you made in an earlier version follow this rule from their next run. To
+keep one asking, open its Session and choose **Ask** there.
 
 You can close Desktop, Web, and the TUI while an Automation is scheduled. Keep
 the computer awake and the background service running. Use

@@ -83,6 +83,9 @@ class GoalOutcome:
     decided_by_turn_id: str | None
     decided_at: datetime
     evidence_refs: tuple[GoalEvidenceRef, ...] = ()
+    # Why the runtime stopped the Goal, for clients to say in the user's
+    # language: the failed Turn's stop reason, or a stop of the Goal's own.
+    reason_code: str | None = None
 
     def __post_init__(self) -> None:
         if self.status not in {

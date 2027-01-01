@@ -2,8 +2,8 @@
  * Model list editor — dsh's row grammar: one bordered row per declared
  * model with Model ID and Display name up front and capacities behind the
  * row's own disclosure. Capacity fields accept K/M suffixes (1M = 1000K)
- * and store plain counts; text that does not parse stays on screen so the
- * save-time rejection names a row that is still visible. Rows are the
+ * and store plain counts; text that does not parse stays on screen, and the
+ * entry holds NaN for it, which keeps the form from being saved. Rows are the
  * config file's own entries; supported declarations are edited field-wise
  * while an entry with only an id stays a plain id when saved.
  *
@@ -185,27 +185,36 @@ function CapacityField({
   value: number | null | undefined;
   onChange(value: number | null): void;
 }) {
-  // Controlled by the stored value, with a local draft only while the text
-  // does not parse — so a value that WAS accepted can never linger on
-  // screen after the row it belonged to is gone.
+  // Controlled by the stored value. The typed text shows only while it means
+  // that value, so it can never linger on screen after the row it belonged to
+  // is gone.
   const { t } = useTranslation();
   const [draft, setDraft] = useState<string | null>(null);
+  const invalid = Number.isNaN(value);
+  const typed = draft !== null && Object.is(parseCapacity(draft), value ?? null);
   return (
     <label>
       {label}
       <input
-        value={draft ?? capacityText(value)}
+        value={typed ? draft : capacityText(value)}
+        aria-invalid={invalid}
         placeholder={t("provider.models.capacityHint", "Inherit · e.g. 128K or 1M")}
         onChange={(event) => {
-          const text = event.target.value;
-          setDraft(text);
-          const parsed = parseCapacity(text);
-          // Unparseable text stays on screen; the stored value only moves
-          // when the text is a real capacity.
-          if (!Number.isNaN(parsed)) onChange(parsed);
+          setDraft(event.target.value);
+          onChange(parseCapacity(event.target.value));
         }}
-        onBlur={() => setDraft(null)}
+        onBlur={() => {
+          if (!invalid) setDraft(null);
+        }}
       />
+      {invalid ? (
+        <small>
+          {t(
+            "provider.models.capacityInvalid",
+            "Enter a number such as 128K, 1M or 200,000.",
+          )}
+        </small>
+      ) : null}
     </label>
   );
 }

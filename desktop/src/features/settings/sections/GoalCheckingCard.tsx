@@ -10,7 +10,7 @@ import type {
   JsonObject,
   SettingsSnapshot,
 } from "../../../generated/app-server";
-import styles from "../../management/ManagementWorkspace.module.css";
+import { SettingRow } from "../SettingRow";
 
 type Verifier = "off" | "rule" | "reviewer";
 
@@ -46,43 +46,40 @@ export function GoalCheckingCard({
   onUpdate,
 }: GoalCheckingCardProps) {
   const { t } = useTranslation();
-  const current = settings?.goal?.completionVerifier ?? "off";
+  const inProject = scope === "project";
+  const own = inProject
+    ? settings?.projectCompletionVerifier
+    : settings?.userCompletionVerifier;
+  const current = own ?? settings?.userCompletionVerifier ?? "off";
   const selected = OPTIONS.find((option) => option.value === current) ?? OPTIONS[0];
   return (
-    <section className={styles.formCard}>
-      <header>
-        <div>
-          <h2>{t("settings.goalChecking.title", "Goal completion checks")}</h2>
-        </div>
-      </header>
-      <div className={styles.formGrid}>
-        <label>
-          {t("settings.goalChecking.label", "Before a Goal is recorded complete")}
-          <select
-            value={current}
-            disabled={busy || !settings}
-            onChange={(event) =>
-              void onUpdate(
-                { goal: { completionVerifier: event.target.value as Verifier } },
-                scope,
-              )
-            }
-          >
-            {OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {t(`settings.goalChecking.${option.value}`, option.label)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <p className={styles.note}>
-        {t(`settings.goalChecking.${selected.value}Note`, selected.note)}{" "}
-        {t(
-          "settings.goalChecking.checksNote",
-          "Checks you confirm for a Goal always run: DeepCode runs their commands itself before accepting completion.",
-        )}
-      </p>
-    </section>
+    <SettingRow
+      label={t("settings.goalChecking.label", "Before a Goal is recorded complete")}
+      hint={t(`settings.goalChecking.${selected.value}Note`, selected.note)}
+    >
+      {(id) => (
+        <select
+          id={id}
+          value={own ?? (inProject ? "" : current)}
+          disabled={!settings}
+          aria-busy={busy}
+          onChange={(event) => {
+            const completionVerifier = (event.target.value as Verifier | "") || null;
+            void onUpdate({ goal: { completionVerifier } }, scope);
+          }}
+        >
+          {inProject ? (
+            <option value="">
+              {t("settings.permissions.inherit", "Inherit user default")}
+            </option>
+          ) : null}
+          {OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {t(`settings.goalChecking.${option.value}`, option.label)}
+            </option>
+          ))}
+        </select>
+      )}
+    </SettingRow>
   );
 }

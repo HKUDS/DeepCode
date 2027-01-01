@@ -15,6 +15,7 @@ import httpx
 
 from core.config import ManualModelConfig, deepcode_home
 from core.file_lock import exclusive_file_lock
+from core.observability.records import hide_url_secrets
 from core.private_storage import ensure_private_directory, open_private_file
 from core.providers.catalog import known_model_ids, resolve_model_info
 from core.providers.profiles import ConnectionResolver, ResolvedConnection
@@ -201,7 +202,7 @@ class ModelCatalogService:
             self._store(result, catalog_revision)
             return result
         except Exception as exc:  # noqa: BLE001 - stale cache is deliberate UX
-            detail = _safe_error(exc)
+            detail = catalog_error(exc)
             if cached is not None:
                 return ModelCatalog(
                     connection.id,
@@ -294,11 +295,16 @@ class ModelCatalogService:
             response = client.get(url, headers=headers)
             response.raise_for_status()
             payload = response.json()
-        if payload.get("error"):
+        if isinstance(payload, dict) and payload.get("error"):
             # A gateway can return HTTP 200 with a partial list and an error.
             # Do not cache it or echo a provider message that may contain a key.
             raise ValueError("provider returned an error in the model catalog")
-        rows = payload.get("data", payload.get("models", payload))
+        # Some servers answer with the bare list.
+        rows = (
+            payload.get("data", payload.get("models"))
+            if isinstance(payload, dict)
+            else payload
+        )
         if not isinstance(rows, list):
             raise TypeError("provider model response has no data array")
         parsed = tuple(
@@ -570,10 +576,28 @@ def _looks_native(model_id: str, provider_name: str) -> bool:
     return lower.startswith(markers.get(provider_name, ()))
 
 
-def _safe_error(exc: Exception) -> str:
+def catalog_error(exc: Exception) -> str:
+    """Why a model list could not be read, in words for the person who asked."""
     if isinstance(exc, httpx.HTTPStatusError):
-        return f"HTTP {exc.response.status_code} from model catalog"
+        status = exc.response.status_code
+        if status in {401, 403}:
+            return f"The server did not accept the key, or needs one (HTTP {status})"
+        return f"HTTP {status} from model catalog"
+    if isinstance(exc, httpx.TimeoutException):
+        return "The server did not answer in time"
+    if isinstance(exc, httpx.UnsupportedProtocol):
+        return "The address must start with http:// or https://"
+    if isinstance(exc, httpx.LocalProtocolError):
+        # Its text quotes the header, and with it the key.
+        return "The key or a header holds a character that cannot be sent"
+    if isinstance(exc, httpx.TransportError):
+        reason = hide_url_secrets(str(exc) or type(exc).__name__)
+        return f"Could not connect to the server ({reason[:250]})"
+    if isinstance(exc, json.JSONDecodeError):
+        return "The server answered with something other than a model list"
+    if isinstance(exc, ValueError):
+        return str(exc)[:300]
     return f"{type(exc).__name__}: {exc}"[:300]
 
 
-__all__ = ["CatalogModel", "ModelCatalog", "ModelCatalogService"]
+__all__ = ["CatalogModel", "ModelCatalog", "ModelCatalogService", "catalog_error"]

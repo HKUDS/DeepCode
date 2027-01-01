@@ -1,48 +1,8 @@
-.emptyRail,
 .rail {
+  position: relative;
   width: var(--conversation-width);
   margin: 0 auto 8px;
   pointer-events: auto;
-}
-
-.emptyRail {
-  display: flex;
-  min-height: 34px;
-  align-items: center;
-  gap: 7px;
-  padding: 0 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface-raised) 84%, transparent);
-  color: var(--text-secondary);
-  backdrop-filter: blur(14px);
-}
-
-.emptyRail:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--surface-raised);
-  color: var(--text-primary);
-}
-
-.emptyRail > svg {
-  color: var(--signal);
-}
-
-.emptyRail span {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-}
-
-.emptyRail small {
-  overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: var(--text-2xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.rail {
-  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   border: 1px solid var(--border-subtle);
@@ -84,6 +44,7 @@
 }
 
 .rail[data-status="blocked"] .statusMark,
+.rail[data-status="stopped"] .statusMark,
 .rail[data-status="budget_limited"] .statusMark {
   background: var(--attention-soft);
   color: var(--attention);
@@ -111,6 +72,14 @@
   gap: 4px;
   color: var(--text-tertiary);
   font: var(--text-2xs) var(--font-ui);
+}
+
+.summaryText .stopReason {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 
 .summaryText i {
@@ -224,10 +193,8 @@
 .outcome {
   display: grid;
   gap: 6px;
-  padding: 9px 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-inset);
+  padding: 10px 0;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .outcome > small {
@@ -245,19 +212,27 @@
   color: var(--text-tertiary);
 }
 
-.editor {
-  position: absolute;
-  z-index: 3;
-  right: 0;
-  bottom: calc(100% + 8px);
-  left: 0;
+.backdrop {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
   display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--scrim);
+}
+
+.editor {
+  display: grid;
+  width: min(560px, 100%);
+  max-height: 100%;
   gap: 11px;
-  padding: 14px;
-  border: 1px solid var(--border-strong);
+  padding: 16px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   background: var(--surface-raised);
-  box-shadow: var(--shadow-menu);
+  box-shadow: var(--shadow-float);
 }
 
 .editor > header,
@@ -301,6 +276,12 @@
 .editor label {
   display: grid;
   gap: 5px;
+}
+
+.limits {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
 }
 
 .editor label > span,
@@ -363,7 +344,7 @@
 
 .skillList {
   display: flex;
-  max-height: 74px;
+  max-height: 104px;
   flex-wrap: wrap;
   gap: 5px;
   overflow-y: auto;
@@ -379,6 +360,10 @@
   border-radius: var(--radius-pill);
   color: var(--text-secondary);
   font-size: var(--text-micro);
+}
+
+.skillList small {
+  color: var(--text-tertiary);
 }
 
 .skillList button[aria-pressed="true"] {
@@ -422,7 +407,7 @@
   }
 
   .summary progress,
-  .emptyRail small,
+  .summary > span:empty,
   .actions button:not(:first-child) {
     display: none;
   }

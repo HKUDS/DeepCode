@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../../app/i18n";
 import { mergeGoalReviews } from "../../app/workspaceState";
-import type { Goal, GoalReview } from "../../generated/app-server";
-import { GoalRail } from "./GoalRail";
+import type { Goal, GoalOutcome, GoalReview } from "../../generated/app-server";
+import { GoalRail, type GoalRailHandle } from "./GoalRail";
 
 initI18n();
 
@@ -99,6 +100,11 @@ describe("GoalRail checks and reviews", () => {
     expect(onDismissChecks).toHaveBeenCalled();
   });
 
+  it("offers no checks to a Goal that is complete", () => {
+    renderRail({ goal: { ...goal, status: "complete" } });
+    expect(screen.queryByRole("region", { name: "Proposed checks" })).toBeNull();
+  });
+
   it("shows the latest review's verdict on the card and its table when opened", () => {
     renderRail({
       goal: { ...goal, proposedChecks: [] },
@@ -146,6 +152,90 @@ describe("GoalRail checks and reviews", () => {
 });
 
 describe("mergeGoalReviews", () => {
+  it("says DeepCode stopped the Goal, and why, without opening it", () => {
+    const outcome: GoalOutcome = {
+      status: "blocked",
+      reason: "Stopped: the last 3 automatic Turns did no work.",
+      reasonCode: "no_work",
+      source: "runtime",
+      decidedByTurnId: "turn-1",
+      decidedAt: "2026-11-02T01:05:00Z",
+      evidenceRefs: [],
+    };
+    renderRail({ goal: { ...goal, status: "blocked", proposedChecks: [] }, outcome });
+    expect(screen.getByText("Stopped")).toBeTruthy();
+    expect(screen.getByText("The last automatic Turns did no work.")).toBeTruthy();
+    expect(screen.queryByText("Needs input")).toBeNull();
+  });
+
+  it("offers a Goal at its limit the one step that helps", async () => {
+    const onSet = vi.fn(async () => true);
+    renderRail({
+      goal: { ...goal, status: "budget_limited", tokenBudget: 100, proposedChecks: [] },
+      onSet,
+    });
+    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Raise the limit" }));
+    fireEvent.change(screen.getByLabelText(/Token budget/), { target: { value: "500" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save & resume" }));
+    expect(onSet).toHaveBeenCalledWith(
+      expect.objectContaining({ tokenBudget: 500, resume: true }),
+    );
+  });
+
+  it("keeps a new Goal's text when its form is closed, and asks before dropping an edit", async () => {
+    const opener = createRef<GoalRailHandle>();
+    const form = (props: Partial<Parameters<typeof GoalRail>[0]> = {}) => (
+      <GoalRail
+        ref={opener}
+        goal={null}
+        outcome={null}
+        turns={[]}
+        enabled
+        busy={false}
+        skills={[]}
+        onSet={async () => true}
+        onPause={async () => {}}
+        onResume={async () => {}}
+        onContinue={async () => {}}
+        onClear={async () => {}}
+        onSelectEvidence={() => {}}
+        {...props}
+      />
+    );
+    const { rerender } = render(form());
+    const text = () => screen.getByLabelText<HTMLTextAreaElement>("Outcome");
+    act(() => opener.current?.openEditor());
+    fireEvent.change(text(), { target: { value: "Ship the cart" } });
+    fireEvent.click(screen.getByRole("button", { name: "Close Goal editor" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => opener.current?.openEditor());
+    expect(text().value).toBe("Ship the cart");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    rerender(form({ goal }));
+    act(() => opener.current?.openEditor());
+    expect(text().value).toBe(goal.objective);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const minutes = screen.getByLabelText<HTMLInputElement>(/minutes/i);
+    fireEvent.change(minutes, { target: { value: "45" } });
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Close Goal editor" })),
+    );
+    expect(minutes.value).toBe("45");
+    fireEvent.change(text(), { target: { value: "Something else" } });
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Close Goal editor" })),
+    );
+    expect(text().value).toBe("Something else");
+    confirm.mockReturnValue(true);
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Close Goal editor" })),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    confirm.mockRestore();
+  });
+
   it("adds newly published reviews once, oldest first", () => {
     const first = review({ recordedAt: "2026-11-02T01:01:00Z" });
     const second = review({ recordedAt: "2026-11-02T01:02:00Z" });

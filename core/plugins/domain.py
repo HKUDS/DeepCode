@@ -19,6 +19,12 @@ class PluginStatus(StrEnum):
 class PluginComponentKind(StrEnum):
     SKILLS = "skills"
     MCP = "mcp"
+    # Parts other products run and DeepCode does not: named, never loaded.
+    COMMANDS = "commands"
+    AGENTS = "agents"
+    HOOKS = "hooks"
+    LSP = "lsp"
+    APPS = "apps"
 
 
 class PluginComponentStatus(StrEnum):
@@ -93,6 +99,8 @@ class PluginMetadata:
     license: str | None = None
     keywords: tuple[str, ...] = ()
     extension_namespaces: tuple[str, ...] = ()
+    display_name: str | None = None
+    prompts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +111,9 @@ class PluginComponent:
     item_count: int | None = None
     revision: str | None = None
     diagnostics: tuple[PluginDiagnostic, ...] = ()
+    # Skills only: package folders that are a Skill or hold Skills, for formats
+    # that let a package name its own ("." is the package itself).
+    folders: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

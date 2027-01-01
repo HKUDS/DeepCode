@@ -132,6 +132,27 @@ python -m unittest discover -v
 - `/model` 切换后续回合使用的模型。`/compact` 压缩较早的上下文。
   `/stop` 中断当前回合。要让持续任务也暂停，请用 `/goal pause`。
 
+### 退回到某句话之前
+
+在网页端或桌面端把鼠标移到你发过的一句话上，点旁边的 **↶**；要退回最近一句，也可以输入
+`/rewind`。这句话和它之后的内容会收起来，DeepCode 之后改过的文件变回原样，这句话放回输入框，
+改好就能重发。在发出新的内容、使用 `/compact` 或 `/clear` 之前，点输入框上方的**撤销**可以全部恢复。
+
+退回之前会列出文件让你选。你自己或别的程序后来改过的文件会标出来，默认不选。
+
+终端里输入 `/rewind`，先选退回到哪一句，再选文件要不要一起退回（全部或都不）。后来改过的文件保持原样，
+退回后会列出来。`/rewind undo` 撤销最近一步。
+
+- 会话文件夹里的文件都管，不管是直接编辑的还是命令改的，有没有 Git 都行。你自己的 Git
+  仓库不会被动，提交也还在。
+- 一轮开始时已被 Git 忽略的文件、`node_modules`、`.venv` 和 `venv` 文件夹、超过 10 MB 的文件、
+  文件夹里的其他 Git 仓库，以及 DeepCode 读不了的内容都没有留底，保持现状。
+- 文件夹特别大，或者就是你的主目录时不留底，只能退回对话，界面会说明。一次改了好几千个文件时也是这样。
+- 装过的软件包、数据库和已经发出去的内容不会退回。在 Mac 上，只改大小写的重命名也不会退回。
+- 留底放在 `~/.deepcode/file-history/`，保存 30 天，删除会话时一起删掉。同一个文件夹里别的会话
+  也用到的内容，可能会多留一两天。
+- 正在干活时要先停下，目标要先暂停。论文任务不能退回。
+
 ## 任务验收
 
 在上面的练习会话中输入下面的目标。也可以在桌面端或网页端使用 Goal 面板。
@@ -213,6 +234,22 @@ Windows 工具链及排错步骤见 [Desktop 指南](../../desktop/README.md)。
 
 详见[安全与数据](security.md)。报告漏洞请参阅[安全政策](../../SECURITY.md)。
 
+## 宠物与多窗口
+
+网页端和桌面端的页面上住着一只灯笼鱼：会话在干活、在等你、做完了还是出错了，
+看它就知道。点它可以直接批准其他会话的请求；可以拖、可以扔、可以摸。
+
+- **自定义宠物**：在**设置 → 宠物**里点“让 DeepCode 画一只”，说一句它的样子；
+  也可以用自己的图片、SVG，或给 Codex 做的宠物包（zip）。`~/.codex/pets` 里的
+  宠物会自动出现。
+- **并排和多窗口**（浏览器）：把会话从侧边栏拖到页面右半边就能并排看；按住
+  Command（Windows 和 Linux 是 Ctrl）点会话会在新窗口打开。每个会话有自己的
+  地址，刷新后还在原来的会话。
+- **会话提醒**（浏览器）：在**设置 → 通用**里打开后，会话需要你或做完时系统会通知。
+- **外观**：**设置 → 外观**可以换主题、强调色、会话背景和新会话的问候语。
+
+英文详细说明见 [Companion and windows](make-it-yours.md)。
+
 ## 项目规则与技能
 
 | 你想保留什么 | 放在哪里 | 例子 |
@@ -235,6 +272,8 @@ deepcode exec "解释这个项目的测试结构，不要修改文件" --workspa
 
 持续到达成目标为止的任务用 `deepcode loop`。定期执行的任务用 `deepcode automation`，
 先创建暂停的计划，确认模型和权限，再手动运行一次并检查记录。启用计划后需保持电脑唤醒、后台服务运行。
+自动化使用它自己会话里选的权限，没选就用你设置里的默认权限：Ask 会停下来等你批准，Read only 直接拒绝，
+Full access 不再询问。以前建的自动化从下一次运行起也按这条规则；想让它继续先问你，打开它的会话，把权限选成 Ask。
 `deepcode schedule` 则只在前台调度进程运行期间提交新任务。
 
 [定时任务示例](goals-and-headless.md#persistent-interval-automations) · [命令行参考（中文）](../HEADLESS_AND_AUTOMATION.md#中文)
@@ -258,11 +297,14 @@ deepcode exec "解释这个项目的测试结构，不要修改文件" --workspa
 | 恢复会话、压缩上下文或设置上下文上限 | [会话管理](sessions.md) |
 | 设置项目规则、记忆和可复用技能 | [Skills 与记忆](skills-and-memory.md) |
 | 配置智能体预设、子代理和环境变量 | [配置](configuration.md) |
-| 安装工具和接入 MCP 服务器 | [本地插件](../LOCAL_PLUGINS.md) · [MCP](../integrations/MCP.md) |
+| 安装工具和接入 MCP 服务器 | [插件](../LOCAL_PLUGINS.md) · [MCP](../integrations/MCP.md) |
 | 在桌面端或网页端用语音输入 | [语音输入](dictation.md) |
 | 在定时任务或 CI 中运行 DeepCode | [无界面运行和自动化](../HEADLESS_AND_AUTOMATION.md) |
 | 把论文或技术文档转成代码库 | [Paper2Code 中文指南](../paper2code.zh-CN.md) |
 
-插件可以同时包含技能和 MCP 服务器定义。DeepCode 支持 stdio、SSE 和
+插件可以同时包含技能和 MCP 服务器定义。在**扩展 → 插件**里可以搜索 Claude Code 和
+Codex 的插件目录，也可以粘贴 GitHub 地址；安装前会列出它会加什么、会运行什么命令。
+命令行用 `deepcode plugin search` 和 `deepcode plugin install`。需要密钥的 MCP
+服务器，直接在**扩展 → MCP** 里填，填完会自动测试。DeepCode 支持 stdio、SSE 和
 Streamable HTTP，可从内置目录选择服务器，并通过 OAuth 登录。
 运行 `deepcode mcp serve` 可以让其他客户端把 DeepCode 当作 MCP 服务器使用。

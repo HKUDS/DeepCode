@@ -16,7 +16,8 @@ P4 在 P2/P3 的 Thread、Turn、Item、Approval 与本地 stdio App Server
   discard 必须提交该 revision，并在后端重新计算后才允许执行。
 - `WorktreeService` 只管理确定性 sibling 目录、专属 `deepcode/<threadId>`
   分支和匹配的 ownership manifest。脏 worktree 的清理必须显式 force，
-  活动 Turn 或终端会阻止清理。
+  活动 Turn、终端、CLI 或测试运行会阻止清理。清理时 Session 先回到项目目录，
+  再由 Git 删除文件。
 - `TerminalService` 管理 Thread-owned Unix PTY、窗口大小、进程组和退出通知。
   输出是有界增量通知，不写入 durable event log；应用退出会终止所有会话。
 - `TestService` 只暴露探测到的 pytest/npm/cargo 命令。运行要求 trusted
@@ -40,7 +41,8 @@ Thread fork 随后创建 owned worktree，使并行 Turn 使用隔离 workspace�
 
 App Server 与 Rust bridge 的单条消息上限均为 1 MiB。文件读取/写入限制为
 128 KiB，测试 stdout/stderr 各保留最后 64 KiB，结构化 Diff 同时限制文件数、
-行数和文本字节。若任一结果仍超过协议上限，App Server 返回稳定的
+行数和文本字节：只列出前 500 个文件，放不下的文件照样列出并带 revision，但不带
+内容。若任一结果仍超过协议上限，App Server 返回稳定的
 `RESPONSE_TOO_LARGE` 错误并继续服务，不会让 sidecar 因超长行退出。
 
 ## 安全不变量

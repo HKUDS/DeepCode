@@ -1,0 +1,116 @@
+.message {
+  max-height: 4.8em;
+  margin: 0;
+  padding: 8px 12px;
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+  background: var(--surface-user);
+  color: var(--text-primary);
+}
+
+.files {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.files legend {
+  /* A plain first row, not a label cut into the border. */
+  float: left;
+  width: 100%;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.files ul {
+  clear: both;
+  max-height: 220px;
+  gap: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.files label {
+  display: grid;
+  align-items: baseline;
+  column-gap: 8px;
+  grid-template-columns: auto 1fr auto;
+}
+
+.files li label {
+  padding: 4px 10px;
+}
+
+.files li label:hover {
+  background: var(--surface-hover);
+}
+
+.files small {
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.path {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.files .note {
+  color: var(--attention);
+  grid-column: 2 / -1;
+}
+
+.names,
+.notice > span {
+  max-height: 6em;
+  overflow-y: auto;
+}
+
+.limits {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.error {
+  color: var(--danger);
+}
+
+.notice {
+  display: flex;
+  width: fit-content;
+  max-width: var(--conversation-width);
+  align-items: center;
+  margin: 0 auto 8px;
+  padding: 4px 6px 4px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  gap: 8px;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+
+.notice > svg {
+  flex: none;
+}
+
+.notice button {
+  display: grid;
+  min-height: 26px;
+  flex: none;
+  padding: 0 8px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-weight: var(--weight-bold);
+}
+
+.notice button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}

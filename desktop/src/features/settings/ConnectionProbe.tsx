@@ -48,7 +48,7 @@ export function ConnectionProbe({
   };
   const current = outcome?.fingerprint === fingerprint ? outcome : null;
   return (
-    <fieldset className={styles.wide}>
+    <fieldset className={`${styles.modelsField} ${styles.wide}`}>
       <legend>{t("provider.verifyDraft", "Verify current settings")}</legend>
       <label>
         {t("provider.verifyModel", "Model to verify")}

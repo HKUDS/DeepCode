@@ -88,6 +88,7 @@ class TurnEventProjector:
         self.turn_id = turn_id
         self.final_text: str | None = None
         self.stop_reason: str | None = None
+        self.error_text: str | None = None
         self.saw_terminal = False
         self.failed_writes = 0
         self._final_message_id: str | None = None
@@ -123,6 +124,8 @@ class TurnEventProjector:
             self.stop_reason = message.stop_reason
             if message.final_text:
                 self.final_text = message.final_text
+        elif isinstance(message, ErrorEvent) and not message.warning:
+            self.error_text = message.message
         if (
             isinstance(message, AgentMessage | AgentMessageCompleted)
             and message.phase is AgentMessagePhase.FINAL_ANSWER

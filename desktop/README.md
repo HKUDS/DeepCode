@@ -177,8 +177,8 @@ assistant text. Provider-designated summaries and reasoning details are kept in
 a separate typed timeline item, while opaque continuation state remains
 private.
 
-The transcript picker beside the composer controls presentation independently
-of model effort:
+**Transcript detail**, in the menu beside the Session's title, controls
+presentation independently of model effort:
 
 - **Normal** shows a compact completed reasoning preview and keeps provider
   details behind a disclosure.
@@ -253,7 +253,7 @@ colors are reported in the Appearance panel and leave the current theme intact.
 
 ### Run a durable Goal
 
-Use **Set a Goal** above the Session composer to define one natural-language
+Choose **Set a Goal** in the composer's **+** menu to define one natural-language
 outcome and optional Skills. While it runs, the composer steers the current
 Turn; if that Turn has already ended, the same submission starts the next Turn
 with the same idempotency key. **Queue next** is the only way to request

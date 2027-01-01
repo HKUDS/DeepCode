@@ -12,6 +12,7 @@ from core.plugins.domain import (
     PluginComponentStatus,
     ResolvedPlugin,
 )
+from core.plugins.formats import VENDOR_MANIFESTS
 from core.skills.catalog import (
     MAX_CATALOG_ENTRIES,
     SKILL_FILENAME,
@@ -59,6 +60,7 @@ class PluginSkillProvider:
         self.installation_id = installation_id
         self.workspace = workspace.resolve(strict=True)
         self.authority = SkillAuthority(SkillProviderKind.CUSTOM, installation_id)
+        self._vendor = plugin.package.schema in VENDOR_MANIFESTS
         self._lock = threading.RLock()
         self._signature: tuple[Any, ...] | None = None
         self._catalog: SkillCatalog | None = None
@@ -106,6 +108,14 @@ class PluginSkillProvider:
             if loaded.id != record.id:
                 raise SkillResolutionError("Plugin Skill identity changed during read")
             contents = loaded.require_instructions()
+            if self._vendor:
+                # Written for a product that fills these in before the model
+                # reads the Skill; left alone they name no file.
+                for name, path in (
+                    ("${CLAUDE_PLUGIN_ROOT}", self.plugin.root),
+                    ("${CLAUDE_SKILL_DIR}", record.directory),
+                ):
+                    contents = contents.replace(name, str(path))
             package_revision = loaded.revision
         return SkillReadResult(
             reference=request.reference,
@@ -194,19 +204,21 @@ class PluginSkillProvider:
 
     def _skill_directories(self) -> tuple[Path, ...]:
         component = self.plugin.package.component(PluginComponentKind.SKILLS)
-        if (
-            component is None
-            or component.status is not PluginComponentStatus.READY
-            or component.resource is None
-        ):
+        if component is None or component.status is not PluginComponentStatus.READY:
             return ()
-        root = self.plugin.root / component.resource.value
-        try:
-            children = sorted(root.iterdir(), key=lambda item: item.name.casefold())
-        except OSError:
-            return ()
+        candidates: list[Path] = []
+        for root in self._skill_roots():
+            if component.folders and (root / SKILL_FILENAME).is_file():
+                candidates.append(root)
+                continue
+            try:
+                candidates += sorted(
+                    root.iterdir(), key=lambda item: item.name.casefold()
+                )
+            except OSError:
+                continue
         directories: list[Path] = []
-        for child in children:
+        for child in dict.fromkeys(candidates):
             try:
                 if not child.is_dir():
                     continue
@@ -218,6 +230,15 @@ class PluginSkillProvider:
                 continue
         return tuple(directories)
 
+    def _skill_roots(self) -> tuple[Path, ...]:
+        component = self.plugin.package.component(PluginComponentKind.SKILLS)
+        if component is None:
+            return ()
+        folders = component.folders or (
+            (component.resource.value,) if component.resource is not None else ()
+        )
+        return tuple(self.plugin.root / folder for folder in folders)
+
     def _read_candidate(self, directory: Path) -> SkillRecord:
         return read_skill_candidate(
             root=directory.parent,
@@ -226,7 +247,11 @@ class PluginSkillProvider:
             source_root=SkillSourceRoot.AGENTS,
             trust_boundary=self.plugin.root,
             writable=False,
-            validation_profile=SkillValidationProfile.AGENT_SKILLS_V1,
+            validation_profile=(
+                SkillValidationProfile.DEEPCODE_COMPAT
+                if self._vendor
+                else SkillValidationProfile.AGENT_SKILLS_V1
+            ),
         )
 
     def _decorate(
@@ -257,9 +282,7 @@ class PluginSkillProvider:
 
     def _filesystem_signature(self) -> tuple[Any, ...]:
         values: list[Any] = [self.plugin.package.manifest_revision]
-        component = self.plugin.package.component(PluginComponentKind.SKILLS)
-        if component is not None and component.resource is not None:
-            values.append(_stat_signature(self.plugin.root / component.resource.value))
+        values.extend(_stat_signature(root) for root in self._skill_roots())
         for directory in self._skill_directories()[:MAX_CATALOG_ENTRIES]:
             values.append(_stat_signature(directory / SKILL_FILENAME))
             values.append(_stat_signature(directory / OPENAI_METADATA_PATH))

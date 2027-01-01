@@ -95,6 +95,28 @@ def test_credential_shaped_subtrees_never_echo_values(config_home: Path) -> None
     assert by_path["subagents.codex.env.HTTPS_PROXY"] == "••• (set)"
 
 
+def test_an_address_is_cut_to_its_host(config_home: Path) -> None:
+    # Hosted services take a key in the query, the path or before the host.
+    _write(
+        config_home / "deepcode_config.json",
+        {
+            "mcpServers": {
+                "query": {"url": "https://mcp.example/mcp?exaApiKey=LAB-1"},
+                "path": {"url": "https://mcp.example:8443/LAB-2/mcp"},
+                "user": {"url": "https://me:LAB-3@mcp.example"},
+                "plain": {"url": "http://127.0.0.1:9000"},
+            },
+        },
+    )
+    rows = effective_config_layers(None)
+    assert "LAB-" not in json.dumps(rows)
+    by_path = {r["path"]: r["value"] for r in rows}
+    assert by_path["mcpServers.query.url"] == '"https://mcp.example/…"'
+    assert by_path["mcpServers.path.url"] == '"https://mcp.example:8443/…"'
+    assert by_path["mcpServers.user.url"] == '"https://mcp.example"'
+    assert by_path["mcpServers.plain.url"] == '"http://127.0.0.1:9000"'
+
+
 def test_comments_are_skipped_and_long_values_truncated(
     config_home: Path,
 ) -> None:

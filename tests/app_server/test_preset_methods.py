@@ -73,9 +73,8 @@ def test_preset_roster_selection_and_lock_over_the_wire(tmp_path: Path) -> None:
     sink = io.BytesIO()
 
     assert AppServer(application).serve(source, sink) == 0
-    responses = {
-        message["id"]: message for message in _messages(sink) if "id" in message
-    }
+    messages = _messages(sink)
+    responses = {message["id"]: message for message in messages if "id" in message}
 
     roster = {entry["id"]: entry for entry in responses[2]["result"]["presets"]}
     assert "code-reader" in roster and roster["code-reader"]["trust"] == "system"
@@ -93,6 +92,12 @@ def test_preset_roster_selection_and_lock_over_the_wire(tmp_path: Path) -> None:
 
     assert responses[3]["result"]["agentPreset"] == "code-reader"
     assert responses[4]["result"]["agentPreset"] == "code-reader"
+    # Every window learns of the choice from the Session itself.
+    assert [
+        message["params"]["payload"]["thread"]["agentPreset"]
+        for message in messages
+        if message.get("method") == "thread.updated"
+    ] == ["code-reader"]
 
     # The blank-Session lock, surfaced as an error rather than a silent no-op.
     assert responses[5]["error"]["data"]["code"] == "CONFLICT"

@@ -115,6 +115,21 @@ def is_context_note(message: SessionMessage) -> bool:
     return metadata.get("delivery") in ("mid_turn", "between_turns")
 
 
+def opens_turn(message: SessionMessage) -> bool:
+    """Whether this record is the prompt a Turn began with.
+
+    A compaction checkpoint and a runner's note ride user-role records too,
+    and a Steer is user input to the Turn it was read in.
+    """
+    return (
+        message.role == "user"
+        and bool(message.content)
+        and not is_compaction_checkpoint(message)
+        and not is_context_note(message)
+        and (message.metadata or {}).get("source") != TurnInputSource.STEER.value
+    )
+
+
 def record_fingerprint(message: SessionMessage) -> tuple[Any, ...]:
     metadata = message.metadata or {}
     call_id = str(metadata.get(TOOL_CALL_ID_META) or "")

@@ -47,6 +47,7 @@ from core.observability.context import current_session_id, current_task_id
 from core.observability.records import (
     LLMLogRecord,
     MCPLogRecord,
+    hide_url_secrets,
     sha256_hex,
     truncate,
 )
@@ -86,9 +87,14 @@ class _StdlibBridgeHandler(logging.Handler):
         ):
             frame = frame.f_back
             depth += 1
-        _loguru_logger.opt(depth=depth, exception=record.exc_info).log(
-            level, record.getMessage()
-        )
+        try:
+            message = record.getMessage()
+        except Exception:
+            # As every logging handler does: a bad log call is reported, and
+            # never stops the work it was written for.
+            self.handleError(record)
+            return
+        _loguru_logger.opt(depth=depth, exception=record.exc_info).log(level, message)
 
 
 # ---------------------------------------------------------------------------
@@ -376,8 +382,10 @@ def _inject_context(record: dict[str, Any]) -> None:
     """Loguru patcher: enrich each record with task_id / session_id.
 
     Used as the global ``logger.configure(patcher=...)`` so business
-    code stays untouched.
+    code stays untouched. It also takes the keys out of addresses: httpx
+    logs the whole URL of every request, and so do its errors.
     """
+    record["message"] = hide_url_secrets(record["message"], keep_path=True)
     extra = record.setdefault("extra", {})
     extra.setdefault("task_id", current_task_id())
     extra.setdefault("session_id", current_session_id())
@@ -439,7 +447,8 @@ class _FinishedLine(logging.Formatter):
     """
 
     def format(self, record: logging.LogRecord) -> str:
-        return record.getMessage().rstrip("\n")
+        # The message came without keys in its addresses; a traceback did not.
+        return hide_url_secrets(record.getMessage().rstrip("\n"), keep_path=True)
 
 
 def _serialize_record(record: dict[str, Any], traceback: str = "") -> dict[str, Any]:
@@ -473,7 +482,9 @@ def _serialize_record(record: dict[str, Any], traceback: str = "") -> dict[str, 
         payload["extra"] = extra_payload
     exc = record.get("exception")
     if exc is not None:
-        payload["exception"] = traceback.strip() or repr(exc)
+        payload["exception"] = hide_url_secrets(
+            traceback.strip() or repr(exc), keep_path=True
+        )
     return payload
 
 

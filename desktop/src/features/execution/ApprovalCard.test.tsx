@@ -45,9 +45,10 @@ describe("ApprovalCard", () => {
       />,
     );
     expect(
-      screen.getByRole("button", { name: "Always allow `git status …` this Session" }),
+      screen.getByRole("button", { name: "Always allow git status … this Session" }),
     ).toBeTruthy();
-    expect(screen.getByText("Running a command needs your approval.")).toBeTruthy();
+    expect(screen.getByText("Run this command?")).toBeTruthy();
+    expect(screen.getByText("git status")).toBeTruthy();
   });
 
   it("names the scope in Chinese too", () => {
@@ -63,9 +64,30 @@ describe("ApprovalCard", () => {
       />,
     );
     expect(
-      screen.getByRole("button", { name: "本次会话内始终允许 edits in this workspace" }),
+      screen.getByRole("button", { name: "本次会话内始终允许改这个项目里的文件" }),
     ).toBeTruthy();
     __setLocaleForTests("en");
+  });
+
+  it("puts a web page and an MCP tool in words", () => {
+    const card = (request: Approval["request"]) => (
+      <ApprovalCard approval={approval(request)} busy={false} onRespond={vi.fn()} />
+    );
+    const { rerender } = render(
+      card({ toolName: "web_fetch", arguments: { url: "https://example.com/a" } }),
+    );
+    expect(screen.getByText("Open this web page?")).toBeTruthy();
+    expect(screen.getByText("https://example.com/a")).toBeTruthy();
+
+    rerender(
+      card({
+        toolName: "mcp__github__create_issue",
+        arguments: { title: "Holidays", labels: ["later"] },
+      }),
+    );
+    expect(screen.getByText("Use github: create_issue?")).toBeTruthy();
+    expect(screen.getByText("title").nextElementSibling?.textContent).toBe("Holidays");
+    expect(screen.getByText("labels").nextElementSibling?.textContent).toContain("later");
   });
 
   it("keeps the generic label for a request without a scope", () => {

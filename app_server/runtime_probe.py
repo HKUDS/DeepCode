@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from core.application.workflow_adapter import BUNDLED_SERVERS
 from core.mcp.presets import McpPresetCatalog
 from core.skills import roots as skill_roots
 from core.version import __version__
@@ -58,6 +59,7 @@ def _verify_bundled_skills() -> list[str]:
 HELPER_SCRIPTS = (
     "core/harness/windows_sandbox.py",
     "core/harness/code_mode/_runner.py",
+    *(f"tools/{script}" for script in BUNDLED_SERVERS.values()),
 )
 
 

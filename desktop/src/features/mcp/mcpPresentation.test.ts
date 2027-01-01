@@ -6,13 +6,13 @@ import type { McpServerInfo } from "../../generated/app-server";
 import {
   mcpApprovalLabel,
   mcpAuthLabel,
-  mcpCategoryLabel,
-  mcpConfigurationLabel,
   mcpConfigurationText,
   mcpRuntimeText,
   mcpSourceLabel,
+  mcpStatus,
   mcpStatusLabel,
   mcpTransportLabel,
+  withoutKeys,
 } from "./mcpPresentation";
 
 type Server = McpServerInfo;
@@ -59,18 +59,14 @@ it("says every MCP state in Chinese, not as its raw value", () => {
   const labels = [
     ...SOURCES.map((value) => mcpSourceLabel(value, t)),
     ...TRANSPORTS.map((value) => mcpTransportLabel(value, t)),
-    ...CONFIGURATIONS.map((value) => mcpConfigurationLabel(value, t)),
     ...AUTH.map((value) => mcpAuthLabel(value, t)),
     ...APPROVALS.map((value) => mcpApprovalLabel(value, t)),
     ...RUNTIME.map((value) => mcpStatusLabel(server({ runtimeState: value }), t)),
     ...RUNTIME.filter((value) => value !== "failed").map((value) =>
       mcpRuntimeText(server({ runtimeState: value }), t),
     ),
-    ...["configured", "disabled", "blocked", "missing_credentials"].map((value) =>
-      mcpConfigurationText(server({ configurationState: value as Server["configurationState"] }), t),
-    ),
-    ...["browser", "docs", "web", "api", "design", "productivity", "code", "database"].map(
-      (value) => mcpCategoryLabel(value, t),
+    ...CONFIGURATIONS.filter((value) => value !== "invalid").map((value) =>
+      mcpConfigurationText(server({ configurationState: value }), t),
     ),
   ];
   expect(labels.filter((label) => english(label).length)).toEqual([]);
@@ -82,7 +78,6 @@ it("keeps the service's words where they name the problem", () => {
   expect(mcpConfigurationText(server({ configurationState: "invalid" }), t)).toBe(
     "Configured command is not on PATH",
   );
-  expect(mcpCategoryLabel("robotics", t)).toBe("robotics");
   // An invalid configuration can name a transport that does not exist.
   expect(mcpTransportLabel("http", t)).toBe("http");
 });
@@ -97,4 +92,19 @@ it("shows a runtime state the protocol does not know instead of nothing", () => 
 it("says that auto and approve add no checks over the Session's access", () => {
   const t = i18n.t.bind(i18n);
   expect(mcpApprovalLabel("approve", t)).toBe(mcpApprovalLabel("auto", t));
+});
+
+it("names a key in an address without showing it", () => {
+  expect(withoutKeys("https://u:pw@mcp.example/mcp?exaApiKey=SECRET&mode=fast")).toBe(
+    "https://••••••@mcp.example/mcp?exaApiKey=••••••&mode=••••••",
+  );
+  expect(withoutKeys("https://mcp.example/mcp")).toBe("https://mcp.example/mcp");
+});
+
+it("shows a server that is off as connecting while it is tested", () => {
+  const t = i18n.t.bind(i18n);
+  const tested = server({ enabled: false, runtimeState: "connecting" });
+  expect(mcpStatus(tested)).toBe("connecting");
+  expect(mcpStatusLabel(tested, t)).toBe("连接中");
+  expect(mcpStatus(server({ enabled: false, runtimeState: "tested" }))).toBe("disabled");
 });

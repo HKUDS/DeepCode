@@ -77,7 +77,7 @@ def test_plugin_contract_exposes_local_lifecycle_without_execution_fields() -> N
     assert {"schema", "components", "diagnostics", "manifestRevision"} <= set(
         plugin["required"]
     )
-    assert plugin["properties"]["source"]["const"] == "linked-directory"
+    assert plugin["properties"]["source"]["enum"] == ["linked-directory", "downloaded"]
     assert definitions["PluginCatalogResult"]["required"] == [
         "plugins",
         "diagnostics",
@@ -90,6 +90,9 @@ def test_plugin_contract_exposes_local_lifecycle_without_execution_fields() -> N
         "plugins/add",
         "plugins/set-enabled",
         "plugins/remove",
+        "plugins/catalog",
+        "plugins/preview",
+        "plugins/install",
     } <= set(methods)
     assert definitions["Notifications"]["properties"]["plugins.changed"] == {
         "type": "object",
@@ -291,7 +294,9 @@ def test_provider_verification_params_can_probe_a_project_model() -> None:
     definitions = schema["$defs"]
     params = definitions["ProviderTestParams"]
 
-    assert params["required"] == ["connectionId"]
+    # Without a connection, the one a Session would get is probed.
+    assert params["required"] == []
+    assert "connectionId" in params["properties"]
     assert params["properties"]["projectId"] == {
         "type": "string",
         "pattern": "^proj_",

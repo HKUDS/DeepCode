@@ -109,7 +109,9 @@ class AgentPluginsV1Adapter:
             tuple(diagnostics),
         )
 
-    def discover_components(self, root: Path) -> tuple[PluginComponent, ...]:
+    def discover_components(
+        self, root: Path, _raw: dict[str, Any]
+    ) -> tuple[PluginComponent, ...]:
         components: list[PluginComponent] = []
         skills = _fixed_component(root, SKILLS_RESOURCE, expect_directory=True)
         if skills is not None:

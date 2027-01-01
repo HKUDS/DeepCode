@@ -1,16 +1,12 @@
-import { Check, Copy } from "lucide-react";
 import { Highlight, themes } from "prism-react-renderer";
-import {
-  useEffect,
-  useState,
-  type AnchorHTMLAttributes,
-  type ReactNode,
-} from "react";
+import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { useSystemDarkMode } from "../../app/useSystemDarkMode";
+import { useDarkMode } from "../../app/useDarkMode";
+import { CopyButton } from "../../components/CopyButton";
+import { linkedFile, useOpenFile, useSessionFolder } from "./sessionFolder";
 import styles from "./MarkdownContent.module.css";
 
 interface MarkdownContentProps {
@@ -25,29 +21,13 @@ interface CodeBlockProps {
 
 function CodeBlock({ code, language }: CodeBlockProps) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const darkMode = useSystemDarkMode();
-
-  useEffect(() => {
-    if (!copied) return;
-    const timeout = window.setTimeout(() => setCopied(false), 1600);
-    return () => window.clearTimeout(timeout);
-  }, [copied]);
-
-  const copy = async () => {
-    if (!navigator.clipboard) return;
-    await navigator.clipboard.writeText(code);
-    setCopied(true);
-  };
+  const darkMode = useDarkMode();
 
   return (
     <figure className={styles.codeBlock}>
       <figcaption>
         <span>{language || "text"}</span>
-        <button type="button" onClick={() => void copy()} aria-label={t("markdown.copyCode", "Copy code")}>
-          {copied ? <Check size={14} /> : <Copy size={14} />}
-          {copied ? t("markdown.copied", "Copied") : t("markdown.copy", "Copy")}
-        </button>
+        <CopyButton text={code} label={t("markdown.copyCode", "Copy code")} />
       </figcaption>
       <Highlight
         theme={darkMode ? themes.vsDark : themes.github}
@@ -71,11 +51,29 @@ function CodeBlock({ code, language }: CodeBlockProps) {
   );
 }
 
-function ExternalLink({
-  href,
+/** The web in a new tab, a file of the project in the review panel; no link leads nowhere. */
+function MarkdownLink({
+  href = "",
   children,
   ...props
 }: AnchorHTMLAttributes<HTMLAnchorElement>) {
+  const file = linkedFile(href, useSessionFolder());
+  const openFile = useOpenFile();
+  if (!/^(https?|mailto):/i.test(href)) {
+    // A footnote's number points into this text.
+    if (href.startsWith("#")) return <>{children}</>;
+    if (!file || !openFile) return <code>{children}</code>;
+    return (
+      <button
+        type="button"
+        className={styles.fileLink}
+        title={file}
+        onClick={() => openFile(file)}
+      >
+        {children}
+      </button>
+    );
+  }
   return (
     <a
       {...props}
@@ -88,6 +86,30 @@ function ExternalLink({
   );
 }
 
+// Made once: with new functions on each render React would replace every link
+// and code block with each piece of streamed text, also under a mouse press.
+const COMPONENTS: Components = {
+  a: ({ node, ...props }) => {
+    void node;
+    return <MarkdownLink {...props} />;
+  },
+  pre: ({ children: preChildren }) => <>{preChildren}</>,
+  code: ({ node, className, children: codeChildren, ...props }) => {
+    void node;
+    const code = String(codeChildren).replace(/\n$/, "");
+    const language = /language-([\w-]+)/.exec(className ?? "")?.[1] ?? "";
+    const block = Boolean(language) || String(codeChildren).includes("\n");
+    if (block) {
+      return <CodeBlock code={code} language={language} />;
+    }
+    return (
+      <code {...props} className={className}>
+        {codeChildren as ReactNode}
+      </code>
+    );
+  },
+};
+
 export function MarkdownContent({
   children,
   compact = false,
@@ -96,28 +118,9 @@ export function MarkdownContent({
     <div className={styles.markdown} data-compact={compact}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        skipHtml
-        components={{
-          a: ({ node, ...props }) => {
-            void node;
-            return <ExternalLink {...props} />;
-          },
-          pre: ({ children: preChildren }) => <>{preChildren}</>,
-          code: ({ node, className, children: codeChildren, ...props }) => {
-            void node;
-            const code = String(codeChildren).replace(/\n$/, "");
-            const language = /language-([\w-]+)/.exec(className ?? "")?.[1] ?? "";
-            const block = Boolean(language) || String(codeChildren).includes("\n");
-            if (block) {
-              return <CodeBlock code={code} language={language} />;
-            }
-            return (
-              <code {...props} className={className}>
-                {codeChildren as ReactNode}
-              </code>
-            );
-          },
-        }}
+        // MarkdownLink decides what a link may do, paths like `app.py:3` included.
+        urlTransform={(url, key) => (key === "href" ? url : defaultUrlTransform(url))}
+        components={COMPONENTS}
       >
         {children}
       </ReactMarkdown>
