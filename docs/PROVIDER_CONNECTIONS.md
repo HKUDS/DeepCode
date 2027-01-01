@@ -61,8 +61,9 @@ unknown; it is not displayed as verified support.
 ## Xindu
 
 In **Settings → Models → Add provider**, select **Xindu** and choose
-[Get API Key](https://xindu.xyz). Enter the key, then select **Fetch models
-from provider** to see which IDs the key can access. The template uses
+[Get API Key](https://xindu.xyz). Enter the key, open **Advanced connection
+settings** and select **Fetch models from provider** to see which IDs the
+key can access. The template uses
 `https://xindu.xyz/v1`. New connections in Desktop and Web start with
 **OpenAI Responses**. For a model that requires Chat Completions, select
 **OpenAI Chat Completions** instead.

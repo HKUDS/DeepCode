@@ -18,7 +18,8 @@ for an example.
 ## Configure a connection
 
 In Desktop or Web, open **Settings → Models**. Under **AI providers**, choose
-**Add provider**. Fill in your provider and API key, then click **Save and check**.
+**Add provider**. Enter your API key. Open **Advanced connection settings**
+to choose a protocol or fetch the available models, then click **Save and check**.
 
 ![Model connections in DeepCode settings](https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/settings-models.png)
 
