@@ -72,6 +72,11 @@ Released versions are named in the entry title; the version on PyPI is
   only** stays that way when your default is looser.
 - **No more Sign out button.** The browser stays connected while a page is open,
   and for up to 12 hours after the last one is closed.
+- **Switching keys refreshes the model list.** DeepCode no longer reuses the
+  previous key's catalog. A provider error returned with HTTP 200 no longer
+  replaces the last good list with partial results.
+- **Xindu** is available under **Settings → Models → Add provider** and as
+  a [CLI connection template](docs/PROVIDER_CONNECTIONS.md#xindu).
 
 ## 2026-12-28 · Scripted Goals no longer wait forever
 

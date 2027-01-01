@@ -332,6 +332,7 @@ class ProvidersConfig(_Base):
     forge: ProviderConfig = Field(default_factory=ProviderConfig)
     requesty: ProviderConfig = Field(default_factory=ProviderConfig)
     opper: ProviderConfig = Field(default_factory=ProviderConfig)
+    xindu: ProviderConfig = Field(default_factory=ProviderConfig)
     bedrock: ProviderConfig = Field(default_factory=ProviderConfig)
     anthropic: ProviderConfig = Field(default_factory=ProviderConfig)
     openai: ProviderConfig = Field(default_factory=ProviderConfig)
@@ -1490,7 +1491,9 @@ def make_llm_provider(
     needs_key = auth_mode != "none" and not (
         spec.is_oauth or spec.is_local or spec.is_direct
     )
-    if needs_key and not api_key:
+    if (needs_key and not api_key) or (
+        spec.requires_api_key and (auth_mode == "none" or not (api_key or "").strip())
+    ):
         raise ConfigError(
             f"Provider '{spec.name}' (phase '{phase}') requires providers.{spec.name}.apiKey "
             "in deepcode_config.json"

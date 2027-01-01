@@ -86,6 +86,8 @@ class ResolvedConnection:
 
     @property
     def is_configured(self) -> bool:
+        if self.spec.requires_api_key and not (self.api_key or "").strip():
+            return False
         credential_ready = (
             bool(self.api_key)
             or self.auth == "none"

@@ -36,8 +36,9 @@ deepcode --version
 
 ### 网页端或桌面端
 
-运行 `deepcode web` 打开网页端，或启动已构建的桌面端。打开 **设置 → 模型**，在 **AI 提供方** 中添加连接，保存并检查，
-再到 **智能体模型** 里选择连接和模型。已有会话可以在输入框里切换模型。
+运行 `deepcode web` 打开网页端，或启动已构建的桌面端。打开 **设置 → 模型**，在 **AI 提供方** 中添加连接。
+展开 **高级**，可以选择 **接口协议**，也可以点击 **查一下有哪些模型**。保存并检查后，再到 **智能体模型**
+里选择连接和模型。已有会话可以在输入框里切换模型。
 
 ![在设置中连接模型并选择智能体模型](https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/settings-models.zh.png)
 
@@ -63,7 +64,7 @@ deepcode provider test my-openrouter --model MODEL_ID
 deepcode provider test my-openrouter --model MODEL_ID --agent
 ```
 
-内置模板包括 OpenRouter、Requesty、Opper、Forge、Amazon Bedrock、Anthropic、
+内置模板包括 OpenRouter、Requesty、Opper、[Xindu](../PROVIDER_CONNECTIONS.md#xindu)、Forge、Amazon Bedrock、Anthropic、
 OpenAI、DeepSeek、Gemini、智谱 AI（Zhipu AI）、DashScope、MiniMax、Ollama 和 vLLM。
 运行 `deepcode provider list` 查看连接状态。自定义连接支持 OpenAI Chat Completions、
 OpenAI Responses 和 Anthropic Messages。更多示例见[模型与服务商](models.md)。

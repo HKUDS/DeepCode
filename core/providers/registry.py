@@ -123,6 +123,8 @@ class ProviderSpec:
     detect_by_base_keyword: str = ""
     default_api_base: str = ""
     requires_api_base: bool = False
+    # Some gateways require an API key even to list available models.
+    requires_api_key: bool = False
     strip_model_prefix: bool = False
     supports_max_completion_tokens: bool = False
     model_overrides: tuple[tuple[str, dict[str, Any]], ...] = field(
@@ -238,6 +240,17 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         # Ids are bare pool names such as ``claude-sonnet-4-6``, but a
         # ``provider/model`` id like ``azure/gpt-5.5`` deliberately pins one
         # route, so the prefix must survive rather than be stripped.
+    ),
+    ProviderSpec(
+        name="xindu",
+        keywords=("xindu",),
+        env_key="XINDU_API_KEY",
+        display_name="Xindu",
+        is_gateway=True,
+        endpoint_class="gateway",
+        detect_by_base_keyword="xindu.xyz",
+        default_api_base="https://xindu.xyz/v1",
+        requires_api_key=True,
     ),
     ProviderSpec(
         name="forge",

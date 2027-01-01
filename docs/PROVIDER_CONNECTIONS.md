@@ -58,6 +58,27 @@ longer support sampling, select `compat: {"temperature": false}`. See the
 request, including before legacy image fallback. An unknown capability remains
 unknown; it is not displayed as verified support.
 
+## Xindu
+
+In **Settings → Models → Add provider**, select **Xindu** and choose
+[Get API Key](https://xindu.xyz). Enter the key, open **Advanced connection
+settings** and select **Fetch models from provider** to see which IDs the
+key can access. The template uses
+`https://xindu.xyz/v1`. New connections in Desktop and Web start with
+**OpenAI Responses**. For a model that requires Chat Completions, select
+**OpenAI Chat Completions** instead.
+
+To use the same template from the CLI, set `XINDU_API_KEY` in your environment
+and run:
+
+```sh
+deepcode provider set xindu --template xindu --protocol openai_responses --api-key-env XINDU_API_KEY
+deepcode provider models xindu --refresh
+```
+
+Use `--protocol openai_chat` for Chat Completions. To store the key locally,
+replace `--api-key-env XINDU_API_KEY` with `--api-key` and enter it at the prompt.
+
 ## Configuration during a task
 
 An accepted Turn stores its model, generation/capability settings and a private

@@ -257,6 +257,20 @@
   font-size: var(--text-2xs);
 }
 
+.keyLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 10px;
+  color: var(--signal);
+  text-underline-offset: 3px;
+}
+
+.keyLink:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
 .credentials > small {
   color: var(--text-tertiary);
   font-size: var(--text-micro);
@@ -434,7 +448,11 @@
   }
 
   .form {
-    grid-template-columns: 1fr;
+    overflow-wrap: anywhere;
+  }
+
+  .form fieldset {
+    min-width: 0;
   }
 
   .editor > footer {
@@ -445,9 +463,15 @@
     flex: 1 0 100%;
   }
 
+  .modelsField .actions,
+  .modelFetchRow {
+    flex-wrap: wrap;
+  }
+
+  .form,
   .advanced > div,
   .pair {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .wide {

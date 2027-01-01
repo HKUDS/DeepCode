@@ -19,6 +19,7 @@ from core.observability.records import hide_url_secrets
 from core.private_storage import ensure_private_directory, open_private_file
 from core.providers.catalog import known_model_ids, resolve_model_info
 from core.providers.profiles import ConnectionResolver, ResolvedConnection
+from core.providers.revisions import credential_digest
 from core.providers.reasoning import (
     ModelReasoningCapabilities,
     infer_reasoning_capabilities,
@@ -143,11 +144,13 @@ class ModelCatalogService:
         catalog mode and the declared entries — keying the cache on the
         executable fingerprint alone served a stale listing (up to the TTL)
         after switching a connection to a manual list or editing a
-        declaration. This key covers both, and nothing else.
+        declaration. Model access can also change on key rotation, even
+        when the endpoint and all executable settings stay the same.
         """
         payload = json.dumps(
             {
                 "connection": ConnectionResolver.connection_revision(connection),
+                "credentialDigest": credential_digest(connection.api_key),
                 "modelCatalog": connection.model_catalog_setting,
                 "entries": [
                     entry.model_dump(by_alias=True, exclude_none=True)
@@ -267,6 +270,8 @@ class ModelCatalogService:
         return tuple(sorted(self._fetch(connection), key=lambda item: item.id.lower()))
 
     def _fetch(self, connection: ResolvedConnection) -> tuple[CatalogModel, ...]:
+        if connection.spec.requires_api_key and not connection.is_configured:
+            raise ValueError(f"{connection.spec.label} requires an API key")
         url, headers = _catalog_request(connection)
         origin = httpx.URL(url)
 
@@ -290,6 +295,10 @@ class ModelCatalogService:
             response = client.get(url, headers=headers)
             response.raise_for_status()
             payload = response.json()
+        if isinstance(payload, dict) and payload.get("error"):
+            # A gateway can return HTTP 200 with a partial list and an error.
+            # Do not cache it or echo a provider message that may contain a key.
+            raise ValueError("provider returned an error in the model catalog")
         # Some servers answer with the bare list.
         rows = (
             payload.get("data", payload.get("models"))

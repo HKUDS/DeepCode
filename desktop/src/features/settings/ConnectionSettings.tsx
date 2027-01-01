@@ -1,4 +1,4 @@
-import { Trash2, X } from "lucide-react";
+import { ExternalLink, Trash2, X } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -126,6 +126,10 @@ export function ConnectionSettings({
         )
       : null;
   const endpointRequired = Boolean(selectedTemplate?.requiresApiBase);
+  const showXinduKeyLink =
+    editing?.template === "xindu" &&
+    (!editing.apiBase.trim() ||
+      editing.apiBase.trim() === selectedTemplate?.defaultApiBase);
   const saved = editing?.existing
     ? connections.find(({ id }) => id === editing.id)
     : undefined;
@@ -168,6 +172,7 @@ export function ConnectionSettings({
       template: template.name,
       adapter: template.adapter === "anthropic" ? "anthropic" : "openai_compat",
       apiBase: template.defaultApiBase ?? "",
+      protocol: template.name === "xindu" ? "openai_responses" : emptyDraft.protocol,
       auth: template.local ? "none" : "api_key",
     });
   };
@@ -586,6 +591,17 @@ export function ConnectionSettings({
                 <fieldset className={`${styles.credentials} ${styles.wide}`}>
                   <legend>
                     {t("settings.connections.credential", "Credential")}
+                    {showXinduKeyLink ? (
+                      <a
+                        className={styles.keyLink}
+                        href="https://xindu.xyz"
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {t("settings.connections.getApiKey", "Get API Key")}
+                        <ExternalLink size={12} aria-hidden="true" />
+                      </a>
+                    ) : null}
                   </legend>
                   {shadowed ? (
                     <p className={styles.credentialShadowNote} role="note">

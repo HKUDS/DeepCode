@@ -533,6 +533,7 @@ const ZH_CN: Record<string, string> = {
   "settings.connections.keepSavedKey": "不填就继续用已保存的",
   "settings.connections.pasteKey": "粘贴 API 密钥",
   "settings.connections.apiKey": "API 密钥",
+  "settings.connections.getApiKey": "获取 API 密钥",
   "settings.connections.writeOnly": "保存后不会再显示出来。想用环境变量，在“高级”里填。",
   "settings.connections.models": "模型",
   "settings.connections.noModelsListed": "提供方没有给出模型列表，请手动添加。",

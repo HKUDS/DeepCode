@@ -6,7 +6,7 @@ and switch between them in the same conversation.
 
 ## Supported providers
 
-DeepCode includes templates for OpenRouter, Requesty, Opper, Forge, Amazon
+DeepCode includes templates for OpenRouter, Requesty, Opper, [Xindu](../PROVIDER_CONNECTIONS.md#xindu), Forge, Amazon
 Bedrock, Anthropic, OpenAI, DeepSeek, Gemini, Zhipu AI, DashScope, MiniMax,
 Ollama and vLLM. Run `deepcode provider list` to see which are ready.
 
@@ -18,7 +18,8 @@ for an example.
 ## Configure a connection
 
 In Desktop or Web, open **Settings → Models**. Under **AI providers**, choose
-**Add provider**. Fill in your provider and API key, then click **Save and check**.
+**Add provider**. Enter your API key. Open **Advanced connection settings**
+to choose a protocol or fetch the available models, then click **Save and check**.
 
 ![Model connections in DeepCode settings](https://raw.githubusercontent.com/HKUDS/DeepCode/main/assets/readme/settings-models.png)
 
