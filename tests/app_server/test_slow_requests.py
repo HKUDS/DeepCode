@@ -11,13 +11,31 @@ import asyncio
 import threading
 import time
 
+import pytest
+
 from app_server.native_client import NativeRpcClient
 from core.domain import TrustState
 from tests.app_server.support import control_server
 from tests.app_server.test_native_client import INITIALIZE, publish
 
 
-def test_a_slow_request_does_not_hold_up_its_connection(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("method", "service", "function", "params"),
+    [
+        ("provider/test", "llm", "test", {"connectionId": "deepseek"}),
+        ("model/list", "llm", "list_models", {"connectionId": "deepseek"}),
+        ("provider/discover", "llm", "discover_models", {"connectionId": "deepseek"}),
+        (
+            "dictation/transcribe",
+            "dictation",
+            "transcribe",
+            {"audio": "AA==", "mimeType": "audio/wav"},
+        ),
+    ],
+)
+def test_a_slow_request_does_not_hold_up_its_connection(
+    tmp_path, monkeypatch, method, service, function, params
+):
     async def scenario():
         async with control_server(tmp_path) as (control, _):
             files, lease = publish(control)
@@ -28,7 +46,7 @@ def test_a_slow_request_does_not_hold_up_its_connection(tmp_path, monkeypatch):
                 released.wait(10)
                 return {"ok": True}
 
-            monkeypatch.setattr(application.llm, "test", slow_test)
+            monkeypatch.setattr(getattr(application, service), function, slow_test)
             notifications: list[dict] = []
             client = NativeRpcClient(files, notify=notifications.append)
             workspace = tmp_path / "workspace"
@@ -38,9 +56,7 @@ def test_a_slow_request_does_not_hold_up_its_connection(tmp_path, monkeypatch):
             )
             try:
                 await client.connect(INITIALIZE)
-                slow = asyncio.create_task(
-                    client.request("provider/test", {"connectionId": "deepseek"})
-                )
+                slow = asyncio.create_task(client.request(method, params))
                 await asyncio.sleep(0.3)
 
                 started = time.monotonic()

@@ -108,9 +108,17 @@ class TerminalService:
                 "PTY terminals require the Windows ConPTY adapter"
             )
         self._validate_size(columns, rows)
-        activity_lease = self.sessions.acquire_activity_lease(thread_id)
+        # Not waited for: deleting a large folder would hold up the window.
+        activity_lease = self.sessions.acquire_activity_lease(thread_id, blocking=False)
         if activity_lease is None:
-            raise ThreadNotFoundError(f"thread not found: {thread_id}")
+            self._require_thread(thread_id)
+            raise ConflictError(
+                "session folder is being removed",
+                user_message=(
+                    "This Session's folder is being removed. Open the terminal "
+                    "again when that is done."
+                ),
+            )
         master_fd: int | None = None
         slave_fd: int | None = None
         registered = False

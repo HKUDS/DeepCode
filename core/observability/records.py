@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -305,9 +306,36 @@ def truncate(text: Any, limit: int = 2000) -> str | None:
     return text[:head] + f"...[truncated {len(text) - head} chars]"
 
 
+# It starts at the "://": looking for the scheme from every letter of a long run
+# without one takes quadratic time.
+_URL = re.compile(
+    r"(?<=[a-z0-9+.-])://(?:[^\s/?#\"'<>]*@)?([^\s/?#\"'<>]*)"
+    r"([^\s?#\"'<>]*)([?#][^\s\"'<>]*)?",
+    re.IGNORECASE,
+)
+
+
+def hide_url_secrets(text: str, *, keep_path: bool = False) -> str:
+    """*text* with every address in it cut down to what carries no key.
+
+    Hosted services take their key as ``?apiKey=...``, as ``user:key@host`` or
+    as a part of the path, so only the scheme and host are safe to hand out.
+    ``keep_path`` is for logs, where the path says which call it was.
+    """
+
+    def shorten(match: re.Match[str]) -> str:
+        host, path, rest = match.groups(default="")
+        if keep_path:
+            return f"://{host}{path}" + ("?…" if rest else "")
+        return f"://{host}" + ("/…" if path.strip("/") or rest else path)
+
+    return _URL.sub(shorten, text) if "://" in text else text
+
+
 __all__ = [
     "LLMLogRecord",
     "MCPLogRecord",
+    "hide_url_secrets",
     "SystemLogRecord",
     "canonical_json",
     "compute_entry_hash",

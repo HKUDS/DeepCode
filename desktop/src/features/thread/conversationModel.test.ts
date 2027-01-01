@@ -74,6 +74,18 @@ describe("conversationModel", () => {
     expect(group.completion?.id).toBe("completion");
   });
 
+  it("keeps what the user adds during the work where they said it", () => {
+    const [group] = buildConversationTurns([turn], [
+      item("user", 1, "user_message", "Inspect the repository"),
+      item("tool", 2, "command_execution", "Ran tests"),
+      item("added", 3, "user_message", "Also check the docs"),
+      item("answer", 4, "assistant_message", "Done"),
+    ]);
+
+    expect(group.userMessages.map((message) => message.id)).toEqual(["user"]);
+    expect(group.timeline.map((entry) => entry.id)).toEqual(["tool", "added", "answer"]);
+  });
+
   const activity = (kind: string, subject: string) => ({
     activity: { kind, label: kind, subject },
     text: subject,
@@ -101,6 +113,19 @@ describe("conversationModel", () => {
       ["work:edit", ["edit", "diff"]],
       "final",
     ]);
+  });
+
+  it("does not let a message without words split the steps around it", () => {
+    const [group] = buildConversationTurns(
+      [turn],
+      [
+        item("read-1", 1, "tool_call", "a.py"),
+        item("silent", 2, "assistant_message", ""),
+        item("read-2", 3, "tool_call", "b.py"),
+      ],
+    );
+
+    expect(group!.timeline).toHaveLength(1);
   });
 
   it("leaves a single action, and thinking alone, as they are", () => {
@@ -151,6 +176,8 @@ describe("conversationModel", () => {
       item("legacy", 6, "command_execution", "Ran something"),
       item("mcp", 7, "tool_call", "Browser click", activity("other", "button")),
       item("edit", 8, "file_change", "Edited a.py"),
+      // The user said no: nothing was edited.
+      { ...item("declined", 8, "file_change", "Edited c.py"), status: "declined" as const },
       // A stopped Turn fails its open thinking; that is no failed action.
       { ...item("stopped", 9, "reasoning_summary", "Thinking"), status: "failed" as const },
       { ...item("bad-time", 10, "file_change", "Edited b.py"), createdAt: "not a time" },

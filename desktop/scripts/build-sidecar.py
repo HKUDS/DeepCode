@@ -21,6 +21,13 @@ BUILD_ROOT = DESKTOP_ROOT / "build" / "sidecar"
 DIST_ROOT = BUILD_ROOT / "dist"
 APP_SERVER_ROOT = DIST_ROOT / "deepcode-app-server"
 SIDECAR_ENV_ROOT = BUILD_ROOT / ".venv"
+# The MCP servers of a Paper2Code run (BUNDLED_SERVERS in workflow_adapter.py).
+PAPER_SERVERS = (
+    "code_implementation_server",
+    "command_executor",
+    "code_reference_indexer",
+    "git_command",
+)
 BUNDLED_DATA = (
     (REPOSITORY_ROOT / "app_server" / "web_assets", "app_server/web_assets"),
     (
@@ -45,12 +52,14 @@ BUNDLED_DATA = (
         REPOSITORY_ROOT / "core" / "harness" / "code_mode" / "_runner.py",
         "core/harness/code_mode",
     ),
+    *((REPOSITORY_ROOT / "tools" / f"{name}.py", "tools") for name in PAPER_SERVERS),
 )
 # Nothing imports the helper scripts, so name them for analysis: their own
 # imports (ctypes.wintypes, ...) must be in the bundle.
 HIDDEN_IMPORTS = (
     "core.harness.windows_sandbox",
     "core.harness.code_mode._runner",
+    *(f"tools.{name}" for name in PAPER_SERVERS),
 )
 REQUIRED_IMPORTS = (
     "PyInstaller",

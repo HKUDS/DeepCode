@@ -1323,6 +1323,31 @@ _DROP_SESSION_CONTEXT_WINDOW_V17 = r"""
 ALTER TABLE threads DROP COLUMN context_window;
 """
 
+_PROJECT_HIDDEN_V18 = r"""
+ALTER TABLE projects
+    ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1));
+"""
+
+_DROP_PROJECT_HIDDEN_V18 = r"""
+ALTER TABLE projects DROP COLUMN hidden;
+"""
+
+_SESSION_AGENT_PRESET_V19 = r"""
+ALTER TABLE threads ADD COLUMN agent_preset TEXT;
+"""
+
+_DROP_SESSION_AGENT_PRESET_V19 = r"""
+ALTER TABLE threads DROP COLUMN agent_preset;
+"""
+
+_TURN_REWOUND_V20 = r"""
+ALTER TABLE turns ADD COLUMN rewound_by TEXT;
+"""
+
+_DROP_TURN_REWOUND_V20 = r"""
+ALTER TABLE turns DROP COLUMN rewound_by;
+"""
+
 MIGRATIONS = (
     Migration(1, "initial_domain", _INITIAL_SCHEMA, _DROP_INITIAL_SCHEMA),
     Migration(
@@ -1420,6 +1445,24 @@ MIGRATIONS = (
         "session_context_window",
         _SESSION_CONTEXT_WINDOW_V17,
         _DROP_SESSION_CONTEXT_WINDOW_V17,
+    ),
+    Migration(
+        18,
+        "project_hidden",
+        _PROJECT_HIDDEN_V18,
+        _DROP_PROJECT_HIDDEN_V18,
+    ),
+    Migration(
+        19,
+        "session_agent_preset",
+        _SESSION_AGENT_PRESET_V19,
+        _DROP_SESSION_AGENT_PRESET_V19,
+    ),
+    Migration(
+        20,
+        "turn_rewound",
+        _TURN_REWOUND_V20,
+        _DROP_TURN_REWOUND_V20,
     ),
 )
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1].version

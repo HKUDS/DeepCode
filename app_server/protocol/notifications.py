@@ -1,6 +1,7 @@
 """Server notification names implemented in P1."""
 
 THREAD_UPDATED = "thread.updated"
+THREAD_DELETED = "thread.deleted"
 # Streamed text, live only: offsets instead of a durable sequence.
 ITEM_DELTA = "item.delta"
 SERVER_WARNING = "server.warning"
@@ -10,3 +11,4 @@ SKILLS_CHANGED = "skills.changed"
 PLUGINS_CHANGED = "plugins.changed"
 MCP_CHANGED = "mcp.changed"
 SETTINGS_CHANGED = "settings.changed"
+PROJECTS_CHANGED = "projects.changed"

@@ -1,99 +1,117 @@
+/* The Paper2Code box: stands where the message box stands, and looks like it. */
+
 .region {
-  padding: 15px clamp(22px, 4vw, 52px) 19px;
-  border-top: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--surface-raised) 94%, transparent);
+  padding: 6px 24px 18px;
+}
+
+/* Above the picture, like the rest of the page (App.module.css). */
+:global([data-backdrop]) .region {
+  position: relative;
+  z-index: 1;
 }
 
 .composer,
 .console {
-  width: min(880px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  width: var(--conversation-width);
   margin: 0 auto;
-  overflow: hidden;
+  padding: 12px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   background: var(--surface-raised);
-  box-shadow: var(--shadow-float);
+  box-shadow: var(--shadow-soft);
+}
+
+:global([data-fresh="true"]) .composer,
+:global([data-fresh="true"]) .note {
+  width: min(680px, 100%);
 }
 
 .sourceTabs {
   display: flex;
-  gap: 4px;
-  margin: 8px 10px 0;
-  padding: 4px;
+  gap: 2px;
   overflow-x: auto;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-sidebar);
 }
 
 .sourceTabs button {
   flex: 0 0 auto;
-  min-height: 32px;
+  min-height: 30px;
   padding: 0 10px;
-  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  color: var(--text-tertiary);
-  font: var(--text-xs) var(--font-ui);
-  letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.sourceTabs button:hover {
+  background: var(--surface-hover);
 }
 
 .sourceTabs button[aria-selected="true"] {
-  border-color: var(--border-subtle);
-  background: var(--surface-raised);
+  background: var(--surface-selected);
   color: var(--text-primary);
-  box-shadow: var(--shadow-soft);
 }
 
 .inputRow {
   display: flex;
-  align-items: stretch;
-  gap: 9px;
-  padding: 12px 11px 7px;
 }
 
 .inputRow input,
 .inputRow textarea,
+.file,
 .review textarea {
   min-width: 0;
   flex: 1;
+  min-height: 44px;
   resize: vertical;
-  padding: 11px 13px;
+  padding: 10px 12px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   outline: 0;
-  background: var(--surface-code);
+  background: transparent;
   color: var(--text-primary);
   font-size: var(--text-sm);
   line-height: 1.55;
 }
 
-.inputRow input:focus,
-.inputRow textarea:focus,
-.review textarea:focus {
-  border-color: var(--signal);
-  box-shadow: 0 0 0 2px var(--signal-soft);
+.inputRow textarea {
+  field-sizing: content;
+  max-height: 40vh;
+  resize: none;
 }
 
-.inputRow > button,
-.submit > button,
-.reviewActions > button,
-.danger {
-  min-height: 37px;
-  padding: 0 13px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface-raised);
+.file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-style: dashed;
+  border-color: var(--border-strong);
   color: var(--text-secondary);
-  font-size: var(--text-2xs);
+  text-align: left;
+}
+
+.file[data-chosen="true"] {
+  border-style: solid;
+  color: var(--text-primary);
+}
+
+.file:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.inputRow > button:hover:not(:disabled),
-.submit > button:hover:not(:disabled),
-.reviewActions > button:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text-primary);
+.inputRow input:focus,
+.inputRow textarea:focus,
+.file:focus-visible,
+.review textarea:focus {
+  border-color: var(--signal);
+  box-shadow: 0 0 0 2px var(--signal-soft);
 }
 
 .toolbar,
@@ -102,79 +120,107 @@
 .consoleHead,
 .reviewActions {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.toolbar {
-  min-height: 42px;
-  padding: 4px 10px 9px 13px;
-}
-
-.options {
-  display: flex;
   flex-wrap: wrap;
-  gap: 12px;
-  color: var(--text-secondary);
-  font-size: var(--text-2xs);
-}
-
-.options label {
-  display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
 }
 
-.options input {
-  accent-color: var(--signal);
+.toolbar,
+.runningRow {
+  justify-content: space-between;
 }
 
-.submit > span,
-.runningRow > span {
-  max-width: 310px;
-  overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: var(--text-2xs);
-  text-overflow: ellipsis;
+.submit,
+.reviewActions {
+  justify-content: flex-end;
+}
+
+.submit {
+  margin-left: auto;
+}
+
+.submit > button,
+.runningRow > button,
+.reviewActions > button {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
   white-space: nowrap;
 }
 
+.submit > button:hover:not(:disabled),
+.runningRow > button:hover:not(:disabled),
+.reviewActions > button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
 .submit .primary,
-.reviewActions .primary {
+.reviewActions .primary,
+.submit .primary:hover:not(:disabled),
+.reviewActions .primary:hover:not(:disabled) {
   border-color: var(--text-primary);
   background: var(--text-primary);
   color: var(--text-inverse);
 }
 
-.console {
-  padding: 15px;
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.options input {
+  accent-color: var(--text-primary);
+}
+
+.note,
+.consoleHead > span,
+.runningRow > span,
+.review p {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.note {
+  width: var(--conversation-width);
+  margin: 8px auto 0;
+  padding: 0 12px;
+  overflow-wrap: anywhere;
+}
+
+.note[role="alert"] {
+  margin: 0 auto 8px;
+  color: var(--danger);
+}
+
+/* Like the red in the conversation (ThreadConversation). */
+:global([data-backdrop]) .note[role="alert"] {
+  border-radius: var(--radius-xs);
+  background: var(--surface-canvas);
 }
 
 .consoleHead strong {
-  display: block;
-  margin-top: 3px;
-  font-size: var(--text-base);
-  font-weight: var(--weight-bold);
-  text-transform: capitalize;
+  font-weight: var(--weight-semibold);
 }
 
-.kicker,
-.percent {
-  color: var(--signal);
-  font: var(--text-xs) var(--font-ui);
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-}
-
-.percent {
-  color: var(--text-primary);
-  font-size: var(--text-sm);
+.consoleHead > .percent {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .progress {
-  height: 4px;
-  margin: 13px 0 10px;
+  height: 3px;
   overflow: hidden;
   border-radius: var(--radius-pill);
   background: var(--border-subtle);
@@ -183,72 +229,34 @@
 .progress span {
   display: block;
   height: 100%;
-  background: linear-gradient(90deg, var(--signal), var(--success));
   border-radius: inherit;
+  background: var(--signal);
   transition: width 220ms ease;
 }
 
-.runningRow {
-  padding-top: 3px;
-}
-
-.danger {
+.runningRow > .danger {
+  margin-left: auto;
   color: var(--danger);
 }
 
 .review {
   display: grid;
-  gap: 9px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.review h3 {
-  margin: 3px 0;
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-}
-
-.review p {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
+  gap: 10px;
 }
 
 .review pre {
-  max-height: 150px;
+  max-height: 38vh;
   margin: 0;
-  padding: 11px;
+  padding: 12px;
   overflow: auto;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--surface-code);
-  color: var(--text-secondary);
-  font: var(--text-2xs)/1.55 var(--font-mono);
+  font: var(--text-xs)/1.6 var(--font-mono);
   white-space: pre-wrap;
 }
 
 @media (max-width: 760px) {
   .region {
     padding-inline: 10px;
-  }
-
-  .toolbar,
-  .submit,
-  .runningRow,
-  .reviewActions {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .submit,
-  .reviewActions {
-    width: 100%;
-  }
-
-  .submit > span,
-  .runningRow > span {
-    max-width: none;
-    white-space: normal;
   }
 }

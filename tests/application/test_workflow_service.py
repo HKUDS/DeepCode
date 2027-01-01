@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from core.application import DeepCodeApplication
-from core.application.errors import WorkflowInteractionError
+from core.application.errors import ConflictError, WorkflowInteractionError
 from core.application.workflow_adapter import (
     ArtifactSpec,
     DefaultWorkflowRunner,
@@ -20,8 +20,9 @@ from core.application.workflow_adapter import (
     _normalize_result,
 )
 from core.compat.runtime import get_runtime
-from core.config import ConfigError, home_config_path
+from core.config import ConfigError, home_config_path, load_config_for_workspace
 from core.domain import RuntimeWorker, TrustState
+from core.domain.execution_security import ExecutionAccessPreset
 from core.domain.item import Item, ItemKind, ItemStatus
 from core.domain.thread import ThreadStatus
 from core.domain.turn import Turn, TurnExecutor, TurnStatus
@@ -197,30 +198,87 @@ class _PreflightedRunner(DefaultWorkflowRunner):
         return WorkflowOutcome(status="completed", summary="done")
 
 
-def test_start_refuses_paper2code_without_its_mcp_servers(tmp_path: Path) -> None:
-    """The refusal used to come only once the run executed, leaving a failed
-    run (and its turn) behind for a configuration problem."""
-    application, thread_id, _workspace = _application(tmp_path, _PreflightedRunner())
-    try:
-        with pytest.raises(ConfigError, match="code-implementation, command-executor"):
-            application.workflows.start(
-                thread_id,
-                kind="paper2code",
-                source_type="requirement",
-                source="Build it",
-            )
-        assert application.workflows.list_for_thread(thread_id) == ()
-        assert application.turns.list_for_thread(thread_id) == ()
+def test_only_a_paper2code_run_gets_the_servers_that_ship_with_deepcode(
+    tmp_path: Path,
+) -> None:
+    """They run commands and write files: a new install starts Paper2Code with
+    them, and nothing else ever sees them."""
+    seen: dict[str, object] = {}
 
-        servers = {"code-implementation": {}, "command-executor": {}}
-        home_config_path().parent.mkdir(parents=True, exist_ok=True)
-        home_config_path().write_text(
-            json.dumps({"tools": {"mcpServers": servers}}), encoding="utf-8"
-        )
+    class Runner(_PreflightedRunner):
+        async def run(self, request, callbacks) -> WorkflowOutcome:
+            seen["run"] = get_runtime().config.mcp_servers
+            seen["others"] = load_config_for_workspace(request.workspace).mcp_servers
+            seen["page"] = application.mcp.list(project_id).servers
+            return await super().run(request, callbacks)
+
+    application, thread_id, workspace = _application(tmp_path, Runner())
+    project_id = application.threads.read(thread_id).project_id
+
+    def run() -> dict:
         started = application.workflows.start(
             thread_id, kind="paper2code", source_type="requirement", source="Build it"
         )
         _wait_for(application, started.run.id, WorkflowStatus.COMPLETED)
+        return seen["run"]
+
+    try:
+        servers = run()
+        assert {"code-implementation", "command-executor"} <= set(servers)
+        assert all(Path(server.args[-1]).is_file() for server in servers.values())
+        assert seen["others"] == {} and seen["page"] == ()
+        assert not home_config_path().exists()
+
+        # The user's own entry of the same name wins.
+        mine = {"command-executor": {"command": "mine"}}
+        home_config_path().parent.mkdir(parents=True, exist_ok=True)
+        home_config_path().write_text(
+            json.dumps({"tools": {"mcpServers": mine}}), encoding="utf-8"
+        )
+        servers = run()
+        assert servers["command-executor"].command == "mine"
+        assert "code-implementation" in servers
+        assert list(seen["others"]) == ["command-executor"] and seen["page"] == ()
+    finally:
+        application.close()
+
+
+def test_start_refuses_paper2code_without_the_servers_it_does_not_bring(
+    tmp_path: Path,
+) -> None:
+    """The refusal used to come only once the run executed, leaving a failed
+    run (and its turn) behind for a configuration problem."""
+    application, thread_id, _workspace = _application(tmp_path, _PreflightedRunner())
+    try:
+        with pytest.raises(ConfigError, match="not configured: fetch, filesystem. Add"):
+            application.workflows.start(
+                thread_id,
+                kind="paper2code",
+                source_type="url",
+                source="https://example.com/paper.pdf",
+                options={"enableIndexing": True},
+            )
+        assert application.workflows.list_for_thread(thread_id) == ()
+        assert application.turns.list_for_thread(thread_id) == ()
+    finally:
+        application.close()
+
+
+def test_a_failed_run_says_what_went_wrong_without_the_kind_of_error(
+    tmp_path: Path,
+) -> None:
+    class Runner:
+        async def run(self, request, callbacks) -> WorkflowOutcome:
+            raise ValueError("the paper is empty")
+
+    application, thread_id, _workspace = _application(tmp_path, Runner())
+    try:
+        started = application.workflows.start(
+            thread_id, kind="paper2code", source_type="requirement", source="Build it"
+        )
+        failed = _wait_for(application, started.run.id, WorkflowStatus.FAILED)
+        assert failed.run.error_message == "the paper is empty"
+        assert failed.turn.error_message == "the paper is empty"
     finally:
         application.close()
 
@@ -278,6 +336,23 @@ def test_completed_workflow_projects_progress_and_bounded_artifact(
         assert len(session.tasks) == 1
         assert session.tasks[0].status == "completed"
         assert session.tasks[0].metadata["workflowRunId"] == completed.run.id
+        # What it stored is this run's own; read back, it is not a new Turn.
+        application.threads.reconcile()
+        assert len(application.turns.list_for_thread(thread_id)) == 1
+    finally:
+        application.close()
+
+
+def test_an_uploaded_paper_goes_by_the_name_it_was_sent_with(tmp_path: Path) -> None:
+    application, thread_id, workspace = _application(tmp_path, ScriptedWorkflowRunner())
+    try:
+        paper = workspace / f"deepcode-upload-{'0a' * 12}-paper.md"
+        paper.write_text("# Paper", encoding="utf-8")
+        started = application.workflows.start(
+            thread_id, kind="paper2code", source_type="local", source=str(paper)
+        )
+        assert started.turn.prompt == "Run Paper2Code from local: paper.md"
+        _wait_for(application, started.run.id, WorkflowStatus.COMPLETED)
     finally:
         application.close()
 
@@ -524,6 +599,54 @@ def test_plan_review_waits_and_rejects_stale_interaction(tmp_path: Path) -> None
         plan_item = next(item for item in completed.items if item.kind is ItemKind.PLAN)
         assert plan_item.status is ItemStatus.COMPLETED
         assert plan_item.payload["response"]["decision"] == "approve"
+    finally:
+        application.close()
+
+
+def test_a_read_only_session_runs_no_paper2code(tmp_path: Path) -> None:
+    runner = ScriptedWorkflowRunner(interaction=True, outcomes=("incomplete",))
+    application, thread_id, _workspace = _application(tmp_path, runner)
+    workflows = application.workflows
+
+    def start():
+        return workflows.start(
+            thread_id,
+            kind="paper2code",
+            source_type="requirement",
+            source="Build it",
+        )
+
+    def allow(preset: ExecutionAccessPreset | None) -> None:
+        application.threads.set_access_preset(thread_id, preset)
+
+    try:
+        allow(ExecutionAccessPreset.READ_ONLY)
+        with pytest.raises(ConflictError, match="Read only does not allow"):
+            start()
+        assert workflows.list_for_thread(thread_id) == ()
+
+        allow(ExecutionAccessPreset.ASK)
+        run_id = start().run.id
+        waiting = _wait_for(application, run_id, WorkflowStatus.WAITING)
+        interaction_id = waiting.run.checkpoint["interaction"]["id"]
+        allow(ExecutionAccessPreset.READ_ONLY)
+        for response in (
+            {"action": "approve"},
+            {"decision": "approve"},
+            {"action": "cancel", "skipped": True},
+        ):
+            with pytest.raises(ConflictError, match="Read only does not allow"):
+                workflows.respond(
+                    run_id, interaction_id=interaction_id, response=response
+                )
+        assert workflows.read(run_id).run.status is WorkflowStatus.WAITING
+        workflows.respond(
+            run_id, interaction_id=interaction_id, response={"action": "cancel"}
+        )
+        _wait_for(application, run_id, WorkflowStatus.FAILED)
+        assert runner.responses == [{"action": "cancel"}]
+        with pytest.raises(ConflictError, match="Read only does not allow"):
+            workflows.retry(run_id)
     finally:
         application.close()
 
@@ -839,7 +962,9 @@ def test_closing_interaction_owner_cancels_without_reporting_failure(
         assert closed.run.status is WorkflowStatus.CANCELLED
         assert closed.run.error_code is None
         assert closed.turn.status is TurnStatus.INTERRUPTED
+        assert closed.turn.stop_reason == "application_closed"
         assert closed.turn.execution_owner_id is None
+        assert observer.threads.read(thread_id).status is ThreadStatus.FAILED
     finally:
         observer.close()
         if not owner_closed:

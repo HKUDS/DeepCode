@@ -132,14 +132,14 @@
 
 .popover li strong {
   color: var(--text-secondary);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
   line-height: 1.55;
 }
 
 .popover li[data-status="in_progress"] strong {
   color: var(--text-primary);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-medium);
 }
 
 .popover li[data-status="completed"] strong {

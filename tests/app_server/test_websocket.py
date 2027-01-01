@@ -166,7 +166,7 @@ async def browser_headers(control, client):
     }, ticket
 
 
-def test_browser_auth_origin_replay_logout_and_management_separation(tmp_path):
+def test_browser_auth_origin_replay_and_management_separation(tmp_path):
     async def scenario():
         async with control_server(tmp_path) as (control, client):
             for headers, status in [
@@ -203,19 +203,12 @@ def test_browser_auth_origin_replay_logout_and_management_separation(tmp_path):
                 await client.ws_connect("/api/rpc", headers=session_only)
             assert failure.value.status == 401
             first = await client.ws_connect("/api/rpc", headers=headers)
-            sibling = await client.ws_connect("/api/rpc", headers=headers)
             other_headers, _ = await browser_headers(control, client)
             other = await client.ws_connect("/api/rpc", headers=other_headers)
             await initialize(first)
-            await initialize(sibling)
             await initialize(other)
-            response = await client.post("/auth/logout", headers=headers)
-            assert response.status == 200
-            assert (await first.receive()).type == WSMsgType.CLOSE
-            assert (await sibling.receive()).type == WSMsgType.CLOSE
-            assert await rpc(other, "project/list") == {"projects": []}
-            with pytest.raises(WSServerHandshakeError):
-                await client.ws_connect("/api/rpc", headers=headers)
+            for page in (first, other):
+                assert await rpc(page, "project/list") == {"projects": []}
             assert control.phase == "ready"
 
     asyncio.run(asyncio.wait_for(scenario(), timeout=20))
@@ -296,7 +289,7 @@ def test_ticket_expiry_session_expiry_limits_and_restart():
         sessions.exchange(sessions.issue()["ticket"])
 
 
-@pytest.mark.parametrize("disconnect", ["close", "shutdown", "logout"])
+@pytest.mark.parametrize("disconnect", ["close", "shutdown"])
 def test_network_disconnect_keeps_turn_running_and_other_peer_independent(
     tmp_path, disconnect
 ):
@@ -343,10 +336,6 @@ def test_network_disconnect_keeps_turn_running_and_other_peer_independent(
                 if disconnect == "shutdown":
                     assert await rpc(first, "shutdown") == {"accepted": True}
                     await closed_message(first)
-                elif disconnect == "logout":
-                    assert (
-                        await client.post("/auth/logout", headers=headers)
-                    ).status == 200
                 else:
                     await first.close()
                 assert (await rpc(second, "turn/read", {"turnId": turn_id}))["turn"][
@@ -486,20 +475,20 @@ def test_outbox_overflow_is_bounded_and_finish_preserves_replies():
     asyncio.run(asyncio.wait_for(scenario(), timeout=20))
 
 
-def test_session_expiry_closes_existing_socket_and_rejects_reconnect(tmp_path):
+def test_an_open_page_keeps_its_session_and_an_unused_one_expires(tmp_path):
     async def scenario():
         async with control_server(tmp_path) as (control, client):
             control.browser_auth.SESSION_TTL = 1
             headers, _ = await browser_headers(control, client)
             browser = await client.ws_connect("/api/rpc", headers=headers)
-            native = await client.ws_connect("/api/rpc", headers=auth(control))
             await initialize(browser)
-            await initialize(native)
-            assert (await closed_message(browser)).data == 1008
+            await asyncio.sleep(1.5)
+            assert (await rpc(browser, "project/list"))["projects"] == []
+            await browser.close()
+            await asyncio.sleep(1.2)
             with pytest.raises(WSServerHandshakeError) as failure:
                 await client.ws_connect("/api/rpc", headers=headers)
             assert failure.value.status == 401
-            assert (await rpc(native, "project/list"))["projects"] == []
 
     asyncio.run(asyncio.wait_for(scenario(), timeout=20))
 

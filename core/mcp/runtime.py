@@ -25,6 +25,7 @@ from core.mcp.naming import (
 )
 from core.mcp.tool_baseline import McpServerRef, McpToolBaselines, one_line
 from core.mcp.tools import McpToolAdapter
+from core.observability.records import hide_url_secrets
 
 # Servers whose startup timed out in this process. Every new session would
 # otherwise hold its first Turn for the same timeout again, so later sessions
@@ -40,6 +41,11 @@ def _startup_key(server: ResolvedMcpServer) -> tuple[str, str, str]:
         server.server_id,
         server.definition.model_dump_json(),
     )
+
+
+def _failure(exc: BaseException) -> str:
+    # An HTTP error quotes the address it called, which may carry a key.
+    return hide_url_secrets(f"{type(exc).__name__}: {exc}", keep_path=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,7 +283,7 @@ class McpSessionRuntime:
             for connection, result in zip(connections.values(), results, strict=True):
                 server = connection.server
                 if isinstance(result, BaseException):
-                    error = f"{type(result).__name__}: {result}"
+                    error = _failure(result)
                     if (
                         isinstance(result, TimeoutError)
                         and not server.definition.required
@@ -394,7 +400,7 @@ class McpSessionRuntime:
                 self._publish_statuses()
                 raise
             except BaseException as exc:  # noqa: BLE001 - startup boundary
-                error = f"{type(exc).__name__}: {exc}"
+                error = _failure(exc)
                 self._statuses[server_id] = McpServerRuntimeStatus(
                     server.server_id,
                     server.name,

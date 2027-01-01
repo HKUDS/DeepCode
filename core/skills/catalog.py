@@ -46,9 +46,10 @@ MAX_CATALOG_WARNINGS = 100
 MAX_CATALOG_ENTRIES = 256
 
 _FRONTMATTER_RE = re.compile(r"^---[ \t]*\r?\n(.*?)\r?\n---[ \t]*\r?\n", re.DOTALL)
+# Not inside a Latin word; Chinese text runs into the sign without a space, as
+# the message box knows too (promptSuggestions.ts).
 _TEXT_MENTION_RE = re.compile(
-    r"(?<![\w$])\$([^\s$.,;:!?()\[\]{}<>\"']+)",
-    re.UNICODE,
+    r"(?<![A-Za-z0-9_$])\$([^\s$.,;:!?()\[\]{}<>\"'，。、；：！？（）【】《》“”‘’]+)"
 )
 _AGENT_SKILL_NAME_RE = re.compile(r"^(?!.*--)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
 # A separator inside Claude-style `Tool(argument pattern)` belongs to the pattern.

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +56,9 @@ _AGENT_FIELDS = {
 }
 _PROVIDER_FIELDS = {"apiKey", "apiBase", "extraHeaders"}
 _SECURITY_FIELDS = {"accessPreset", "permissionMode", "permissions", "sandbox"}
+_ACCESS_PRESET = (("security",), ("accessPreset", "access_preset"))
+_DEFAULT_PRESET = (("agents", "defaults"), ("defaultPreset", "default_preset"))
+_COMPLETION_VERIFIER = (("goal",), ("completionVerifier", "completion_verifier"))
 
 
 class SettingsService:
@@ -68,6 +73,17 @@ class SettingsService:
         self.execution_security_policy = (
             execution_security_policy or ExecutionSecurityPolicy()
         )
+        self._listeners: dict[str, Callable[[str], None]] = {}
+
+    def subscribe_project_changes(self, listener: Callable[[str], None]) -> str:
+        """Hear of saved project settings; only the user's file is watched."""
+
+        token = uuid.uuid4().hex
+        self._listeners[token] = listener
+        return token
+
+    def unsubscribe_project_changes(self, token: str) -> None:
+        self._listeners.pop(token, None)
 
     def read(self, project_id: str | None = None) -> dict[str, Any]:
         workspace = self._workspace(project_id)
@@ -131,6 +147,9 @@ class SettingsService:
             )
         except ConfigRevisionConflict as exc:
             raise ConflictError(str(exc)) from exc
+        if scope == "project":
+            for listener in tuple(self._listeners.values()):
+                listener(self.store.revision())
         return self.read(project_id)
 
     def _workspace(self, project_id: str | None) -> Path | None:
@@ -231,11 +250,20 @@ class SettingsService:
         return {
             "configPath": str(self.store.path),
             "agents": config.agents.model_dump(by_alias=True),
+            # Without the project's overrides, so saving to the user file can
+            # start from what that file means.
+            "userAgents": load_config(config_path=self.store.path).agents.model_dump(
+                by_alias=True
+            ),
             "security": config.security.model_dump(by_alias=True),
             "goal": config.goal.model_dump(by_alias=True),
             "permissionModeExplicit": "permission_mode" in security_fields,
             "userAccessPreset": user_access_preset,
             "projectAccessPreset": project_access_preset,
+            "userDefaultPreset": _written(user_raw, _DEFAULT_PRESET),
+            "projectDefaultPreset": _written(project_raw, _DEFAULT_PRESET),
+            "userCompletionVerifier": _written(user_raw, _COMPLETION_VERIFIER),
+            "projectCompletionVerifier": _written(project_raw, _COMPLETION_VERIFIER),
             "resolvedDefaultSecurityProfile": resolved_security.to_dict(),
             "resolvedDefaultSecuritySource": _resolved_security_source(
                 user_raw,
@@ -285,7 +313,7 @@ class SettingsService:
                     ) from exc
 
         try:
-            DeepCodeConfig.model_validate(patch)
+            DeepCodeConfig.model_validate(_merge_settings_patch({}, patch))
         except Exception as exc:
             raise InvalidArgumentError(f"invalid settings patch: {exc}") from exc
 
@@ -308,22 +336,43 @@ def _merge_settings_patch(
     current: dict[str, Any],
     patch: dict[str, Any],
 ) -> dict[str, Any]:
-    """Merge settings while giving optional access overrides real unset semantics."""
+    """Merge settings; ``null`` takes an optional choice out of the file, so
+    the layer below it counts again."""
 
     merged = deep_merge(current, patch)
-    security_patch = patch.get("security")
-    if (
-        isinstance(security_patch, dict)
-        and "accessPreset" in security_patch
-        and security_patch["accessPreset"] is None
-    ):
-        security = merged.get("security")
-        if isinstance(security, dict):
-            security.pop("accessPreset", None)
-            security.pop("access_preset", None)
-            if not security:
-                merged.pop("security", None)
+    for path, names in (_ACCESS_PRESET, _DEFAULT_PRESET, _COMPLETION_VERIFIER):
+        if _section(patch, path).get(names[0], "") is not None:
+            continue
+        section = _section(merged, path)
+        for name in names:
+            section.pop(name, None)
+        for end in range(len(path), 0, -1):
+            if not _section(merged, path[:end]):
+                _section(merged, path[: end - 1]).pop(path[end - 1], None)
     return merged
+
+
+def _section(config: dict[str, Any], path: tuple[str, ...]) -> dict[str, Any]:
+    for key in path:
+        value = config.get(key)
+        if not isinstance(value, dict):
+            return {}
+        config = value
+    return config
+
+
+def _written(
+    config: dict[str, Any], field: tuple[tuple[str, ...], tuple[str, ...]]
+) -> str | None:
+    """What this one file says: ``""`` for a written ``null``, which hides the
+    layer below, and ``None`` when the file leaves the field out."""
+
+    path, names = field
+    section = _section(config, path)
+    for name in names:
+        if name in section:
+            return os.path.expandvars(section[name] or "")
+    return None
 
 
 def _raw_security(config: dict[str, Any]) -> dict[str, Any]:

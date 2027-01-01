@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import {
+  DARK_IMPORTED_THEME_BASE,
   IMPORTED_THEME_TOKEN_NAMES,
   ThemeImportError,
   applyImportedTheme,
@@ -52,6 +53,24 @@ describe("parseVsCodeTheme", () => {
         "included.json",
       ),
     ).toThrow(/include chains are not supported/i);
+    expect(() => parseVsCodeTheme('{\n  "colors": oops\n}', "bad.json")).toThrow(
+      expect.objectContaining({ values: { line: 2 } }),
+    );
+  });
+
+  it("keeps links readable when the focus border is invisible or faint", () => {
+    const signal = (colors: Record<string, string>) =>
+      parseVsCodeTheme(
+        JSON.stringify({ colors: { "editor.background": "#282c34", ...colors } }),
+        "dark.json",
+      ).tokens["--signal"];
+    const base = DARK_IMPORTED_THEME_BASE["--signal"];
+    expect(signal({ focusBorder: "#00000000" })).toBe(base);
+    expect(signal({ focusBorder: "#3e4452" })).toBe(base);
+    expect(signal({ focusBorder: "#61afef" })).toBe("#61afef");
+    expect(
+      signal({ focusBorder: "#3e4452", "textLink.foreground": "#61afef" }),
+    ).toBe("#61afef");
   });
 
   it("derives a useful name from the file without persisting its path", () => {

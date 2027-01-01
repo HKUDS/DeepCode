@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from core.domain.common import JsonObject
+from core.platform_compat import script_command
 
 if TYPE_CHECKING:
     from core.config import DeepCodeConfig
@@ -20,6 +21,15 @@ if TYPE_CHECKING:
 WorkflowOutcomeStatus = Literal["completed", "incomplete", "cancelled"]
 ProgressCallback = Callable[[str, int, int, str, JsonObject], Awaitable[None]]
 InteractionCallback = Callable[[JsonObject], Awaitable[JsonObject]]
+
+# The MCP servers of a Paper2Code run that ship with DeepCode, by the file in
+# ``tools`` that each one is.
+BUNDLED_SERVERS = {
+    "code-implementation": "code_implementation_server.py",
+    "command-executor": "command_executor.py",
+    "code-reference-indexer": "code_reference_indexer.py",
+    "github-downloader": "git_command.py",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,14 +205,32 @@ class DefaultWorkflowRunner:
         )
 
 
+def with_bundled_servers(config: DeepCodeConfig) -> DeepCodeConfig:
+    """``config`` for one Paper2Code run, with the servers that ship with it.
+
+    They run commands and write files, so only the run's own copy holds them,
+    never the configuration that Sessions and automations read. An entry of
+    the user's own with the same name wins.
+    """
+    from core.config import MCPServerSchema
+
+    servers = {
+        name: MCPServerSchema(**entry) for name, entry in _bundled_entries().items()
+    }
+    tools = config.tools.model_copy(
+        update={"mcp_servers": servers | config.tools.mcp_servers}
+    )
+    return config.model_copy(update={"tools": tools})
+
+
 def _require_mcp_servers(
     config: DeepCodeConfig, source_type: str, options: JsonObject, workspace: Path
 ) -> None:
     """Refuse a run whose MCP servers (``tools.mcpServers``) are missing.
 
     The kernel only logs a missing server, deep in the run, and its agent then
-    works with no tools: no file tree is created and no code is written. No
-    default configuration ships, so say what to add.
+    works with no tools: no file tree is created and no code is written. The
+    servers that do not ship with DeepCode are the user's to add, so say how.
     """
     from core.config import ConfigError, home_config_path
 
@@ -218,33 +246,34 @@ def _require_mcp_servers(
         return
     examples = _mcp_server_examples(workspace)
     raise ConfigError(
-        "Paper2Code needs MCP servers that are not configured: "
-        f'{", ".join(missing)}. Add them under "tools" > "mcpServers" in '
-        f"{home_config_path()}, for example:\n"
+        f"Paper2Code needs MCP servers that are not configured: {', '.join(missing)}. "
+        f"Add them under tools > mcpServers in {home_config_path()}, for example:\n"
         + ",\n".join(
             f"  {json.dumps(name)}: {json.dumps(examples[name])}" for name in missing
         )
     )
 
 
+def _bundled_entries() -> dict[str, JsonObject]:
+    """The ``tools.mcpServers`` entries of the servers that ship with DeepCode."""
+
+    root = Path(__file__).resolve().parents[2]
+    # By path, not ``-m``: that looks first in the folder DeepCode was started
+    # in, which may have a ``tools`` of its own. The frozen build needs no
+    # PYTHONPATH, and its files there would break the Python of a run command.
+    env = {} if getattr(sys, "frozen", False) else {"PYTHONPATH": str(root)}
+    entries: dict[str, JsonObject] = {}
+    for name, script in BUNDLED_SERVERS.items():
+        command, *args = script_command(str(root / "tools" / script))
+        entries[name] = {"command": command, "args": args, "env": env}
+    return entries
+
+
 def _mcp_server_examples(workspace: Path) -> dict[str, JsonObject]:
     """A working ``tools.mcpServers`` entry for each server the kernel uses."""
 
-    # The bundled servers live in the ``tools`` package beside ``core``.
-    root = str(Path(__file__).resolve().parents[2])
-
-    def bundled(module: str) -> JsonObject:
-        return {
-            "command": sys.executable,
-            "args": ["-m", module],
-            "env": {"PYTHONPATH": root},
-        }
-
     return {
-        "code-implementation": bundled("tools.code_implementation_server"),
-        "command-executor": bundled("tools.command_executor"),
-        "code-reference-indexer": bundled("tools.code_reference_indexer"),
-        "github-downloader": bundled("tools.git_command"),
+        **_bundled_entries(),
         "fetch": {"command": "uvx", "args": ["mcp-server-fetch"]},
         "filesystem": {
             "command": "npx",

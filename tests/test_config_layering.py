@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -39,6 +40,7 @@ from core.application.execution_security_policy import (  # noqa: E402
     ExecutionSecurityPolicy,
 )
 from core.domain.execution_security import ExecutionAccessPreset  # noqa: E402
+from core.domain.runtime_coordination import ExecutionClass  # noqa: E402
 
 
 def _write_config(directory: Path, data: dict) -> Path:
@@ -578,6 +580,93 @@ def test_project_rules_stay_the_projects_on_every_way_to_a_profile(layered):
             ("ls*", "allow", ExecutionPermissionRuleSource.USER),
             ("*", "allow", ExecutionPermissionRuleSource.PROJECT),
         ], name
+
+
+@pytest.mark.parametrize("chosen_in", ["user file", "Session", "nowhere"])
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("DEEPCODE_PERMISSION_MODE", "full_auto"),
+        ("DEEPCODE_SANDBOX", "off"),
+        ("DEEPCODE_SECURITY__ACCESS_PRESET", "full_access"),
+        ("DEEPCODE_SECURITY__PERMISSIONS", '{"bash": "allow"}'),
+    ],
+)
+def test_an_automation_takes_no_access_from_the_environment(
+    layered, monkeypatch, variable, value, chosen_in
+):
+    home, project = layered
+    if chosen_in == "user file":
+        _write_config(home, {"security": {"permissionMode": "default"}})
+    session = SimpleNamespace(
+        workspace_path=str(project),
+        access_preset_override=(
+            ExecutionAccessPreset.ASK if chosen_in == "Session" else None
+        ),
+    )
+
+    def resolve():
+        return ExecutionSecurityPolicy().resolve(
+            session, execution_class=ExecutionClass.SCHEDULED_AUTOMATION
+        )
+
+    own = resolve()
+    monkeypatch.setenv(variable, value)
+    assert resolve() == own
+    # Nor does the environment let a project file ask for more.
+    _write_config(project, {"security": {"permissionMode": "full_auto"}})
+    assert resolve() == own
+
+
+@pytest.mark.parametrize(
+    ("own", "variable", "value", "expected"),
+    [
+        (
+            {"permissionMode": "full_auto"},
+            "DEEPCODE_SECURITY__ACCESS_PRESET",
+            "read_only",
+            {"accessPreset": "read_only", "commandSandbox": True},
+        ),
+        (
+            {"permissionMode": "full_auto", "sandbox": False},
+            "DEEPCODE_PERMISSION_MODE",
+            "plan",
+            {"permissionMode": "plan", "commandSandbox": False},
+        ),
+        (
+            {"permissionMode": "full_auto", "sandbox": False},
+            "DEEPCODE_SANDBOX",
+            "1",
+            {"permissionMode": "full_auto", "commandSandbox": True},
+        ),
+        (
+            {"accessPreset": "full_access", "permissions": {"bash": {"git *": "deny"}}},
+            "DEEPCODE_SECURITY__PERMISSIONS",
+            '{"bash": {"*": "ask", "rm *": "deny", "ls *": "allow"}}',
+            {
+                "accessPreset": "full_access",
+                "permissionRules": [
+                    {"permission": "bash", "pattern": "*", "action": "ask"},
+                    {"permission": "bash", "pattern": "git *", "action": "deny"},
+                    {"permission": "bash", "pattern": "rm *", "action": "deny"},
+                ],
+            },
+        ),
+    ],
+)
+def test_the_environment_can_make_an_automation_stricter(
+    layered, monkeypatch, own, variable, value, expected
+):
+    home, project = layered
+    _write_config(home, {"security": own})
+    monkeypatch.setenv(variable, value)
+
+    profile = ExecutionSecurityPolicy().resolve(
+        SimpleNamespace(workspace_path=str(project), access_preset_override=None),
+        execution_class=ExecutionClass.SCHEDULED_AUTOMATION,
+    )
+
+    assert expected.items() <= profile.to_dict().items()
 
 
 def test_the_users_preset_is_measured_even_when_another_setting_cannot_be_read(

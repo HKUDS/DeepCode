@@ -162,13 +162,13 @@ class AnthropicProvider(LLMProvider):
             else ""
         )
         msg = (
-            f"Error: {payload_text.strip()[:500]}"
+            f"Error: {LLMProvider._error_body_text(payload)[:500]}"
             if payload_text.strip()
             else f"Error calling LLM: {e}"
         )
         retry_after = cls._extract_retry_after_from_headers(headers)
         if retry_after is None:
-            retry_after = LLMProvider._extract_retry_after(msg)
+            retry_after = LLMProvider._extract_retry_after(payload_text or msg)
 
         status_code = getattr(e, "status_code", None)
         if status_code is None and response is not None:

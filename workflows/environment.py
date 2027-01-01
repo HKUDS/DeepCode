@@ -65,7 +65,6 @@ async def prepare_workflow_environment(
     task_kind: TaskKind = "paper2code",
     task_id: str | None = None,
     progress_cb: ProgressCallback | None = None,
-    logger: Any | None = None,
     workspace_root: Path | str | None = None,
 ) -> WorkflowContext:
     """Run all non-LLM workspace + input housekeeping in one place.
@@ -82,7 +81,8 @@ async def prepare_workflow_environment(
     are **not** auto-resumed; users who want to continue an old run need
     to re-submit the input.
     """
-    log = logger or default_logger
+    # Not the caller's logger: the messages below are written in loguru's style.
+    log = default_logger
     _maybe_progress(progress_cb, 1, "🔧 Resolving workspace and validating input...")
 
     yaml_root, max_input_mb = _load_workspace_config()

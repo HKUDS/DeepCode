@@ -130,7 +130,6 @@ class ControlServer:
                 web.get("/control/identity", self._identity),
                 web.post("/control/rpc", self._rpc),
                 web.post("/auth/exchange", self._exchange),
-                web.post("/auth/logout", self._logout),
                 web.get("/api/rpc", self.business.handle),
             ]
         )
@@ -165,7 +164,7 @@ class ControlServer:
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = (
-            f"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ws://127.0.0.1:{self.record.port}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+            f"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ws://127.0.0.1:{self.record.port}; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
         )
 
     async def _exchange(self, request: web.Request) -> web.Response:
@@ -188,11 +187,6 @@ class ControlServer:
                 "expiresIn": self.browser_auth.SESSION_TTL,
             }
         )
-
-    async def _logout(self, request: web.Request) -> web.Response:
-        session = self.browser_auth.require(request)
-        await self.business.revoke(session)
-        return web.json_response({"authenticated": False})
 
     async def _health(self, request: web.Request) -> web.Response:
         ready = self.phase == "ready"

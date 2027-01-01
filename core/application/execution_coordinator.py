@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from core.application.execution_admission import (
+    DEFAULT_MAX_CONCURRENT_TURNS,
     ExecutionAdmissionPolicy,
     ExecutionScope,
     SharedCapacityWorkspacePolicy,
@@ -98,7 +99,7 @@ class ExecutionCoordinator:
         database: Database,
         start_execution: ExecutionStarter,
         *,
-        max_concurrent_turns: int = 2,
+        max_concurrent_turns: int = DEFAULT_MAX_CONCURRENT_TURNS,
         worker_id: str | None = None,
         surface: str = "application",
         pid: int | None = None,

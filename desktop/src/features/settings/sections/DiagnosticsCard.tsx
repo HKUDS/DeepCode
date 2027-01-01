@@ -1,6 +1,5 @@
 /** Diagnostics — extracted from the old SettingsPage unchanged. */
 
-import { Download, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -39,11 +38,9 @@ export function DiagnosticsCard({
   };
 
   return (
-    <section className={styles.section}>
-      <header className={styles.sectionHeader}>
-        <div>
-          <h2>{t("settings.diagnostics.title", "Diagnostics")}</h2>
-        </div>
+    <section className={styles.settingGroup}>
+      <header>
+        <h2>{t("settings.diagnostics.title", "Diagnostics")}</h2>
         <div className={styles.headerActions}>
           <button
             className={styles.secondaryButton}
@@ -51,7 +48,6 @@ export function DiagnosticsCard({
             disabled={!diagnostics.diagnostics || exporting}
             onClick={() => void exportDiagnostics()}
           >
-            <Download size={14} />
             {exporting ? t("settings.diagnostics.exporting", "Exporting…") : t("settings.diagnostics.export", "Export report")}
           </button>
           <button
@@ -60,7 +56,6 @@ export function DiagnosticsCard({
             disabled={diagnostics.loading}
             onClick={() => void diagnostics.refresh()}
           >
-            <RefreshCw size={14} />
             {t("settings.diagnostics.runChecks", "Run checks")}
           </button>
         </div>
@@ -74,6 +69,7 @@ export function DiagnosticsCard({
       ) : null}
       {diagnostics.diagnostics ? (
         <>
+          <p className={styles.note}>DeepCode {diagnostics.diagnostics.appVersion}</p>
           <div className={styles.checkList}>
             {diagnostics.diagnostics.checks.map((check) => {
               const [label, detail] = diagnosticsCheckText(check, t);
@@ -88,46 +84,45 @@ export function DiagnosticsCard({
               );
             })}
           </div>
-          <dl className={styles.diagnosticGrid}>
-            <Diagnostic
-              label={t("settings.diagnostics.app", "App")}
-              value={diagnostics.diagnostics.appVersion}
-            />
-            <Diagnostic
-              label="Python"
-              value={`${diagnostics.diagnostics.pythonVersion} · ${diagnostics.diagnostics.architecture}`}
-            />
-            <Diagnostic
-              label={t("settings.diagnostics.sessions", "Sessions")}
-              value={`${diagnostics.diagnostics.sessionCount} · ${diagnostics.diagnostics.sessionStorePath}`}
-            />
-            <Diagnostic
-              label={t("settings.diagnostics.database", "Database")}
-              value={t(
-                "settings.diagnostics.schema",
-                "schema {{version}} · {{path}}",
-                {
-                  version: diagnostics.diagnostics.databaseSchemaVersion,
-                  path: diagnostics.diagnostics.databasePath,
-                },
-              )}
-            />
-            <Diagnostic
-              label={t("settings.diagnostics.platform", "Platform")}
-              value={diagnostics.diagnostics.platform}
-            />
-            <Diagnostic
-              label={t("settings.diagnostics.automations", "Automations")}
-              value={String(diagnostics.diagnostics.automationCount)}
-            />
-            <Diagnostic
-              label={t("settings.diagnostics.projectConfig", "Project config")}
-              value={
-                diagnostics.diagnostics.projectConfigPath ??
-                t("settings.diagnostics.noProject", "No project selected")
-              }
-            />
-          </dl>
+          <details className={styles.advancedSettings}>
+            <summary>{t("settings.diagnostics.details", "Technical details")}</summary>
+            <dl className={styles.metadata}>
+              <Diagnostic
+                label="Python"
+                value={`${diagnostics.diagnostics.pythonVersion} · ${diagnostics.diagnostics.architecture}`}
+              />
+              <Diagnostic
+                label={t("settings.diagnostics.sessions", "Sessions")}
+                value={`${diagnostics.diagnostics.sessionCount} · ${diagnostics.diagnostics.sessionStorePath}`}
+              />
+              <Diagnostic
+                label={t("settings.diagnostics.database", "Database")}
+                value={t(
+                  "settings.diagnostics.schema",
+                  "schema {{version}} · {{path}}",
+                  {
+                    version: diagnostics.diagnostics.databaseSchemaVersion,
+                    path: diagnostics.diagnostics.databasePath,
+                  },
+                )}
+              />
+              <Diagnostic
+                label={t("settings.diagnostics.platform", "Platform")}
+                value={diagnostics.diagnostics.platform}
+              />
+              <Diagnostic
+                label={t("settings.diagnostics.automations", "Automations")}
+                value={String(diagnostics.diagnostics.automationCount)}
+              />
+              <Diagnostic
+                label={t("settings.diagnostics.projectConfig", "Project config")}
+                value={
+                  diagnostics.diagnostics.projectConfigPath ??
+                  t("settings.diagnostics.noProject", "No project selected")
+                }
+              />
+            </dl>
+          </details>
         </>
       ) : null}
     </section>

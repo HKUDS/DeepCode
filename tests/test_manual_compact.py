@@ -85,7 +85,7 @@ def test_too_short_history_is_refused_without_a_model_call() -> None:
     ]
     compacted, reason = asyncio.run(runner.compact_history(_spec(provider), short))
     assert compacted is None
-    assert reason == "No compactable history yet."
+    assert reason == "This conversation is still too short to compact."
     assert provider.calls == 0
 
 

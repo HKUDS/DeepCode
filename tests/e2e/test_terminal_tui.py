@@ -436,3 +436,38 @@ def test_leaving_during_a_turn_says_it_keeps_running_and_how_to_return(deepcode)
     assert re.search(r"Reattach:\s+deepcode --resume \S+", text)
     assert deepcode.status()["activeTurns"]
     deepcode.wait_idle()
+
+
+def test_going_back_to_before_a_message_and_forth_again(deepcode):
+    notes = deepcode.workspace / "notes.txt"
+    notes.write_text("mine\n")
+    deepcode.model.on("say hello", Reply([Text("Hello to you.")]))
+    deepcode.model.on(
+        "rewrite the notes",
+        Reply([ToolCall("write", {"file_path": "notes.txt", "content": "theirs\n"})]),
+        Reply([Text("Rewrote the notes.")]),
+    )
+    tui = deepcode.open_tui("--access", "full-access")
+    for prompt, answer in (
+        ("say hello", r"Hello to you\."),
+        ("rewrite the notes", r"Rewrote the notes\."),
+    ):
+        tui.submit(prompt)
+        tui.wait_for(answer)
+        deepcode.wait_idle()
+    assert notes.read_text() == "theirs\n"
+
+    tui.submit("/rewind")
+    tui.wait_for_screen(r"Go back to before")
+    tui.send("\r")
+    tui.wait_for_screen(r"Conversation and files\s+notes\.txt")
+    tui.send("\r")
+    tui.wait_for_screen(r"went back to before “rewrite the notes”, 1 Turn put away")
+    assert notes.read_text() == "mine\n"
+    # The message is in the prompt again, to change and send.
+    tui.wait_for_screen(r"changed back: notes\.txt\s+› rewrite the notes")
+    tui.send(CTRL_C)
+
+    tui.submit("/rewind undo")
+    tui.wait_for_screen(r"the conversation is back, and so are notes\.txt")
+    assert notes.read_text() == "theirs\n"

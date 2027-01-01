@@ -101,3 +101,18 @@ describe("Tauri runtime listeners", () => {
     await vi.waitFor(() => expect(unlisten).toHaveBeenCalledTimes(2));
   });
 });
+
+it("reports files dragged onto the window", async () => {
+  const deliver = new Map<string, (event: { payload: unknown }) => void>();
+  mocks.listen.mockImplementation(async (event, handler) => {
+    deliver.set(event, handler);
+    return async () => undefined;
+  });
+  const receive = vi.fn();
+  await tauriRuntime.onFileDrag!(receive);
+
+  deliver.get("tauri://drag-over")!({ payload: { position: {} } });
+  deliver.get("tauri://drag-drop")!({ payload: { paths: ["/work/a.md"], position: {} } });
+  expect(receive.mock.calls).toEqual([[null], [["/work/a.md"]]]);
+  mocks.listen.mockReset();
+});

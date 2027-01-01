@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
+import threading
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -7,7 +10,12 @@ from unittest.mock import patch
 import pytest
 
 from core.application import DeepCodeApplication
-from core.application.errors import ConflictError, ThreadNotFoundError
+from core.application.errors import (
+    ConflictError,
+    InvalidArgumentError,
+    ThreadNotFoundError,
+)
+from core.application.worktree_service import WorktreeService
 from core.domain import TrustState
 from core.domain.automation import AutomationScheduleKind
 from core.domain.turn import Turn
@@ -32,6 +40,16 @@ def _application(tmp_path: Path) -> tuple[DeepCodeApplication, str, str]:
     thread = application.threads.start(project.id, title="Disposable")
     sessions.append_message(thread.id, "user", "persisted history")
     return application, project.id, thread.id
+
+
+def _make_repository(folder: Path) -> None:
+    for arguments in (
+        ("init", "-q"),
+        ("config", "user.name", "DeepCode Test"),
+        ("config", "user.email", "deepcode@example.test"),
+        ("commit", "-q", "--allow-empty", "-m", "base"),
+    ):
+        subprocess.run(["git", *arguments], cwd=folder, check=True)
 
 
 def _row_count(application: DeepCodeApplication, table: str, thread_id: str) -> int:
@@ -215,6 +233,12 @@ def test_automation_and_worktree_ownership_block_implicit_orphans(
             application.deletions.delete(created.thread.id)
         codes = {item["code"] for item in automation_error.value.details["blockers"]}
         assert "AUTOMATION_ATTACHED" in codes
+        # Archiving it would stop the Automation's runs just the same.
+        with pytest.raises(ConflictError) as archive_error:
+            application.threads.archive(created.thread.id)
+        assert archive_error.value.user_message == automation_error.value.user_message
+        application.automations.remove(created.automation.id)
+        application.threads.archive(created.thread.id)
 
         with application.database.transaction() as connection:
             threads = ThreadRepository(connection)
@@ -230,6 +254,94 @@ def test_automation_and_worktree_ownership_block_implicit_orphans(
             application.deletions.delete(thread_id)
         codes = {item["code"] for item in worktree_error.value.details["blockers"]}
         assert "WORKTREE_ATTACHED" in codes
+    finally:
+        application.close()
+
+
+def test_deleting_a_session_takes_its_worktree_only_when_nothing_else_blocks(
+    tmp_path: Path,
+) -> None:
+    application, project_id, thread_id = _application(tmp_path)
+    workspace = tmp_path / "workspace"
+    try:
+        _make_repository(workspace)
+        folder = Path(application.worktrees.create(thread_id).path)
+        (folder / "unsaved.txt").write_text("work", encoding="utf-8")
+
+        goal = application.goals.create(
+            thread_id, objective="keep the folder", start=False
+        )
+        with pytest.raises(ConflictError, match="related work"):
+            application.deletions.delete(thread_id, remove_worktree=True)
+        assert (folder / "unsaved.txt").is_file()
+
+        application.goals.pause(thread_id, expected_goal_id=goal.id)
+        with pytest.raises(ConflictError):
+            application.deletions.delete(thread_id)
+        application.deletions.delete(thread_id, remove_worktree=True)
+        assert not folder.exists()
+        assert application.session_store.get_session(thread_id) is None
+    finally:
+        application.close()
+
+
+def test_deleting_a_worktree_does_not_hold_up_other_sessions(
+    tmp_path: Path, monkeypatch
+) -> None:
+    application, project_id, thread_id = _application(tmp_path)
+    try:
+        _make_repository(tmp_path / "workspace")
+        application.worktrees.create(thread_id)
+        git = WorktreeService._git
+        started: list[str] = []
+
+        def slow(cwd, *arguments, **options):
+            if arguments[:2] == ("worktree", "remove"):
+                other = threading.Thread(
+                    target=lambda: started.append(
+                        application.threads.start(project_id, title="Meanwhile").id
+                    ),
+                    daemon=True,
+                )
+                other.start()
+                other.join(5)
+                assert started, "the deletion holds up every Session"
+            return git(cwd, *arguments, **options)
+
+        monkeypatch.setattr(WorktreeService, "_git", staticmethod(slow))
+        application.deletions.delete(thread_id, remove_worktree=True)
+        assert started
+        assert application.session_store.get_session(thread_id) is None
+    finally:
+        application.close()
+
+
+@pytest.mark.parametrize("lost", ["project folder", "repository", "both folders"])
+def test_a_session_whose_repository_is_gone_can_be_deleted(
+    tmp_path: Path, lost: str
+) -> None:
+    application, _project_id, thread_id = _application(tmp_path)
+    workspace = tmp_path / "workspace"
+    try:
+        _make_repository(workspace)
+        folder = Path(application.worktrees.create(thread_id).path)
+        manifest = folder.parent / ".deepcode-manifests" / f"{thread_id}.json"
+        if lost == "repository":
+            (workspace / ".git").rename(tmp_path / "moved")
+        else:
+            workspace.rename(tmp_path / "moved")
+        if lost == "both folders":
+            shutil.rmtree(folder.parent)
+        else:
+            # Without Git nobody can tell what in it is not committed.
+            with pytest.raises(InvalidArgumentError, match="is gone"):
+                application.worktrees.remove(thread_id, disposition="clean")
+            assert folder.is_dir()
+
+        application.deletions.delete(thread_id, remove_worktree=True)
+
+        assert not folder.exists() and not manifest.exists()
+        assert application.session_store.get_session(thread_id) is None
     finally:
         application.close()
 

@@ -241,6 +241,10 @@ def test_active_goal_turn_keeps_snapshot_while_selection_updates_future_turns(
         )
         active = application.turns.start(thread_id, prompt="active")
         _wait(application, active.turn.id, TurnStatus.RUNNING)
+        # Its files are recorded before the agent starts.
+        deadline = time.monotonic() + 3
+        while not factory.sessions and time.monotonic() < deadline:
+            time.sleep(0.01)
         application.threads.set_execution_selection(
             thread_id,
             connection_id="router-b",

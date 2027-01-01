@@ -42,14 +42,23 @@ An open-source coding agent that edits code, runs tests and resumes interrupted 
 
 ## 📰 News
 
+- **2026-12-31** ⏪ **Go back, work side by side, and a companion**
+  - **Go back to before a message.** Choose **↶** beside a message you sent, or enter `/rewind`. The conversation and the files changed since then go back, and your text returns to the message box. You pick the files first, and until you send anything else, **Undo** reverses it. ([How it works](docs/guide/sessions.md#go-back-to-before-a-message))
+  - **Two Sessions side by side.** In the browser, drag a Session to the right half of the page, or open it in its own window. A dot marks the ones that finished while you were elsewhere.
+  - **A companion that helps.** A lanternfish shows how your Sessions are doing and lets you answer an approval without opening its Session. Have DeepCode draw your own, or bring a pet made for Codex. ([Companion and windows](docs/guide/make-it-yours.md))
+
+- **2026-12-30** 🧩 **Plugins made for Claude Code and Codex** — Search both catalogs in **Extensions → Plugins**, or paste a GitHub address. Before you install, DeepCode shows the Skills inside and every command the plugin's MCP servers would run. Keys for MCP servers can now be typed on the page, and the server is tested as soon as you save them. DeepCode uses a plugin's Skills and MCP servers, not its commands, agents or hooks. ([Plugins](docs/LOCAL_PLUGINS.md))
+
+- **2026-12-29** 🎨 **A new look for Desktop and Web** — Quiet light and dark themes, with one blue from the logo. Approvals ask a plain question and show the change or the command itself. Each step takes one line, Skills, plugins and MCP share one page, and it all fits in a narrow window.
+
+<details>
+<summary>Earlier news</summary>
+
 - **2026-12-28** ⏳ **Scripts that no longer hang** — In Ask mode, `deepcode loop` run from a script stopped at the first step that needed your approval and waited forever. It now denies that step, tells you so and carries on with the Goal. ([#445](https://github.com/HKUDS/DeepCode/pull/445))
 
 - **2026-12-27** 📏 **The real context size of your vLLM server** — DeepCode did not read the size vLLM reports and assumed a much larger one, so a long Session could run past the limit. When it gets the model list from your server, it now uses the size given there. ([#446](https://github.com/HKUDS/DeepCode/pull/446))
 
 - **2026-12-26** 📄 **Edits that leave line endings alone** — On macOS and Linux, changing one line of a file with Windows line endings rewrote every other line too, so the whole file showed up in the diff. Now only the lines you asked to change are different. ([#442](https://github.com/HKUDS/DeepCode/pull/442))
-
-<details>
-<summary>Earlier news</summary>
 
 - **2026-12-25** 🎯 **No guessing which line to edit** — When the text to replace was in a file twice, DeepCode could pick one of them on its own and lose its indentation. It now asks the model for more surrounding text, so the edit lands in the right place. ([#441](https://github.com/HKUDS/DeepCode/pull/441))
 
@@ -289,7 +298,8 @@ Pending approvals wait for you.
   Reuse [Skills and memory](docs/guide/skills-and-memory.md) across tasks.
   Eight bundled Skills include a Skill creator.
 - **Tools and agents.** Connect [MCP servers](docs/integrations/MCP.md),
-  install [local plugins](docs/LOCAL_PLUGINS.md) and use [agent presets](docs/guide/configuration.md#agent-presets)
+  install [plugins](docs/LOCAL_PLUGINS.md), including those made for Claude Code
+  and Codex, and use [agent presets](docs/guide/configuration.md#agent-presets)
   to limit tools. Sub-agents can work in separate Git worktrees.
 - **Models and input.** Choose from 14 [provider templates](docs/guide/models.md),
   a custom endpoint or a local model. Adjust reasoning per session or

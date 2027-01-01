@@ -1,6 +1,9 @@
-:root {
-  color: #202321;
-  background: #e4e9e5;
+/* `data-theme-sample` gives a preview in Settings the colours of a theme that
+   is not the one in use. */
+:root,
+[data-theme-sample="light"] {
+  color: #17191c;
+  background: #f6f7f8;
   color-scheme: light dark;
 
   /* The dimmed page behind a dialog, a drawer or a floating panel. */
@@ -61,8 +64,6 @@
   --text-base: 1rem; /* 14px — body and conversation */
   --text-lg: 1.143rem; /* 16px — section titles */
   --text-xl: 1.429rem; /* 20px — page titles */
-  --text-2xl: 2rem; /* 28px */
-  --text-3xl: 2.286rem; /* 32px — hero */
 
   /* Weight scale. The stack is variable on macOS and Windows, so the steps sit
      off the usual 100s where that reads better optically. */
@@ -74,7 +75,6 @@
 
   --tracking-display: -0.03em;
   --tracking-tight: -0.015em;
-  --tracking-normal: 0;
   --tracking-wide: 0.04em;
   --tracking-caps: 0.08em;
 
@@ -82,17 +82,16 @@
      than reading CSS. The steps are 12 / 14 / 16 / 18 px — no custom property,
      because nothing here could consume one. */
 
-  --surface-shell: #e4e9e5;
-  --surface-canvas: #f7f8f7;
-  --surface-sidebar: #eef1ef;
-  --surface-sidebar-strong: #e7ebe8;
+  --surface-shell: #f6f7f8;
+  --surface-canvas: #ffffff;
+  --surface-sidebar: #f6f7f8;
   --surface-raised: #ffffff;
-  --surface-overlay: rgb(255 255 255 / 88%);
-  --surface-hover: #e5e9e6;
-  --surface-selected: #dde3e0;
-  --surface-user: #edf0ef;
-  --surface-code: #f0f2f1;
-  --surface-inset: #e8ece9;
+  --surface-overlay: rgb(255 255 255 / 94%);
+  --surface-hover: #eff1f2;
+  --surface-selected: #e6e9eb;
+  --surface-user: #f1f3f4;
+  --surface-code: #f5f6f7;
+  --surface-inset: #eceff0;
 
   /* The text ramp and the accents are darker than they look like they should
      be, because they carry 10–12px text on the shell and sidebar rather than on
@@ -103,26 +102,26 @@
      Spread, not merely darkened: pushing tertiary alone to 4.5:1 lands it on
      top of secondary and collapses three levels into two, so the whole ramp is
      restated at roughly 12.9 / 7.2 / 4.6 against the shell. */
-  --text-primary: #202321;
-  --text-secondary: #474b48;
-  --text-tertiary: #626964;
-  --text-inverse: #f8faf9;
+  --text-primary: #17191c;
+  --text-secondary: #4b5258;
+  --text-tertiary: #62696f;
+  --text-inverse: #ffffff;
   --text-on-accent: #ffffff;
 
-  --border-subtle: #dfe4e1;
-  --border-strong: #cfd6d2;
-  --border-emphasis: #aab4ae;
+  --border-subtle: #e7e9eb;
+  --border-strong: #d8dcdf;
+  --border-emphasis: #a9b1b6;
 
-  --signal: #4d5bd5;
-  --signal-strong: #4150bd;
-  --signal-soft: rgb(77 91 213 / 13%);
-  --signal-faint: rgb(77 91 213 / 7%);
-  --success: #3a725e;
-  --success-soft: #e7f1ed;
-  --attention: #935b2f;
-  --attention-soft: #f8eee6;
-  --danger: #ab4850;
-  --danger-soft: #f8e9eb;
+  --signal: #086a9f;
+  --signal-strong: #06547f;
+  --signal-soft: rgb(10 120 180 / 14%);
+  --signal-faint: rgb(10 120 180 / 7%);
+  --success: #1a7047;
+  --success-soft: #e6f5ec;
+  --attention: #8c5300;
+  --attention-soft: #fdf3e2;
+  --danger: #b23627;
+  --danger-soft: #fdeeeb;
 
   /* The terminal keeps its own dark palette in both themes, the way an embedded
      terminal does everywhere else. It is stated here rather than inside the
@@ -131,25 +130,23 @@
      shows between the panel and the terminal inside it, which is what happened
      when one drifted green (#171b19) and the other blue (#171a20). These are
      the app's own dark surfaces, so the terminal reads as part of DeepCode. */
-  --surface-terminal: #151816;
-  --surface-terminal-raised: #1f2421;
-  --border-terminal: #333b36;
-  --text-terminal: #e6eae7;
-  --text-terminal-dim: #9aa39c;
+  --surface-terminal: #17191b;
+  --surface-terminal-raised: #212427;
+  --border-terminal: #33383c;
+  --text-terminal: #e6e9ea;
+  --text-terminal-dim: #9aa1a6;
 
   --radius-2xs: 4px;
-  --radius-xs: 7px;
-  --radius-sm: 10px;
-  --radius-md: 14px;
-  --radius-lg: 18px;
-  --radius-xl: 24px;
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
   --radius-pill: 999px;
 
-  --shadow-soft: 0 1px 2px rgb(27 34 30 / 4%);
-  --shadow-float:
-    0 18px 48px rgb(27 34 30 / 10%), 0 3px 10px rgb(27 34 30 / 5%);
-  --shadow-menu:
-    0 18px 42px rgb(27 34 30 / 14%), 0 3px 10px rgb(27 34 30 / 7%);
+  --shadow-soft: 0 1px 2px rgb(18 26 32 / 4%);
+  --shadow-float: 0 16px 44px rgb(18 26 32 / 12%), 0 2px 8px rgb(18 26 32 / 5%);
+  --shadow-menu: 0 12px 36px rgb(18 26 32 / 14%), 0 2px 8px rgb(18 26 32 / 6%);
 }
 
 /* System preference. The :not() lets an explicit light choice win here,
@@ -157,47 +154,44 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    color: #f1f4f2;
-    background: #101211;
+    color: #e9ebec;
+    background: #1c1f21;
 
-    --surface-shell: #101211;
-    --surface-canvas: #181b19;
-    --surface-sidebar: #151816;
-    --surface-sidebar-strong: #1b1f1c;
-    --surface-raised: #222624;
-    --surface-overlay: rgb(29 33 30 / 88%);
-    --surface-hover: #292e2b;
-    --surface-selected: #303632;
-    --surface-user: #282d2a;
-    --surface-code: #151816;
-    --surface-inset: #121513;
+    --surface-shell: #1c1f21;
+    --surface-canvas: #17191b;
+    --surface-sidebar: #1c1f21;
+    --surface-raised: #212427;
+    --surface-overlay: rgb(33 36 39 / 94%);
+    --surface-hover: #292d30;
+    --surface-selected: #303539;
+    --surface-user: #272a2d;
+    --surface-code: #1d2022;
+    --surface-inset: #131517;
 
-    --text-primary: #f1f4f2;
-    --text-secondary: #b3bab5;
-    --text-tertiary: #919892;
-    --text-inverse: #151816;
-    --text-on-accent: #ffffff;
+    --text-primary: #e9ebec;
+    --text-secondary: #b0b7bc;
+    --text-tertiary: #969da3;
+    --text-inverse: #17191b;
+    --text-on-accent: #0c1a22;
 
-    --border-subtle: #2b302d;
-    --border-strong: #3a413d;
-    --border-emphasis: #59625d;
+    --border-subtle: #2a2e31;
+    --border-strong: #3a3f43;
+    --border-emphasis: #5a6267;
 
-    --signal: #929cff;
-    --signal-strong: #aab2ff;
-    --signal-soft: rgb(146 156 255 / 16%);
-    --signal-faint: rgb(146 156 255 / 8%);
-    --success: #6abb9c;
-    --success-soft: rgb(63 125 103 / 17%);
-    --attention: #d79058;
-    --attention-soft: rgb(178 100 43 / 14%);
-    --danger: #e4777e;
-    --danger-soft: rgb(179 64 73 / 14%);
+    --signal: #4db8ea;
+    --signal-strong: #7accf1;
+    --signal-soft: rgb(77 184 234 / 18%);
+    --signal-faint: rgb(77 184 234 / 9%);
+    --success: #5cc491;
+    --success-soft: rgb(92 196 145 / 15%);
+    --attention: #e2a240;
+    --attention-soft: rgb(226 162 64 / 14%);
+    --danger: #ef8372;
+    --danger-soft: rgb(239 131 114 / 15%);
 
-    --shadow-soft: 0 1px 2px rgb(0 0 0 / 16%);
-    --shadow-float:
-      0 20px 52px rgb(0 0 0 / 32%), 0 3px 10px rgb(0 0 0 / 22%);
-    --shadow-menu:
-      0 20px 46px rgb(0 0 0 / 42%), 0 3px 10px rgb(0 0 0 / 26%);
+    --shadow-soft: 0 1px 2px rgb(0 0 0 / 18%);
+    --shadow-float: 0 18px 48px rgb(0 0 0 / 40%), 0 2px 8px rgb(0 0 0 / 24%);
+    --shadow-menu: 0 14px 40px rgb(0 0 0 / 46%), 0 2px 8px rgb(0 0 0 / 28%);
   }
 }
 
@@ -214,49 +208,47 @@
 /* Explicit dark, whatever the OS says. CSS cannot share one declaration
    block across a media query and a selector, so this palette is stated
    twice — tokens.test.ts fails if the two ever disagree. */
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+[data-theme-sample="dark"] {
     color-scheme: dark;
-    color: #f1f4f2;
-    background: #101211;
+    color: #e9ebec;
+    background: #1c1f21;
 
-    --surface-shell: #101211;
-    --surface-canvas: #181b19;
-    --surface-sidebar: #151816;
-    --surface-sidebar-strong: #1b1f1c;
-    --surface-raised: #222624;
-    --surface-overlay: rgb(29 33 30 / 88%);
-    --surface-hover: #292e2b;
-    --surface-selected: #303632;
-    --surface-user: #282d2a;
-    --surface-code: #151816;
-    --surface-inset: #121513;
+    --surface-shell: #1c1f21;
+    --surface-canvas: #17191b;
+    --surface-sidebar: #1c1f21;
+    --surface-raised: #212427;
+    --surface-overlay: rgb(33 36 39 / 94%);
+    --surface-hover: #292d30;
+    --surface-selected: #303539;
+    --surface-user: #272a2d;
+    --surface-code: #1d2022;
+    --surface-inset: #131517;
 
-    --text-primary: #f1f4f2;
-    --text-secondary: #b3bab5;
-    --text-tertiary: #919892;
-    --text-inverse: #151816;
-    --text-on-accent: #ffffff;
+    --text-primary: #e9ebec;
+    --text-secondary: #b0b7bc;
+    --text-tertiary: #969da3;
+    --text-inverse: #17191b;
+    --text-on-accent: #0c1a22;
 
-    --border-subtle: #2b302d;
-    --border-strong: #3a413d;
-    --border-emphasis: #59625d;
+    --border-subtle: #2a2e31;
+    --border-strong: #3a3f43;
+    --border-emphasis: #5a6267;
 
-    --signal: #929cff;
-    --signal-strong: #aab2ff;
-    --signal-soft: rgb(146 156 255 / 16%);
-    --signal-faint: rgb(146 156 255 / 8%);
-    --success: #6abb9c;
-    --success-soft: rgb(63 125 103 / 17%);
-    --attention: #d79058;
-    --attention-soft: rgb(178 100 43 / 14%);
-    --danger: #e4777e;
-    --danger-soft: rgb(179 64 73 / 14%);
+    --signal: #4db8ea;
+    --signal-strong: #7accf1;
+    --signal-soft: rgb(77 184 234 / 18%);
+    --signal-faint: rgb(77 184 234 / 9%);
+    --success: #5cc491;
+    --success-soft: rgb(92 196 145 / 15%);
+    --attention: #e2a240;
+    --attention-soft: rgb(226 162 64 / 14%);
+    --danger: #ef8372;
+    --danger-soft: rgb(239 131 114 / 15%);
 
-    --shadow-soft: 0 1px 2px rgb(0 0 0 / 16%);
-    --shadow-float:
-      0 20px 52px rgb(0 0 0 / 32%), 0 3px 10px rgb(0 0 0 / 22%);
-    --shadow-menu:
-      0 20px 46px rgb(0 0 0 / 42%), 0 3px 10px rgb(0 0 0 / 26%);
+    --shadow-soft: 0 1px 2px rgb(0 0 0 / 18%);
+    --shadow-float: 0 18px 48px rgb(0 0 0 / 40%), 0 2px 8px rgb(0 0 0 / 24%);
+    --shadow-menu: 0 14px 40px rgb(0 0 0 / 46%), 0 2px 8px rgb(0 0 0 / 28%);
 }
 
 /* Two further palettes, offered alongside light and dark.
@@ -272,7 +264,8 @@
    dimmest surface it can sit on. */
 
 /* Paper — warm, low-blue, for long reading sessions. */
-:root[data-theme="paper"] {
+:root[data-theme="paper"],
+[data-theme-sample="paper"] {
   color-scheme: light;
   color: #2a2620;
   background: #e8e2d6;
@@ -280,7 +273,6 @@
   --surface-shell: #e8e2d6;
   --surface-canvas: #f5f1e8;
   --surface-sidebar: #efe9dd;
-  --surface-sidebar-strong: #e6e0d2;
   --surface-raised: #fdfbf6;
   --surface-overlay: rgb(253 251 246 / 88%);
   --surface-hover: #e6e0d3;
@@ -318,7 +310,8 @@
 }
 
 /* Midnight — cooler and deeper than the default dark. */
-:root[data-theme="midnight"] {
+:root[data-theme="midnight"],
+[data-theme-sample="midnight"] {
   color-scheme: dark;
   color: #e8edf5;
   background: #0a0d12;
@@ -326,7 +319,6 @@
   --surface-shell: #0a0d12;
   --surface-canvas: #101520;
   --surface-sidebar: #0d1119;
-  --surface-sidebar-strong: #131926;
   --surface-raised: #161c28;
   --surface-overlay: rgb(16 21 32 / 90%);
   --surface-hover: #1c2432;
@@ -371,7 +363,8 @@
    4.5:1 — 14.9° against the original 14.8°, so it still reads as the same
    colour — while `--signal-soft` and `--signal-faint`, which only ever tint a
    background, keep the bright coral. */
-:root[data-theme="claude"] {
+:root[data-theme="claude"],
+[data-theme-sample="claude"] {
   color-scheme: light;
   color: #141413;
   background: #ebe8dd;
@@ -379,7 +372,6 @@
   --surface-shell: #ebe8dd;
   --surface-canvas: #f5f4ef;
   --surface-sidebar: #f0eee6;
-  --surface-sidebar-strong: #e7e4d8;
   --surface-raised: #ffffff;
   --surface-overlay: rgb(255 255 255 / 90%);
   --surface-hover: #e9e6da;
@@ -417,7 +409,8 @@
 }
 
 /* Claude Dark — slate ground, the same terracotta lifted for a dark field. */
-:root[data-theme="claude-dark"] {
+:root[data-theme="claude-dark"],
+[data-theme-sample="claude-dark"] {
   color-scheme: dark;
   color: #f5f4ef;
   background: #1f1e1d;
@@ -425,7 +418,6 @@
   --surface-shell: #1f1e1d;
   --surface-canvas: #262624;
   --surface-sidebar: #232221;
-  --surface-sidebar-strong: #2b2a28;
   --surface-raised: #30302e;
   --surface-overlay: rgb(38 38 36 / 90%);
   --surface-hover: #3a3937;
@@ -468,7 +460,8 @@
    Borders carry the structure the other themes get from tinted fills, so they
    are deliberately dark rather than subtle, and the soft shadows are dropped:
    at this contrast a blur reads as a smudge, not as depth. */
-:root[data-theme="contrast"] {
+:root[data-theme="contrast"],
+[data-theme-sample="contrast"] {
   color-scheme: light;
   color: #000000;
   background: #ffffff;
@@ -476,7 +469,6 @@
   --surface-shell: #ffffff;
   --surface-canvas: #ffffff;
   --surface-sidebar: #ffffff;
-  --surface-sidebar-strong: #f2f2f2;
   --surface-raised: #ffffff;
   --surface-overlay: rgb(255 255 255 / 96%);
   --surface-hover: #ebebeb;
@@ -572,7 +564,7 @@ select {
      grey chosen to sit between the light and dark tertiary text values.
      Percent-encoded rather than inlined raw: WebKit rejects the unescaped
      angle brackets that Chromium accepts, and drops the image silently. */
-  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2012%2012'%20fill='none'%20stroke='%237d847f'%20stroke-width='1.6'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M2.5%204.75%206%208.25l3.5-3.5'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2012%2012'%20fill='none'%20stroke='%237d848a'%20stroke-width='1.6'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M2.5%204.75%206%208.25l3.5-3.5'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 10px center;
   background-size: 12px;

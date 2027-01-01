@@ -8,7 +8,7 @@ import re
 import shutil
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -26,8 +26,10 @@ from core.application.errors import (
 from core.application.project_service import ProjectService
 from core.config import home_config_path, project_config_path
 from core.domain.project import TrustState
+from core.mcp.keys import forget_keys, needed_keys, save_keys, stored_keys
 from core.mcp.models import (
     McpServerDefinition,
+    McpServerSource,
     ResolvedMcpServer,
     validate_no_literal_secrets,
     validate_server_name,
@@ -80,6 +82,8 @@ _SERVER_FIELDS = frozenset(
 # value comes from. A patch carries each one whole, so it replaces the stored
 # map: merging it key by key would keep every entry the client removed.
 _REPLACED_MAPS = ("credentialEnv", "envHttpHeaders", "envUrlParams")
+# Stands for a value that is not shown. Clients show it as it is.
+_HIDDEN = "••••••"
 _SECRET_FLAG = re.compile(
     r"(?:token|api[-_]?key|password|passwd|secret|authorization|auth|header)",
     re.IGNORECASE,
@@ -110,6 +114,8 @@ class McpServerInfo:
     forwarded_env_keys: tuple[str, ...]
     required_env_keys: tuple[str, ...]
     missing_env_keys: tuple[str, ...]
+    # Names only: the ones whose value was typed here and is kept privately.
+    saved_key_names: tuple[str, ...]
     credential_env_keys: tuple[str, ...]
     credential_env: tuple[tuple[str, str], ...]
     header_keys: tuple[str, ...]
@@ -172,6 +178,7 @@ class _RuntimeSnapshot:
     tool_count: int = 0
     resource_count: int = 0
     prompt_count: int = 0
+    needs_login: bool = False
 
 
 class McpService:
@@ -274,9 +281,10 @@ class McpService:
                         ),
                     )
                 )
-        if workspace is not None and self._plugin_servers is not None:
+        runtime_workspace = workspace or Path.cwd().resolve(strict=False)
+        if self._plugin_servers is not None:
             contributions = resolve_plugin_servers(
-                self._plugin_servers(workspace),
+                self._plugin_servers(runtime_workspace),
                 user_config,
             )
             entries.extend(
@@ -286,7 +294,6 @@ class McpService:
             connected.update(
                 (server.server_id, McpServerRef.of(server)) for server in contributions
             )
-        runtime_workspace = workspace or Path.cwd().resolve(strict=False)
         pending = default_tool_baselines().pending(connected)
         entries = [
             self._with_tool_changes(
@@ -416,9 +423,32 @@ class McpService:
                 result.tool_count,
                 result.resource_count,
                 result.prompt_count,
+                result.needs_login,
             ),
         )
         return result
+
+    def set_keys(
+        self,
+        identifier: str,
+        values: dict[str, str | None],
+        *,
+        project_id: str | None = None,
+    ) -> McpInventory:
+        """Keep API keys typed for one server; ``None`` forgets one."""
+
+        server, workspace = self._resolve_server(identifier, project_id)
+        try:
+            save_keys(server, values)
+        except ValueError as exc:
+            raise InvalidArgumentError(str(exc)) from exc
+        # What an earlier test said no longer describes this server.
+        self._set_runtime(
+            workspace,
+            server.server_id,
+            _RuntimeSnapshot("stopped", "Not connected in this process"),
+        )
+        return self.list(project_id)
 
     def oauth_start(
         self,
@@ -541,6 +571,13 @@ class McpService:
             existing = selected.get(clean_name, {})
             base = dict(existing) if isinstance(existing, dict) else {}
             candidate = deep_merge(base, patch)
+            if isinstance(patch.get("args"), (list, tuple)):
+                candidate["args"] = _restore_args(patch["args"], base.get("args"))
+            if _HIDDEN in str(patch.get("url") or ""):
+                raise InvalidArgumentError(
+                    f"The URL holds {_HIDDEN} in place of a hidden value. "
+                    "Type the whole URL."
+                )
             for field in _REPLACED_MAPS:
                 if field in patch:
                     candidate[field] = patch[field]
@@ -616,6 +653,7 @@ class McpService:
         store.mutate(mutate)
         try:
             _remove_oauth_credentials(clean_name, previous)
+            forget_keys(McpServerSource(scope), clean_name)
         except Exception as credential_error:
             _restore_server_entry(store, clean_name, previous, cause=credential_error)
             raise
@@ -661,6 +699,13 @@ class McpService:
         auth_state = "not_required"
         if info.auth == "oauth" and info.url:
             auth_state = self._oauth.status_for(info.id, info.name, info.url)
+            if (
+                info.source == McpServerSource.PLUGIN
+                and auth_state == "login_required"
+                and not (snapshot is not None and snapshot.needs_login)
+            ):
+                # Nothing is known until the server itself asks for a sign-in.
+                auth_state = "not_required"
         if snapshot is None:
             snapshot = _RuntimeSnapshot("stopped", "Not connected in this process")
         return replace(
@@ -754,7 +799,28 @@ def _validate_definition(raw: dict[str, Any]) -> McpServerDefinition:
         validate_no_literal_secrets(definition)
         return definition
     except (ValidationError, ValueError, TypeError) as exc:
-        raise InvalidArgumentError(f"invalid MCP server configuration: {exc}") from exc
+        raise InvalidArgumentError(
+            f"invalid MCP server configuration: {_problem(exc)}"
+        ) from exc
+
+
+def _problem(exc: Exception) -> str:
+    """What is wrong, without the values pydantic repeats or its web links."""
+
+    if not isinstance(exc, ValidationError):
+        return str(exc)
+    return "; ".join(
+        ": ".join(
+            filter(
+                None,
+                (
+                    ".".join(str(part) for part in error["loc"]),
+                    error["msg"].removeprefix("Value error, "),
+                ),
+            )
+        )
+        for error in exc.errors()[:3]
+    )
 
 
 def _remove_replaced_oauth_credentials(
@@ -837,7 +903,7 @@ def _server_info(
         if validate_literals:
             validate_no_literal_secrets(server)
     except (ValidationError, ValueError, TypeError) as exc:
-        return _invalid_server_info(name, raw, source, str(exc))
+        return _invalid_server_info(name, raw, source, _problem(exc))
     return _validated_server_info(
         name,
         server,
@@ -869,7 +935,15 @@ def _validated_server_info(
     source: str,
     config_dir: Path,
 ) -> McpServerInfo:
-    state, message = _configuration_state(server, config_dir=config_dir)
+    origin = McpServerSource(source)
+    needed = needed_keys(origin, server)
+    saved = stored_keys(origin, server_id, server)
+    missing = tuple(
+        sorted(name for name in needed if not (saved.get(name) or os.environ.get(name)))
+    )
+    state, message = _configuration_state(
+        server, config_dir=config_dir, missing=missing
+    )
     return McpServerInfo(
         id=server_id,
         name=name,
@@ -891,19 +965,9 @@ def _validated_server_info(
         description=server.description,
         env_keys=tuple(sorted(server.env)),
         forwarded_env_keys=tuple(sorted(server.env_vars)),
-        required_env_keys=tuple(
-            sorted({*server.required_env_vars, *server.env_url_params.values()})
-        ),
-        missing_env_keys=tuple(
-            sorted(
-                name
-                for name in {
-                    *server.required_env_vars,
-                    *server.env_url_params.values(),
-                }
-                if not os.environ.get(name)
-            )
-        ),
+        required_env_keys=tuple(sorted(needed)),
+        missing_env_keys=missing,
+        saved_key_names=tuple(sorted(needed & saved.keys())),
         credential_env_keys=tuple(sorted(server.credential_env)),
         credential_env=tuple(
             sorted(
@@ -970,6 +1034,7 @@ def _invalid_server_info(
         forwarded_env_keys=(),
         required_env_keys=(),
         missing_env_keys=(),
+        saved_key_names=(),
         credential_env_keys=(),
         credential_env=(),
         header_keys=tuple(sorted(raw.get("headers", {})))
@@ -993,23 +1058,14 @@ def _configuration_state(
     server: McpServerDefinition,
     *,
     config_dir: Path,
+    missing: tuple[str, ...],
 ) -> tuple[str, str]:
     if not server.enabled:
         return "disabled", "Server is disabled"
-    missing_environment = tuple(
-        sorted(
-            name
-            for name in {
-                *server.required_env_vars,
-                *server.env_url_params.values(),
-            }
-            if not os.environ.get(name)
-        )
-    )
-    if missing_environment:
+    if missing:
         return (
             "missing_credentials",
-            "Missing environment variable(s): " + ", ".join(missing_environment),
+            "Missing environment variable(s): " + ", ".join(missing),
         )
     if server.type == "stdio":
         command = server.command or ""
@@ -1033,16 +1089,49 @@ def _redact_args(arguments: list[str]) -> list[str]:
     hide_next = False
     for argument in arguments:
         if hide_next:
-            redacted.append("••••••")
+            redacted.append(_HIDDEN)
             hide_next = False
             continue
         if "=" in argument:
             flag, _value = argument.split("=", 1)
-            redacted.append(f"{flag}=••••••" if _SECRET_FLAG.search(flag) else argument)
+            redacted.append(
+                f"{flag}={_HIDDEN}" if _SECRET_FLAG.search(flag) else argument
+            )
             continue
         redacted.append(argument)
         hide_next = argument.startswith("-") and bool(_SECRET_FLAG.search(argument))
     return redacted
+
+
+def _hidden_places(arguments: Sequence[Any]) -> dict[tuple[str, str], list[int]]:
+    """Where hidden values stand, by the flag before each and its own text."""
+
+    texts = [str(argument) for argument in arguments]
+    places: dict[tuple[str, str], list[int]] = {}
+    for index, text in enumerate(texts):
+        if _HIDDEN in text:
+            flag = texts[index - 1] if index and text == _HIDDEN else ""
+            places.setdefault((flag, text), []).append(index)
+    return places
+
+
+def _restore_args(arguments: Sequence[Any], stored: Any) -> list[Any]:
+    """Arguments to save: a value still hidden is the stored one, never the mask."""
+
+    before = [str(item) for item in stored] if isinstance(stored, list) else []
+    known = _hidden_places(_redact_args(before))
+    restored = list(arguments)
+    for place, indexes in _hidden_places(arguments).items():
+        values = [before[index] for index in known.get(place, [])]
+        # With one of several gone, which one stayed cannot be told.
+        if len(values) != len(indexes) or any(_HIDDEN in value for value in values):
+            raise InvalidArgumentError(
+                f"The hidden value of {place[0] or place[1]} cannot be kept here. "
+                "Type it again."
+            )
+        for index, value in zip(indexes, values, strict=True):
+            restored[index] = value
+    return restored
 
 
 __all__ = ["McpInventory", "McpServerInfo", "McpService"]

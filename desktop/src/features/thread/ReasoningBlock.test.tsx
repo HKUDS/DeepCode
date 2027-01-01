@@ -38,7 +38,7 @@ describe("ReasoningBlock", () => {
       streaming: true,
     });
     const { container, rerender } = render(
-      <ReasoningBlock item={item} mode="normal" />,
+      <ReasoningBlock item={item} mode="normal" following />,
     );
 
     const details = container.querySelector("details");
@@ -53,11 +53,34 @@ describe("ReasoningBlock", () => {
           payload: { ...item.payload, durationMs: 2100, streaming: false },
         }}
         mode="normal"
+        following
       />,
     );
 
     expect(details?.open).toBe(false);
     expect(screen.getByText("Thought for 2s")).toBeTruthy();
+  });
+
+  it("stays open for a reader up in the transcript until they come back", () => {
+    const thinking = reasoningItem("in_progress", {
+      schemaVersion: 1,
+      summaryText: "Checking the repository.",
+      traceText: "",
+      availability: "available",
+      streaming: true,
+    });
+    const done: Item = {
+      ...thinking,
+      status: "completed",
+      payload: { ...thinking.payload, durationMs: 2100, streaming: false },
+    };
+    const { container, rerender } = render(
+      <ReasoningBlock item={thinking} mode="normal" following={false} />,
+    );
+    rerender(<ReasoningBlock item={done} mode="normal" following={false} />);
+    expect(container.querySelector("details")?.open).toBe(true);
+    rerender(<ReasoningBlock item={done} mode="normal" following />);
+    expect(container.querySelector("details")?.open).toBe(false);
   });
 
   it("keeps provider trace behind a second disclosure in normal mode", () => {
@@ -72,6 +95,7 @@ describe("ReasoningBlock", () => {
           streaming: false,
         })}
         mode="normal"
+        following
       />,
     );
 
@@ -96,6 +120,7 @@ describe("ReasoningBlock", () => {
           streaming: false,
         })}
         mode="verbose"
+        following
       />,
     );
 
@@ -116,15 +141,15 @@ describe("ReasoningBlock", () => {
       streaming: false,
     });
     const { container, rerender } = render(
-      <ReasoningBlock item={item} mode="verbose" />,
+      <ReasoningBlock item={item} mode="verbose" following />,
     );
     const details = container.querySelector("details");
 
     fireEvent.click(screen.getByText("Thought for 1s"));
     expect(details?.open).toBe(false);
-    rerender(<ReasoningBlock item={item} mode="normal" />);
+    rerender(<ReasoningBlock item={item} mode="normal" following />);
     expect(details?.open).toBe(false);
-    rerender(<ReasoningBlock item={item} mode="verbose" />);
+    rerender(<ReasoningBlock item={item} mode="verbose" following />);
     expect(details?.open).toBe(false);
   });
 
@@ -140,6 +165,7 @@ describe("ReasoningBlock", () => {
           streaming: false,
         })}
         mode="verbose"
+        following
       />,
     );
 
@@ -155,6 +181,7 @@ describe("ReasoningBlock", () => {
       <ReasoningBlock
         item={reasoningItem("completed", { text: "Legacy reasoning summary." })}
         mode="verbose"
+        following
       />,
     );
 

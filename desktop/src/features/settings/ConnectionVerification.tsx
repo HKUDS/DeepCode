@@ -11,6 +11,7 @@ import type {
   ProviderTestResult,
   ProviderVerificationStage,
 } from "../../generated/app-server";
+import { serviceText } from "../../app/serviceText";
 import styles from "./ConnectionVerification.module.css";
 
 interface ConnectionVerificationProps {
@@ -34,6 +35,17 @@ export function ConnectionVerification({
   compact = false,
 }: ConnectionVerificationProps) {
   const { t } = useTranslation();
+  const stageLabel = (stage: ProviderVerificationStage) =>
+    t(`provider.verification.stage.${stage.id}`, STAGE_LABELS[stage.id]);
+  if (compact) {
+    // The row already says how it went; only a failure has more to tell.
+    const failed = result.stages.find((stage) => stage.status === "failed");
+    return failed ? (
+      <p className={styles.reason}>
+        {stageLabel(failed)}: {serviceText(failed.detail)}
+      </p>
+    ) : null;
+  }
   const label =
     result.status === "ready" &&
     result.stages.some(
@@ -45,7 +57,6 @@ export function ConnectionVerification({
     <section
       className={styles.verification}
       data-status={result.status}
-      data-compact={compact}
       aria-label={t("provider.verification.status", "Connection status: {{label}}", {
         label,
       })}
@@ -63,10 +74,8 @@ export function ConnectionVerification({
           <div key={stage.id} data-status={stage.status}>
             <StageIcon stage={stage} />
             <span>
-              <strong>
-                {t(`provider.verification.stage.${stage.id}`, STAGE_LABELS[stage.id])}
-              </strong>
-              <small>{stage.detail}</small>
+              <strong>{stageLabel(stage)}</strong>
+              <small>{serviceText(stage.detail)}</small>
             </span>
           </div>
         ))}

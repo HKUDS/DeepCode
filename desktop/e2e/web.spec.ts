@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { resolve, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { crossComponentRules } from "./cssLeaks";
@@ -178,8 +178,8 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
     .getByRole("button", { name: "Open project folder", exact: true })
     .first()
     .click();
-  await page.getByLabel("Project folder", { exact: true }).fill(workspace);
-  await page.getByRole("button", { name: "Open project", exact: true }).click();
+  await page.getByLabel("Folder", { exact: true }).fill(workspace);
+  await page.getByRole("button", { name: "Choose", exact: true }).click();
   await page.getByRole("button", { name: "Trust folder", exact: true }).click();
   // Trusting asks first, and says what access new Turns will get.
   const trustDialog = page.getByRole("alertdialog");
@@ -188,8 +188,8 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
     .getByRole("button", { name: "Trust folder", exact: true })
     .click();
   await expect(
-    page.getByText("Trusted", { exact: true }).first(),
-  ).toBeVisible();
+    page.getByRole("button", { name: "Trust folder", exact: true }),
+  ).toHaveCount(0);
   // Source-controlled labels make this independent of generated CSS names.
   await page
     .getByRole("button", { name: /New (session|task)/i })
@@ -205,12 +205,16 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
     attachment,
     "Browser upload acceptance: preserve the public API.\n",
   );
+  await page
+    .getByRole("button", { name: "Add files, Skills or a Goal" })
+    .click();
   const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Attach workspace files" }).click();
+  await page.getByRole("button", { name: "Add files", exact: true }).click();
   await (await chooser).setFiles(attachment);
-  await expect(page.getByLabel("Attached context files")).toContainText(
-    "context.txt",
-  );
+  // Its chip can be removed once the file is here; a message waits for that.
+  await expect(
+    page.getByRole("button", { name: "Remove context.txt", exact: true }),
+  ).toBeVisible();
 
   if (!installed && !standalone) {
     await composer.fill(
@@ -232,18 +236,16 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
         });
         if (await approve.count()) {
           const card = approve.first().locator("..").locator("..");
-          await card.getByText("Review arguments", { exact: true }).click();
-          const args = JSON.parse(await card.locator("pre").innerText());
-          const tool = await card.locator("strong").first().innerText();
+          const tool = await card.locator("header small").innerText();
           if (tool === "write") {
             expect([
-              join(workspace, "arithmetic.py"),
-              join(workspace, "test_arithmetic.py"),
-            ]).toContain(resolve(workspace, args.file_path));
+              "Write arithmetic.py?",
+              "Write test_arithmetic.py?",
+            ]).toContain(await card.locator("header strong").innerText());
           } else {
             expect(tool).toBe("bash");
             expect(["python3 -m unittest -v", "pwd", "ls"]).toContain(
-              args.command.trim(),
+              (await card.locator("pre").first().innerText()).trim(),
             );
           }
           await approve.first().click();
@@ -307,13 +309,13 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
   }
 
   await page.reload();
-  await expect(
-    page.getByText("Trusted", { exact: true }).first(),
-  ).toBeVisible();
+  await expect(composer).toBeEnabled();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "About", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Service updates" }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "General", exact: true }).click();
   await checkStyles();
   await expect(
     page.getByRole("button", { name: "Copy configuration path" }),
@@ -321,16 +323,10 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
   await page
     .getByRole("combobox", { name: "Default Session access", exact: true })
     .selectOption("read_only");
-  await page
-    .getByRole("button", { name: "Save safety settings", exact: true })
-    .click();
   await expect(page.getByText(/Effective default: Read only/)).toBeVisible();
   await page
     .getByRole("combobox", { name: "Default Session access", exact: true })
     .selectOption("ask");
-  await page
-    .getByRole("button", { name: "Save safety settings", exact: true })
-    .click();
   await expect(page.getByText(/Effective default: Ask/)).toBeVisible();
   await page
     .getByRole("button", { name: "Close settings", exact: true })
@@ -384,21 +380,19 @@ test("packaged browser: project, approval, reconnect, upload, diff and terminal"
   expect(errors).toEqual([]);
   // No component's styles reach into another's (e2e/cssLeaks.ts).
   expect([...leaks]).toEqual([]);
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(page.getByText(/Signed out/).first()).toBeVisible();
 });
 
 
-test("browser access: missing and used links, sign-out, and fresh-link recovery", async ({ page, context }) => {
+test("browser access: missing and used links, and fresh-link recovery", async ({ page, context }) => {
   const accessLink = link();
   const base = new URL(accessLink).origin;
   await page.goto(base);
-  const notice = page.getByRole("alert");
+  const notice = page.getByRole("alertdialog");
   await expect(notice).toContainText("Browser access required");
   await expect(notice).toContainText("deepcode web");
   await expect(notice).not.toContainText("APP_SERVER_OFFLINE");
   await expect(notice.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
-  await expect(notice.locator("span")).toHaveCSS("white-space", "normal");
+  await expect(page.getByRole("button")).toHaveCount(0);
 
   await page.goto(accessLink);
   await expect(page.getByRole("button", { name: "Open project folder", exact: true }).first()).toBeEnabled();
@@ -409,13 +403,6 @@ test("browser access: missing and used links, sign-out, and fresh-link recovery"
   await page.evaluate(() => localStorage.clear());
   await page.goto(accessLink);
   await expect(notice).toContainText("Browser access required");
-  await page.goto(link());
-  await expect(page.getByRole("button", { name: "Open project folder", exact: true }).first()).toBeEnabled();
-  await expect(notice).toHaveCount(0);
-
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(notice).toContainText("Browser access required");
-  await expect(notice.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
   await page.goto(link());
   await expect(page.getByRole("button", { name: "Open project folder", exact: true }).first()).toBeEnabled();
   await expect(notice).toHaveCount(0);

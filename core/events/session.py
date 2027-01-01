@@ -34,7 +34,11 @@ from core.agent_runtime.context import EnvironmentContext
 from core.agent_runtime.helpers import user_message
 from core.agent_runtime.hook import AgentHook, AgentHookContext
 from core.agent_runtime.microcompact import MicrocompactPolicy
-from core.agent_runtime.runner import AgentRunner, AgentRunSpec
+from core.agent_runtime.runner import (
+    DEFAULT_ERROR_MESSAGE,
+    AgentRunner,
+    AgentRunSpec,
+)
 from core.agent_runtime.token_meter import ProviderAnchoredTokenMeter
 from core.agent_runtime.tools.base import ToolResult
 from core.agent_runtime.tools.model_notes import without_error_hint
@@ -146,6 +150,8 @@ class _EventEmittingHook(AgentHook):
         self._reasoning_summary = ""
         self._reasoning_trace = ""
         self._reasoning_started_at: float | None = None
+        # The answer began while this response's thinking was streaming.
+        self._reasoning_settled = False
         self._message_id: str | None = None
         self._message_text = ""
         self._last_message_id: str | None = None
@@ -168,10 +174,16 @@ class _EventEmittingHook(AgentHook):
         self._reasoning_summary = ""
         self._reasoning_trace = ""
         self._reasoning_started_at = monotonic()
+        self._reasoning_settled = False
 
     async def on_stream(self, context: AgentHookContext, delta: str) -> None:
         if not delta:
             return
+        # The model has stopped thinking once it answers. If it thinks again
+        # after some text, that is another thought.
+        if self._reasoning_id is not None and delta.strip():
+            self._complete_reasoning(self._reasoning_summary, self._reasoning_trace)
+            self._reasoning_settled = True
         if self._message_id is None:
             self._message_id = uuid4().hex
             self._message_text = ""
@@ -189,6 +201,8 @@ class _EventEmittingHook(AgentHook):
         if reasoning_id is None:
             reasoning_id = uuid4().hex
             self._reasoning_id = reasoning_id
+            if self._reasoning_started_at is None:
+                self._reasoning_started_at = monotonic()
             self._emit(
                 AgentReasoningStarted(
                     reasoning_id=reasoning_id,
@@ -212,6 +226,33 @@ class _EventEmittingHook(AgentHook):
                 delta=delta,
             )
         )
+
+    def _complete_reasoning(self, summary: str, trace: str) -> None:
+        reasoning_id = self._ensure_reasoning_started()
+        started_at = self._reasoning_started_at
+        duration_ms = (
+            max(0, int((monotonic() - started_at) * 1000))
+            if started_at is not None
+            else None
+        )
+        self._emit(
+            AgentReasoningCompleted(
+                reasoning_id=reasoning_id,
+                summary_text=summary,
+                trace_text=trace,
+                availability=(
+                    ReasoningAvailability.AVAILABLE
+                    if summary or trace
+                    else ReasoningAvailability.OPAQUE
+                ),
+                effort=self._reasoning_effort,
+                duration_ms=duration_ms,
+            )
+        )
+        self._reasoning_id = None
+        self._reasoning_summary = ""
+        self._reasoning_trace = ""
+        self._reasoning_started_at = None
 
     async def on_reasoning_stream(
         self,
@@ -239,35 +280,48 @@ class _EventEmittingHook(AgentHook):
         Every response segment first completes as commentary. AgentSession
         upgrades the actual last segment to ``final_answer`` after all stop
         hooks and injections have settled.
+
+        A failed response holds the error instead of an answer. What was
+        streamed before it is all there is of the answer, so that stays. A
+        Turn that ends on the error tells it; when the Turn goes on, with a
+        waiting follow-up or a shorter request, it is told here.
         """
 
         if not self._emit_deltas:
             self._message_id = None
             self._message_text = ""
             return
+        failed = (
+            context.response is not None and context.response.finish_reason == "error"
+        )
         response_text = (
             context.response.content
             if context.response is not None
             and isinstance(context.response.content, str)
             else ""
         )
-        text = response_text or self._message_text
-        if not text:
-            self._message_id = None
-            self._message_text = ""
-            return
-        message_id = self._message_id or uuid4().hex
-        self._emit(
-            AgentMessageCompleted(
-                message_id=message_id,
-                text=text,
-                phase=AgentMessagePhase.COMMENTARY,
+        text = self._message_text if failed else response_text or self._message_text
+        if text:
+            message_id = self._message_id or uuid4().hex
+            self._emit(
+                AgentMessageCompleted(
+                    message_id=message_id,
+                    text=text,
+                    phase=(
+                        AgentMessagePhase.FINAL_ANSWER
+                        if failed and not resuming
+                        else AgentMessagePhase.COMMENTARY
+                    ),
+                )
             )
-        )
-        self._last_message_id = message_id
-        self._last_message_text = text
+            self._last_message_id = message_id
+            self._last_message_text = text
         self._message_id = None
         self._message_text = ""
+        if failed and resuming:
+            # Some providers mark the broken answer itself as the error.
+            error = response_text if response_text != text else ""
+            self._emit(ErrorEvent(message=error or DEFAULT_ERROR_MESSAGE, warning=True))
 
     async def on_model_response(self, context: AgentHookContext) -> None:
         usage = {
@@ -285,6 +339,13 @@ class _EventEmittingHook(AgentHook):
                 )
             )
         if id(context) != self._reasoning_context_id or context.response is None:
+            return
+        if self._reasoning_settled:
+            # The response repeats all its thinking, which is told up to the
+            # answer: only a thought begun after it can still be open.
+            if self._reasoning_id is not None:
+                self._complete_reasoning(self._reasoning_summary, self._reasoning_trace)
+            self._reasoning_context_id = None
             return
 
         response = context.response
@@ -313,32 +374,8 @@ class _EventEmittingHook(AgentHook):
                     trace[len(self._reasoning_trace) :],
                 )
 
-        reasoning_id = self._ensure_reasoning_started()
-        started_at = self._reasoning_started_at
-        duration_ms = (
-            max(0, int((monotonic() - started_at) * 1000))
-            if started_at is not None
-            else None
-        )
-        self._emit(
-            AgentReasoningCompleted(
-                reasoning_id=reasoning_id,
-                summary_text=summary,
-                trace_text=trace,
-                availability=(
-                    ReasoningAvailability.AVAILABLE
-                    if summary or trace
-                    else ReasoningAvailability.OPAQUE
-                ),
-                effort=self._reasoning_effort,
-                duration_ms=duration_ms,
-            )
-        )
+        self._complete_reasoning(summary, trace)
         self._reasoning_context_id = None
-        self._reasoning_id = None
-        self._reasoning_summary = ""
-        self._reasoning_trace = ""
-        self._reasoning_started_at = None
 
     def final_message_id(self, text: str) -> str:
         """Reuse the streamed item's ID only when its authoritative text matches."""

@@ -177,6 +177,7 @@ class TuiApp:
         self.reader.set_skill_provider(self._completion_skills)
         self.reader.set_argument_provider(self._complete_command_argument)
         self.goal_controller = TuiGoalController(self)
+        # The Session and the id of what `/rewind undo` brings back.
 
     # -- shared Thread lifecycle -------------------------------------------
 

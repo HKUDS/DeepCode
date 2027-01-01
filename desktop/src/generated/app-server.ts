@@ -120,6 +120,15 @@ export interface MethodParams {
   "plugins/add": PluginAddParams;
   "plugins/set-enabled": PluginSetEnabledParams;
   "plugins/remove": PluginIdentityParams;
+  "plugins/catalog": PluginCatalogParams;
+  "plugins/catalog/remove": PluginCatalogIdentityParams;
+  "plugins/preview": PluginPreviewParams;
+  "plugins/install": PluginInstallParams;
+  "pets/list": EmptyParams;
+  "pets/read": PetReadParams;
+  "pets/upload": PetUploadParams;
+  "pets/save": PetSaveParams;
+  "pets/remove": PetIdentityParams;
   "hooks/list": ProjectReadParams;
   "hooks/approve": HookApproveParams;
   "mcp/list": OptionalProjectParams;
@@ -129,6 +138,7 @@ export interface MethodParams {
   "mcp/preset/add": McpPresetAddParams;
   "mcp/set-enabled": McpSetEnabledParams;
   "mcp/probe": McpIdentityParams;
+  "mcp/keys/set": McpKeysSetParams;
   "mcp/tool-changes/accept": McpToolChangesAcceptParams;
   "mcp/oauth/start": McpOAuthStartParams;
   "mcp/oauth/cancel": McpIdentityParams;
@@ -147,9 +157,12 @@ export interface MethodParams {
   "thread/model": ThreadModelParams;
   "thread/execution/update": ThreadExecutionParams;
   "thread/permission/update": ThreadPermissionUpdateParams;
-  "thread/archive": ThreadReadParams;
-  "thread/delete": ThreadReadParams;
+  "thread/archive": ThreadArchiveParams;
+  "thread/delete": ThreadDeleteParams;
   "thread/fork": ThreadForkParams;
+  "thread/rewind/preview": ThreadRewindPreviewParams;
+  "thread/rewind": ThreadRewindParams;
+  "thread/rewind/undo": ThreadRewindUndoParams;
   "thread/goal/get": ThreadReadParams;
   "thread/goal/set": GoalSetParams;
   "thread/goal/pause": GoalIdentityParams;
@@ -172,6 +185,7 @@ export interface MethodParams {
   "workflow/respond": WorkflowRespondParams;
   "artifact/list": ThreadReadParams;
   "artifact/read": ArtifactReadParams;
+  "approval/list": EmptyParams;
   "approval/respond": ApprovalRespondParams;
   "event/replay": EventReplayParams;
   "file/list": FileListParams;
@@ -296,7 +310,7 @@ export interface ConnectionIdentityParams {
   expectedRevision?: string;
 }
 export interface ProviderTestParams {
-  connectionId: string;
+  connectionId?: string;
   projectId?: string;
   model?: string;
   connection?: ConnectionMutation;
@@ -354,6 +368,44 @@ export interface PluginSetEnabledParams {
 export interface PluginIdentityParams {
   pluginId: string;
 }
+export interface PluginCatalogParams {
+  refresh?: boolean;
+}
+export interface PluginCatalogIdentityParams {
+  catalogId: string;
+}
+export interface PluginPreviewParams {
+  source?: string;
+  catalogId?: string;
+  name?: string;
+  pluginId?: string;
+}
+export interface PluginInstallParams {
+  previewId: string;
+}
+export interface PetReadParams {
+  petId: string;
+  offset?: number;
+}
+export interface PetUploadParams {
+  /**
+   * One part of the picture in base64, in order.
+   */
+  data: string;
+  uploadId?: string;
+}
+export interface PetSaveParams {
+  petId?: string;
+  name?: string;
+  description?: string;
+  /**
+   * The uploaded picture or zipped pet. Left out: the pet keeps its picture.
+   */
+  uploadId?: string;
+}
+export interface PetIdentityParams {
+  petId: string;
+}
 export interface HookApproveParams {
   projectId: string;
   digest: string;
@@ -382,6 +434,13 @@ export interface McpSetEnabledParams {
 export interface McpIdentityParams {
   projectId?: string;
   name: string;
+}
+export interface McpKeysSetParams {
+  projectId?: string;
+  name: string;
+  keys: {
+    [k: string]: string | null;
+  };
 }
 export interface McpToolChangesAcceptParams {
   projectId?: string;
@@ -488,9 +547,36 @@ export interface ThreadPermissionUpdateParams {
    */
   riskAcknowledged?: boolean;
 }
+export interface ThreadArchiveParams {
+  threadId: string;
+  archived?: boolean;
+}
+export interface ThreadDeleteParams {
+  threadId: string;
+  removeWorktree?: boolean;
+}
 export interface ThreadForkParams {
   threadId: string;
   title?: string;
+}
+export interface ThreadRewindPreviewParams {
+  threadId: string;
+  turnId: string;
+}
+export interface ThreadRewindParams {
+  threadId: string;
+  turnId: string;
+  lastTurnId: string;
+  /**
+   * The files that go back too, each with its RewindFile revision.
+   */
+  files: {
+    [k: string]: string;
+  };
+}
+export interface ThreadRewindUndoParams {
+  threadId: string;
+  rewindId: string;
 }
 export interface GoalSetParams {
   threadId: string;
@@ -762,6 +848,7 @@ export interface FileListParams {
   path?: string;
   depth?: number;
   limit?: number;
+  query?: string;
 }
 export interface FileReadParams {
   threadId: string;
@@ -925,6 +1012,15 @@ export interface MethodResults {
     removed: boolean;
     plugin: PluginInfo;
   };
+  "plugins/catalog": PluginMarketResult;
+  "plugins/catalog/remove": PluginMarketResult;
+  "plugins/preview": PluginPreviewResult;
+  "plugins/install": PluginCatalogResult;
+  "pets/list": PetListResult;
+  "pets/read": PetReadResult;
+  "pets/upload": PetUploadResult;
+  "pets/save": PetSaveResult;
+  "pets/remove": PetListResult;
   "hooks/list": HookCatalogResult;
   "hooks/approve": HookCatalogResult;
   "mcp/list": McpInventory;
@@ -934,6 +1030,7 @@ export interface MethodResults {
   "mcp/preset/add": McpInventory;
   "mcp/set-enabled": McpInventory;
   "mcp/probe": McpProbeResult;
+  "mcp/keys/set": McpInventory;
   "mcp/tool-changes/accept": McpInventory;
   "mcp/oauth/start": McpOAuthFlow;
   "mcp/oauth/cancel": {
@@ -1003,6 +1100,9 @@ export interface MethodResults {
   "thread/fork": {
     thread: Thread;
   };
+  "thread/rewind/preview": RewindPreview;
+  "thread/rewind": Rewind;
+  "thread/rewind/undo": Rewind;
   "thread/goal/get": GoalResult;
   "thread/goal/set": GoalResult;
   "thread/goal/pause": GoalResult;
@@ -1042,6 +1142,7 @@ export interface MethodResults {
     truncated: boolean;
     directory: boolean;
   };
+  "approval/list": ApprovalListResult;
   "approval/respond": {
     approval: Approval;
   };
@@ -1151,6 +1252,7 @@ export interface ConnectionCatalogResult {
   connections: ConnectionInfo[];
   templates: ConnectionTemplate[];
   configPath: string;
+  configRevision: string;
   credentialPath: string;
 }
 export interface ConnectionInfo {
@@ -1187,6 +1289,7 @@ export interface ConnectionRemoveResult {
   connections: ConnectionInfo[];
   templates: ConnectionTemplate[];
   configPath: string;
+  configRevision: string;
   credentialPath: string;
 }
 export interface ProviderTestResult {
@@ -1272,6 +1375,7 @@ export interface ModelCatalogResult {
 export interface Project {
   id: string;
   canonicalPath: string;
+  folderExists: boolean;
   displayName: string;
   trustState: TrustState;
   settings: JsonObject;
@@ -1283,6 +1387,7 @@ export interface SettingsSnapshot {
   configPath: string;
   configRevision: string;
   agents: JsonObject;
+  userAgents: JsonObject;
   security: JsonObject;
   /**
    * Goal completion checking: goal.completionVerifier and goal.maxRejections.
@@ -1294,6 +1399,22 @@ export interface SettingsSnapshot {
   permissionModeExplicit: boolean;
   userAccessPreset: ExecutionAccessPreset | null;
   projectAccessPreset: ExecutionAccessPreset | null;
+  /**
+   * The preset for new Sessions in the user's own file; null when it names none.
+   */
+  userDefaultPreset: string | null;
+  /**
+   * The preset for new Sessions in the project's file: empty for none, null when the user's choice counts.
+   */
+  projectDefaultPreset: string | null;
+  /**
+   * goal.completionVerifier in the user's own file; null when it is not set there.
+   */
+  userCompletionVerifier: ("off" | "rule" | "reviewer") | null;
+  /**
+   * goal.completionVerifier in the project's file; null when the user's choice counts.
+   */
+  projectCompletionVerifier: ("off" | "rule" | "reviewer") | null;
   resolvedDefaultSecurityProfile: ExecutionSecurityProfile;
   resolvedDefaultSecuritySource: "user" | "project" | "environment" | "user_legacy" | "project_legacy" | "built_in";
   /**
@@ -1444,17 +1565,37 @@ export interface PluginInfo {
   description: string;
   status: "active" | "disabled" | "invalid";
   enabled: boolean;
-  source: "linked-directory";
+  source: "linked-directory" | "downloaded";
   path: string;
-  schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" | null;
+  schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" | "claude-plugin" | "codex-plugin" | null;
   manifestPath: string;
   manifestRevision: string | null;
   components: PluginComponent[];
   diagnostics: PluginDiagnostic[];
   error: string | null;
+  displayName: string;
+  homepage: string | null;
+  prompts: string[];
+  skills: {
+    name: string;
+    description: string;
+  }[];
+  servers: {
+    id: string;
+    name: string;
+    transport: "stdio" | "sse" | "streamableHttp";
+    target: string;
+    neededKeys: string[];
+  }[];
+  origin: {
+    url: string;
+    path: string;
+    commit: string;
+    catalogId: string | null;
+  } | null;
 }
 export interface PluginComponent {
-  kind: "skills" | "mcp";
+  kind: "skills" | "mcp" | "commands" | "agents" | "hooks" | "lsp" | "apps";
   status: "ready" | "unsupported" | "invalid";
   resource: string | null;
   itemCount: number | null;
@@ -1464,8 +1605,72 @@ export interface PluginDiagnostic {
   code: string;
   severity: "warning" | "error";
   message: string;
-  component: "skills" | "mcp" | null;
+  component: "skills" | "mcp" | "commands" | "agents" | "hooks" | "lsp" | "apps" | null;
   resource: string | null;
+}
+export interface PluginMarketResult {
+  catalogs: {
+    id: string;
+    name: string;
+    url: string;
+    fetchedAt: number;
+    removable: boolean;
+    error: string | null;
+  }[];
+  entries: PluginMarketEntry[];
+}
+export interface PluginMarketEntry {
+  catalogId: string;
+  name: string;
+  displayName: string;
+  description: string;
+  category: string | null;
+  homepage: string | null;
+  pluginId: string | null;
+}
+export interface PluginPreviewResult {
+  preview: PluginPreview | null;
+  catalogId: string | null;
+}
+export interface PluginPreview {
+  id: string;
+  change: "new" | "update" | "same";
+  plugin: PluginInfo;
+}
+export interface PetListResult {
+  pets: PetInfo[];
+}
+export interface PetInfo {
+  id: string;
+  name: string;
+  description: string;
+  source: "own" | "codex";
+  mediaType: string | null;
+  size: number;
+  version: string;
+  frame: {
+    columns: number;
+    rows: number;
+  } | null;
+  animations: {
+    [k: string]: {
+      frames: number[];
+      fps: number;
+    };
+  };
+  problem: string | null;
+}
+export interface PetReadResult {
+  data: string;
+  mediaType: string | null;
+  version: string;
+  next: number | null;
+}
+export interface PetUploadResult {
+  uploadId: string;
+}
+export interface PetSaveResult {
+  pet: PetInfo;
 }
 export interface HookCatalogResult {
   hooks: HookInfo[];
@@ -1519,6 +1724,7 @@ export interface McpServerInfo {
   forwardedEnvKeys: string[];
   requiredEnvKeys: string[];
   missingEnvKeys: string[];
+  savedKeyNames: string[];
   credentialEnvKeys: string[];
   credentialEnv: {
     [k: string]: string;
@@ -1622,6 +1828,7 @@ export interface McpProbeResult {
   promptCount: number;
   elapsedSeconds: number;
   error: string | null;
+  needsLogin: boolean;
 }
 export interface McpOAuthFlow {
   flowId: string;
@@ -1701,6 +1908,18 @@ export interface Thread {
   title: string;
   mode: ThreadMode;
   status: ThreadStatus;
+  /**
+   * A Turn waits to start and none is at work. The status is running already. Absent in events stored by older versions.
+   */
+  queued?: boolean;
+  /**
+   * The last run of its Automation stopped and needs someone. Absent in events stored by older versions.
+   */
+  blocked?: boolean;
+  /**
+   * The agent preset the Session was given, or null. Absent in events stored by older versions.
+   */
+  agentPreset?: string | null;
   model: string | null;
   connectionId: string | null;
   reasoningEffort: string | null;
@@ -1767,6 +1986,25 @@ export interface ExecutionProfile {
   inputModalities?: ["text" | "image"] | ["text" | "image", "text" | "image"];
   toolCalling?: boolean;
   reasoningSupported?: boolean;
+}
+export interface RewindPreview {
+  turnCount: number;
+  files: RewindFile[];
+  unrecordedFiles: string[];
+  incomplete: boolean;
+  lastTurnId: string;
+}
+export interface RewindFile {
+  path: string;
+  effect: "revert" | "recreate" | "delete";
+  note: "command" | "changed_since" | "not_ours" | null;
+  revision: string;
+}
+export interface Rewind {
+  rewindId: string;
+  turnIds: string[];
+  files: string[];
+  keptFiles: string[];
 }
 export interface GoalResult {
   goal: Goal | null;
@@ -2107,6 +2345,10 @@ export interface GoalCheck {
 export interface GoalOutcome {
   status: "complete" | "blocked";
   reason: string;
+  /**
+   * Why the runtime stopped the Goal: the failed Turn's stop reason, or a stop of the Goal's own. Null or absent for any other outcome.
+   */
+  reasonCode?: string | null;
   source: "user" | "agent" | "runtime" | "migration";
   decidedByTurnId: string | null;
   decidedAt: string;
@@ -2519,6 +2761,9 @@ export interface Artifact {
   metadata: JsonObject;
   createdAt: string;
 }
+export interface ApprovalListResult {
+  approvals: Approval[];
+}
 export interface Event {
   eventId: string;
   sequence: number;
@@ -2666,6 +2911,9 @@ export interface DictationTranscribeResult {
 }
 export interface Notifications {
   "thread.updated": Event;
+  "thread.deleted": {
+    threadId: string;
+  };
   "turn.started": Event;
   "turn.updated": Event;
   "turn.completed": Event;
@@ -2703,6 +2951,7 @@ export interface Notifications {
   "settings.changed": {
     configRevision: string;
   };
+  "projects.changed": {};
   "mcp.changed": {};
   "server.warning": {
     code: string;

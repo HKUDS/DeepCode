@@ -1,9 +1,12 @@
 import { AlertTriangle, RotateCw, X } from "lucide-react";
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { BridgeError, SidecarStatus } from "../rpc/contracts";
 import styles from "./RuntimeNotice.module.css";
-import { runtimeNoticeText } from "./runtimeNoticeText";
+import { BrandMark } from "./BrandMark";
+import { Dialog } from "./Dialog";
+import { needsAccess, runtimeNoticeText } from "./runtimeNoticeText";
 
 interface RuntimeNoticeProps {
   runtime: SidecarStatus;
@@ -23,10 +26,13 @@ export function RuntimeNotice({
   browserHost = false,
 }: RuntimeNoticeProps) {
   const { t } = useTranslation();
+  const titleId = useId();
+  const bodyId = useId();
   if (!error && runtime.phase !== "crashed" && runtime.phase !== "stopped") return null;
   const serviceOffline = runtime.phase === "crashed" || runtime.phase === "stopped";
   const code = runtime.errorCode ?? error?.code;
-  const authRequired = browserHost && code === "AUTH_REQUIRED";
+  // Only a fresh page can match the service; connecting again cannot.
+  const outdated = browserHost && code === "WEB_BUILD_MISMATCH";
   const serviceMessage =
     (runtime.errorCode ? runtime.message : error?.message) ??
     runtime.message ??
@@ -37,6 +43,26 @@ export function RuntimeNotice({
     { serviceOffline, browser: browserHost },
     t,
   );
+  if (needsAccess(runtime, error, browserHost)) {
+    return (
+      // Above any other dialog: a question still open waits under it for its
+      // answer. Only access closes it.
+      <Dialog
+        role="alertdialog"
+        className={styles.access}
+        backdropClassName={styles.accessBackdrop}
+        labelledBy={titleId}
+        aria-describedby={bodyId}
+        busy
+        onClose={() => {}}
+      >
+        <BrandMark size={46} />
+        <h1 id={titleId}>{title}</h1>
+        <p id={bodyId}>{message}</p>
+        <code>deepcode web</code>
+      </Dialog>
+    );
+  }
   return (
     <div className={styles.notice} role="alert">
       <AlertTriangle size={18} aria-hidden="true" />
@@ -45,7 +71,9 @@ export function RuntimeNotice({
         <span>{message}</span>
       </div>
       <div className={styles.actions}>
-        {error && !authRequired ? (
+        {/* What the service itself says stays until it is back. An error
+            behind it was not read yet. */}
+        {error && !(serviceOffline && runtime.errorCode) ? (
           <button
             className={styles.dismiss}
             type="button"
@@ -55,10 +83,16 @@ export function RuntimeNotice({
             <X size={14} />
           </button>
         ) : null}
-        {serviceOffline && !authRequired ? (
-          <button type="button" onClick={onRestart} disabled={busy}>
+        {serviceOffline ? (
+          <button
+            type="button"
+            onClick={outdated ? () => window.location.reload() : onRestart}
+            disabled={busy}
+          >
             <RotateCw size={14} />
-            {browserHost || runtime.serverInfo?.serviceInfo?.shutdownScope === "connection"
+            {outdated
+              ? t("runtime.reload", "Reload page")
+              : browserHost || runtime.serverInfo?.serviceInfo?.shutdownScope === "connection"
               ? t("runtime.reconnect", "Reconnect")
               : t("runtime.restart", "Restart service")}
           </button>

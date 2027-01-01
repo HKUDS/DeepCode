@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import type { AgentPresetEntry } from "../../generated/app-server";
 import styles from "./PresetPicker.module.css";
-import { presetTrustLabel } from "./presetPresentation";
+import { presetText, presetTrustLabel } from "./presetPresentation";
 
 interface PresetPickerProps {
   entries: AgentPresetEntry[];
@@ -63,7 +63,7 @@ export function PresetPicker({
 
   const active = selectable.find((entry) => entry.id === current) ?? null;
   const currentLabel =
-    active?.name ?? current ?? t("presets.default", "Default");
+    (active && presetText(active, "name", t)) ?? current ?? t("presets.trigger", "Agent");
   const pick = (presetId: string | null) => {
     setOpen(false);
     if (presetId !== (current ?? null)) onSelect(presetId);
@@ -129,12 +129,12 @@ export function PresetPicker({
               >
                 <span>
                   <strong>
-                    {entry.name}
+                    {presetText(entry, "name", t)}
                     {entry.trust === "system" ? null : (
                       <small> · {presetTrustLabel(entry.trust, t)}</small>
                     )}
                   </strong>
-                  {entry.description ? <em>{entry.description}</em> : null}
+                  {entry.description ? <em>{presetText(entry, "description", t)}</em> : null}
                 </span>
                 {entry.id === current ? <Check size={12} /> : null}
               </button>

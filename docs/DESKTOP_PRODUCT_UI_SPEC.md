@@ -27,8 +27,8 @@ Desktop
 │   └── Projects
 │       └── Sessions grouped by recency
 ├── Automations
-├── Skills
-└── Settings
+├── Extensions: Skills, Plugins, MCP
+└── Settings: general, appearance, models, presets, archived, about
 
 Thread workspace
 ├── Header: project / branch / trust / runtime
@@ -45,22 +45,25 @@ Thread workspace
 
 ## Visual direction
 
-The visual language is “local execution instrument”: cool neutral surfaces,
-strong readable type, and one live cobalt signal for activity. It should feel
+The visual language is “local execution instrument”: white and cool neutral
+surfaces, strong readable type, thin lines instead of filled blocks, near-black
+buttons, and one blue from the logo for focus and activity. It should feel
 closer to a focused coding/writing tool than an observability dashboard, and
 must provide a complete system-dark variant rather than a light theme with
 patched dark components.
 
 ### Color tokens
 
-- `canvas` — `#f7f8fa` / dark `#17191e`: main reading surface.
-- `sidebar` — `#eef0f3` / dark `#111318`: navigation and project context.
-- `ink` — `#191b20` / dark `#f2f4f7`: primary text and decisive actions.
-- `muted` — `#5c626d` / dark `#b0b6c0`: secondary context.
-- `signal` — `#5267f5` / dark `#8291ff`: selection, activity, and focus.
-- `success` — `#228064` / dark `#5fbc98`: completed and verified work.
-- `attention` — `#a9602e` / dark `#e09a64`: approval and trust boundaries.
-- `danger` — `#b54c51` / dark `#eb858b`: failure and destructive actions.
+Values live in `desktop/src/styles/tokens.css`; this lists what they are for.
+
+- `--surface-canvas` — `#ffffff` / dark `#17191b`: main reading surface.
+- `--surface-sidebar` — `#f6f7f8` / dark `#1c1f21`: navigation and projects.
+- `--text-primary` — `#17191c` / dark `#e9ebec`: primary text, decisive actions.
+- `--text-secondary` — `#4b5258` / dark `#b0b7bc`: secondary context.
+- `--signal` — `#086a9f` / dark `#4db8ea`: links, activity, and focus.
+- `--success` — `#1a7047` / dark `#5cc491`: completed and verified work.
+- `--attention` — `#8c5300` / dark `#e2a240`: approval and trust boundaries.
+- `--danger` — `#b23627` / dark `#ef8372`: failure and destructive actions.
 
 ### Type
 
@@ -73,9 +76,9 @@ patched dark components.
 
 ### Layout
 
-- Sidebar: 272 px on wide windows, 232/210 px at narrow breakpoints.
+- Sidebar: 248 px, 228 px on smaller windows, a drawer on a phone.
 - Conversation: centered, maximum readable width 820 px.
-- Inspector: closed unless requested; 380–430 px when docked on wide windows.
+- Inspector: closed unless requested; from 370 px, a third of a wide window.
 - Composer: visually attached to the conversation, not to the application edge.
 - At narrow widths the Inspector becomes an overlay, never disappears without a
   reachable replacement.
@@ -101,9 +104,8 @@ quiet.
 - Hooks remain an advanced runtime capability and are not presented as a
   user-invoked Skill. A future Desktop surface belongs under Settings and must
   expose exact-definition trust before it can enable command Hooks.
-- MCP configuration remains available to CLI, Paper2Code, and compatibility
-  runtimes, but Desktop does not expose it until the shared AgentSession can
-  report real connection, authentication, tool, and lifecycle state.
+- MCP servers are managed under Extensions, with their real connection,
+  authentication and tool state.
 - Automations are Project-scoped definitions, not detached chat prompts. Every
   card links to its canonical Goal Thread; Run history shows durable status and
   reason, while detailed tools, approvals, evidence, and continuation remain

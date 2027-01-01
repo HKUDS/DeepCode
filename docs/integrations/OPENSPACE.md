@@ -81,7 +81,7 @@ deepcode provider test openrouter --model <model-id>
 deepcode mcp list
 ```
 
-The same server can be created in Desktop under **MCP → Connect an MCP
+The same server can be created in Desktop under **Extensions → MCP → Connect an MCP
 server**. Select user scope for credential bindings.
 
 ## Permit nested coding deliberately

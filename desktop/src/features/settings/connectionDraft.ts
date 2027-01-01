@@ -1,4 +1,6 @@
 import type {
+  ConnectionInfo,
+  ConnectionTemplate,
   ManualModelEntry,
   ProviderCompat,
   ProviderProtocol,
@@ -7,6 +9,8 @@ import type {
 
 export interface Draft {
   id: string;
+  /** Opened from a saved connection, rather than typed for a new one. */
+  existing: boolean;
   label: string;
   template: string;
   adapter: "openai_compat" | "anthropic";
@@ -21,15 +25,16 @@ export interface Draft {
   clearApiKey: boolean;
   modelCatalog: "auto" | "openrouter" | "openai" | "anthropic" | "manual";
   manualModels: ManualModelEntry[];
-  /** True when the launch environment currently provides this key: it
+  enabled: boolean;
+  /** The launch-environment variable that provides this key right now. It
    * outranks a pasted key, so the form must say so instead of letting a
    * paste silently lose. */
-  environmentShadows: boolean;
   shadowingEnvName: string;
 }
 
 export const emptyDraft: Draft = {
   id: "",
+  existing: false,
   label: "",
   template: "",
   adapter: "openai_compat",
@@ -42,9 +47,56 @@ export const emptyDraft: Draft = {
   clearApiKey: false,
   modelCatalog: "auto",
   manualModels: [],
-  environmentShadows: false,
+  enabled: true,
   shadowingEnvName: "",
 };
+
+/** A saved connection as the editor shows it. */
+export function savedDraft(
+  connection: ConnectionInfo,
+  templates: ConnectionTemplate[],
+): Draft {
+  const draft: Draft = {
+    id: connection.id,
+    existing: true,
+    label: connection.label,
+    template: connection.providerName,
+    adapter: connection.adapter,
+    protocol: connection.protocol ?? "auto",
+    auth: connection.auth ?? "api_key",
+    compat: connection.compat ?? {},
+    apiBase: connection.apiBase ?? "",
+    apiKeyEnv: connection.apiKeyEnv ?? "",
+    apiKey: "",
+    clearApiKey: false,
+    modelCatalog: connection.modelCatalog,
+    manualModels: (connection.manualModelEntries ?? []).map((entry) => ({
+      ...entry,
+    })),
+    enabled: connection.enabled,
+    shadowingEnvName: "",
+  };
+  if (connection.credentialSource === "environment") {
+    draft.shadowingEnvName = environmentVariable(draft, templates);
+  }
+  return draft;
+}
+
+/** The variable this draft reads its key from. A provider's own connection
+ * falls back to the provider's variable, so clearing the field keeps it. */
+export function environmentVariable(
+  draft: Draft,
+  templates: ConnectionTemplate[],
+): string {
+  const own = templates.find(
+    (template) => template.name === draft.template && draft.id === draft.template,
+  );
+  return draft.apiKeyEnv.trim() || own?.apiKeyEnv || "";
+}
+
+export function sameDraft(left: Draft, right: Draft): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
 
 export function connectionMutation(
   draft: Draft,
@@ -64,7 +116,7 @@ export function connectionMutation(
       .map((entry) => ({ ...entry, id: entry.id.trim() }))
       .filter((entry) => entry.id)
       .map((entry) => (hasDeclarations(entry) ? entry : entry.id)),
-    enabled: true,
+    enabled: draft.enabled,
   };
   if (draft.apiKey.trim()) {
     connection.apiKey = draft.apiKey.trim();
