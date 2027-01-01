@@ -4,8 +4,6 @@
  * check server-side, frozen per-turn snapshot beyond that).
  */
 
-import { useState } from "react";
-
 import type {
   ConfigScope,
   ExecutionAccessPreset,
@@ -18,6 +16,7 @@ import {
 } from "../../../app/accessPreset";
 import { confirmAction } from "../../../platform/confirmAction";
 import { useTranslation } from "react-i18next";
+import { SettingRow } from "../SettingRow";
 import styles from "../../management/ManagementWorkspace.module.css";
 
 interface PermissionCardProps {
@@ -38,15 +37,10 @@ export function PermissionCard({
   onUpdate,
 }: PermissionCardProps) {
   const { t } = useTranslation();
-  const [accessPresetDraft, setAccessPresetDraft] = useState<
-    ExecutionAccessPreset | null | undefined
-  >(undefined);
-  const configuredAccessPreset =
+  const accessPreset =
     scope === "project"
       ? (settings?.projectAccessPreset ?? null)
       : (settings?.userAccessPreset ?? null);
-  const accessPreset =
-    accessPresetDraft === undefined ? configuredAccessPreset : accessPresetDraft;
   const defaultAccessLabel = settingsDefaultAccessLabel(settings, t);
   const source = settings?.resolvedDefaultSecuritySource;
   const ignored = settings?.ignoredProjectSecurity ?? [];
@@ -57,7 +51,7 @@ export function PermissionCard({
   );
   const ignoresLooserAccess = ignored.includes("looserAccess");
 
-  const saveSecurity = async () => {
+  const choose = async (accessPreset: ExecutionAccessPreset | null) => {
     if (
       accessPreset === "full_access" &&
       !(await confirmAction(
@@ -81,41 +75,54 @@ export function PermissionCard({
     ) {
       return;
     }
-    const saved = await onUpdate(
+    await onUpdate(
       { security: { accessPreset } },
       scope,
       accessPreset === "full_access",
     );
-    if (saved) setAccessPresetDraft(undefined);
   };
 
   return (
-    <section className={styles.formCard}>
-      <header>
-        <div>
-          <h2>{t("settings.permissions.title", "Permissions")}</h2>
-        </div>
-      </header>
-      <div className={styles.formGrid}>
-        <label>
-          {t("settings.permissions.label", "Default Session access")}
+    <>
+      <SettingRow
+        label={t("settings.permissions.label", "Default Session access")}
+        hint={t(
+          "settings.permissions.effective",
+          "Effective default: {{label}} · source: {{source}}. A Session with its own choice keeps it.",
+          {
+            label: defaultAccessLabel,
+            source: source
+              ? t(
+                  `settings.permissions.source.${source}`,
+                  source.replaceAll("_", " "),
+                )
+              : t("settings.permissions.source.loading", "loading"),
+          },
+        )}
+      >
+        {(id) => (
           <select
+            id={id}
             value={accessPreset ?? ""}
-            onChange={(event) => {
-              const value = event.target.value;
-              setAccessPresetDraft(
-                value ? (value as ExecutionAccessPreset) : null,
-              );
-            }}
+            // Not while busy: a disabled control loses the keyboard focus.
+            disabled={!settings}
+            aria-busy={busy}
+            onChange={(event) =>
+              void choose(
+                (event.target.value as ExecutionAccessPreset | "") || null,
+              )
+            }
           >
             <option value="">
               {scope === "project"
                 ? t("settings.permissions.inherit", "Inherit user default")
-                : t(
-                    "settings.permissions.fallback",
-                    "Use resolved fallback · {{label}}",
-                    { label: defaultAccessLabel },
-                  )}
+                : settings?.userAccessPreset || source?.startsWith("project")
+                  ? t("settings.permissions.fallbackPlain", "Default")
+                  : t(
+                      "settings.permissions.fallback",
+                      "Default · {{label}}",
+                      { label: defaultAccessLabel },
+                    )}
             </option>
             {ACCESS_PRESET_OPTIONS.map((option) => {
               // A project's settings file comes with its repository, so it
@@ -151,23 +158,8 @@ export function PermissionCard({
               );
             })}
           </select>
-        </label>
-      </div>
-      <p className={styles.note}>
-        {t(
-          "settings.permissions.effective",
-          "Effective default: {{label}} · source: {{source}}. Ask and Read only retain the workspace sandbox and protected-path guards. Full access removes those execution boundaries after confirmation. Low-level compatibility settings are available only through advanced configuration.",
-          {
-            label: defaultAccessLabel,
-            source: source
-              ? t(
-                  `settings.permissions.source.${source}`,
-                  source.replaceAll("_", " "),
-                )
-              : t("settings.permissions.source.loading", "loading"),
-          },
         )}
-      </p>
+      </SettingRow>
       {ignoredBoundaries.length > 0 ? (
         <p className={styles.note} role="status">
           {t(
@@ -196,22 +188,6 @@ export function PermissionCard({
           )}
         </p>
       ) : null}
-      <footer className={styles.formActions}>
-        <span>
-          {t(
-            "settings.permissions.overrideNote",
-            "Sessions with their own access selection keep that override. New and inherited Sessions use this default.",
-          )}
-        </span>
-        <button
-          className={styles.primaryButton}
-          type="button"
-          disabled={busy || accessPresetDraft === undefined}
-          onClick={() => void saveSecurity()}
-        >
-          {t("settings.permissions.save", "Save safety settings")}
-        </button>
-      </footer>
-    </section>
+    </>
   );
 }

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import os
 import secrets
 import threading
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
 from loguru import logger
 from mcp.client.auth import OAuthClientProvider
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
@@ -24,15 +24,14 @@ from pydantic import AnyHttpUrl, AnyUrl
 
 from core.file_lock import exclusive_file_lock
 from core.mcp.connection import McpConnection
-from core.mcp.models import McpConfigurationError, ResolvedMcpServer
-from core.private_storage import (
-    ensure_private_directory,
-    open_existing_private_file,
-    open_private_file,
+from core.mcp.models import (
+    McpConfigurationError,
+    McpServerSource,
+    ResolvedMcpServer,
 )
+from core.mcp.private_store import auth_directory, read_store, write_store
 
 MCP_OAUTH_CALLBACK_PATH = "/auth/mcp/callback"
-_STORE_VERSION = 1
 _FLOW_TTL_SECONDS = 300
 _START_WAIT_SECONDS = 20
 
@@ -54,9 +53,7 @@ class McpOAuthHandlers:
 
 
 def default_mcp_oauth_path() -> Path:
-    configured = os.environ.get("DEEPCODE_HOME")
-    home = Path(configured).expanduser() if configured else Path.home() / ".deepcode"
-    return home / "auth" / "mcp.json"
+    return auth_directory() / "mcp.json"
 
 
 class McpOAuthCredentialStore:
@@ -151,13 +148,13 @@ class McpOAuthCredentialStore:
         lock_path = target.with_suffix(target.suffix + ".lock")
         removed = False
         with cls._thread_lock, exclusive_file_lock(lock_path):
-            payload = _read_store(target)
+            payload = read_store(target)
             for identity, entry in tuple(payload["servers"].items()):
                 if isinstance(entry, dict) and entry.get("name") == server_name:
                     payload["servers"].pop(identity, None)
                     removed = True
             payload["generations"][server_name] = secrets.token_urlsafe(24)
-            _write_store(target, payload)
+            write_store(target, payload)
         return removed
 
     @classmethod
@@ -176,19 +173,19 @@ class McpOAuthCredentialStore:
         url_hash = hashlib.sha256(server_url.strip().encode()).hexdigest()
         identity = hashlib.sha256(f"{server_name}\0{url_hash}".encode()).hexdigest()
         with cls._thread_lock, exclusive_file_lock(lock_path):
-            payload = _read_store(target)
+            payload = read_store(target)
             removed = payload["servers"].pop(identity, None) is not None
             payload["generations"][server_name] = secrets.token_urlsafe(24)
-            _write_store(target, payload)
+            write_store(target, payload)
         return removed
 
     def _generation(self) -> str | None:
         with self._thread_lock, exclusive_file_lock(self.lock_path):
-            return _read_store(self.path)["generations"].get(self.server_name)
+            return read_store(self.path)["generations"].get(self.server_name)
 
     def _field(self, name: str) -> Any:
         with self._thread_lock, exclusive_file_lock(self.lock_path):
-            payload = _read_store(self.path)
+            payload = read_store(self.path)
             if (
                 payload["generations"].get(self.server_name)
                 != self._observed_generation
@@ -215,9 +212,9 @@ class McpOAuthCredentialStore:
 
     def _mutate(self, transform: Callable[[dict[str, Any]], None]) -> None:
         with self._thread_lock, exclusive_file_lock(self.lock_path):
-            payload = _read_store(self.path)
+            payload = read_store(self.path)
             transform(payload)
-            _write_store(self.path, payload)
+            write_store(self.path, payload)
 
     def _require_current_generation(self, payload: dict[str, Any]) -> None:
         if payload["generations"].get(self.server_name) != self._observed_generation:
@@ -239,10 +236,28 @@ class McpOAuthCredentialStore:
         return entry
 
 
+class _SignInWhenAsked(httpx.Auth):
+    """Reach a Plugin's server without a sign-in, and say so if it wants one.
+
+    A package names a server's address, not whether it needs a sign-in; many
+    are open. The server's own answer decides.
+    """
+
+    def __init__(self, server_name: str) -> None:
+        self._server_name = server_name
+
+    def auth_flow(self, request):
+        response = yield request
+        if response.status_code == 401:
+            raise McpAuthorizationRequiredError(
+                f"MCP server {self._server_name!r} requires browser authorization"
+            )
+
+
 async def create_mcp_oauth_provider(
     server: ResolvedMcpServer,
     handlers: McpOAuthHandlers | None = None,
-) -> OAuthClientProvider:
+) -> httpx.Auth:
     url = server.definition.url or ""
     storage = McpOAuthCredentialStore(server.name, url)
     if handlers is not None:
@@ -255,6 +270,8 @@ async def create_mcp_oauth_provider(
         callback_handler = handlers.callback_handler
     else:
         if not await asyncio.to_thread(storage.has_tokens):
+            if server.source is McpServerSource.PLUGIN:
+                return _SignInWhenAsked(server.name)
             raise McpAuthorizationRequiredError(
                 f"MCP server {server.name!r} requires browser authorization"
             )
@@ -632,53 +649,6 @@ def _safe_oauth_error(exc: BaseException) -> str:
     if isinstance(exc, (McpAuthorizationCancelledError, TimeoutError)):
         return str(exc)[:240]
     return f"OAuth authorization failed ({type(exc).__name__})"
-
-
-def _empty_store() -> dict[str, Any]:
-    return {"version": _STORE_VERSION, "servers": {}, "generations": {}}
-
-
-def _read_store(path: Path) -> dict[str, Any]:
-    try:
-        descriptor = open_existing_private_file(path)
-    except FileNotFoundError:
-        return _empty_store()
-    try:
-        with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
-            value = json.load(handle)
-    except (json.JSONDecodeError, OSError, TypeError):
-        return _empty_store()
-    if not isinstance(value, dict) or value.get("version", 1) != _STORE_VERSION:
-        return _empty_store()
-    servers = value.get("servers")
-    generations = value.get("generations")
-    if not isinstance(servers, dict) or not isinstance(generations, dict):
-        return _empty_store()
-    return {"version": _STORE_VERSION, "servers": servers, "generations": generations}
-
-
-def _write_store(path: Path, value: dict[str, Any]) -> None:
-    ensure_private_directory(path.parent)
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    descriptor = open_private_file(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
-    try:
-        payload = (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode()
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-        if os.name != "nt":
-            directory = os.open(path.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-    finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
 
 
 __all__ = [

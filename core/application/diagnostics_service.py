@@ -16,6 +16,7 @@ from core.config import (
     load_config_for_workspace,
     project_config_path,
 )
+from core.observability.records import hide_url_secrets
 from core.persistence.database import Database
 from core.persistence.migrations import current_version
 from core.sessions import SessionStore
@@ -53,7 +54,7 @@ class DiagnosticsService:
                 _check("config", "Configuration", "ok", "Configuration is valid")
             )
         except Exception as exc:  # noqa: BLE001 - diagnostics report, never crash
-            config_error = f"{type(exc).__name__}: {exc}"
+            config_error = hide_url_secrets(f"{type(exc).__name__}: {exc}")
             checks.append(_check("config", "Configuration", "error", config_error))
 
         database_ok = self._database_health()

@@ -19,6 +19,7 @@ import {
   approvalCategoryLabel,
   approvalOutcome,
   itemStatusText,
+  itemSummary,
   presentItem,
 } from "./itemPresentation";
 
@@ -68,6 +69,7 @@ const GOAL_STATUSES = Object.keys({
   finishing: true,
   paused: true,
   blocked: true,
+  stopped: true,
   budget_limited: true,
   complete: true,
 } satisfies Record<GoalPresentationStatus, true>) as GoalPresentationStatus[];
@@ -137,6 +139,13 @@ describe("labels in zh-CN", () => {
     ];
     expect(labels.filter((label) => englishWords(label).length)).toEqual([]);
   });
+
+  it("says what broke when the Turn went on after a failed answer", () => {
+    const warning = item("error");
+    warning.summary = "Error calling LLM: Chat stream ended before its terminal event";
+    warning.payload = { severity: "warning" };
+    expect(itemSummary(warning)).toBe("调用模型失败：回答还没说完，连接就断了。");
+  });
 });
 
 it("reads approval outcomes as sentences in English, not raw values", () => {
@@ -151,6 +160,14 @@ it("reads approval outcomes as sentences in English, not raw values", () => {
     "Expired",
   ]);
   expect(approvalCategoryLabel("file_write", t)).toBe("File change");
+});
+
+it("shows what a test run printed, or its summary when it printed nothing", () => {
+  const t = i18n.t.bind(i18n);
+  const run = item("test_result");
+  expect(presentItem(run, t).body).toBe("summary");
+  run.payload = { stdout: "1 failed", stderr: "warning", exitCode: 1 };
+  expect(presentItem(run, t).body).toBe("1 failed\nwarning");
 });
 
 it("keeps the name of a tool that is not built in", () => {

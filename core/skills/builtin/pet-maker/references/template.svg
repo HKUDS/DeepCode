@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 110" data-state="idle">
+  <style>
+    /* Pose first: which face and which mark each state shows. */
+    .face { display: none }
+    svg:is([data-state="idle"], [data-state="working"]) .calm,
+    svg:is([data-state="done"], [data-state="happy"]) .glad,
+    svg:is([data-state="waiting"], [data-state="held"]) .alert,
+    svg[data-state="failed"] .dizzy,
+    svg[data-state="asleep"] .closed { display: inline }
+    .mark { fill: none }
+    svg[data-state="waiting"] .mark { fill: #ffa620 }
+    svg[data-state="done"] .mark { fill: #35c667 }
+    svg[data-state="failed"] .mark { fill: #ff5a48 }
+    svg[data-state="failed"] .all { transform: rotate(8deg) }
+
+    /* Then movement. */
+    .all { transform-origin: 60px 60px; animation: breathe 3.2s ease-in-out infinite }
+    .arm { animation: wave 1.8s ease-in-out infinite }
+    .arm:nth-child(even) { animation-delay: -.9s }
+    svg[data-state="working"] .all { animation-duration: 1s }
+    svg[data-state="working"] .arm { animation-duration: .45s }
+    svg:is([data-state="waiting"], [data-state="happy"]) .all { animation: hop 1.4s ease-in-out infinite }
+    svg[data-state="failed"] .all { animation: none }
+    svg[data-state="asleep"] * { animation-duration: 6s !important }
+    @keyframes breathe { 50% { transform: translateY(-4px) scale(1.02, .98) } }
+    @keyframes wave { 50% { transform: translateX(3px) rotate(4deg) } }
+    @keyframes hop { 0%, 60%, 100% { transform: none } 30% { transform: translateY(-9px) } }
+
+    .ink { fill: #2b1836 }
+    .line { fill: none; stroke: #2b1836; stroke-width: 3; stroke-linecap: round }
+  </style>
+  <defs>
+    <linearGradient id="skin" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#ffa3c7" />
+      <stop offset="1" stop-color="#d1559a" />
+    </linearGradient>
+  </defs>
+  <g class="all">
+    <g fill="none" stroke="#c2478c" stroke-width="8" stroke-linecap="round">
+      <path class="arm" d="M36 70q-10 10-4 24" />
+      <path class="arm" d="M50 74q-6 12 0 24" />
+      <path class="arm" d="M68 74q6 12 1 24" />
+      <path class="arm" d="M84 70q11 9 6 23" />
+    </g>
+    <path d="M24 62C22 32 38 14 61 14s39 18 37 48c-1 12-12 18-37 18S25 74 24 62z" fill="url(#skin)" />
+    <path d="M36 38c4-10 11-15 19-16" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".6" />
+    <g class="face calm">
+      <circle class="ink" cx="55" cy="50" r="6" /><circle class="ink" cx="80" cy="50" r="6" />
+      <circle cx="57" cy="48" r="2" fill="#fff" /><circle cx="82" cy="48" r="2" fill="#fff" />
+      <path class="line" d="M62 62q5 4 10 0" />
+    </g>
+    <g class="face glad"><path class="line" d="M48 52q7-9 14 0M73 52q7-9 14 0M61 61q6 6 12 0" /></g>
+    <g class="face alert">
+      <circle class="ink" cx="55" cy="48" r="7" /><circle class="ink" cx="80" cy="48" r="7" />
+      <circle cx="57" cy="46" r="2.4" fill="#fff" /><circle cx="82" cy="46" r="2.4" fill="#fff" />
+      <ellipse class="ink" cx="67" cy="64" rx="3.5" ry="4.5" />
+    </g>
+    <g class="face dizzy"><path class="line" d="M50 45l9 9m0-9l-9 9M76 45l9 9m0-9l-9 9M61 65q6-5 12 0" /></g>
+    <g class="face closed"><path class="line" d="M48 50q7 5 14 0M73 50q7 5 14 0M64 63h7" /></g>
+    <circle class="mark" cx="101" cy="18" r="8" />
+  </g>
+</svg>

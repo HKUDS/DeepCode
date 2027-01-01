@@ -32,6 +32,19 @@ describe("Composer commands", () => {
       ok: true,
       command: { type: "rename", title: "Architecture review" },
     });
+    expect(parseComposerCommand("/goal Resume the export", t)).toEqual({
+      ok: true,
+      command: { type: "goal", action: "write", objective: "Resume the export" },
+    });
+    expect(parseComposerCommand("/clear", t)).toEqual({
+      ok: true,
+      command: { type: "clear" },
+    });
+    expect(parseComposerCommand("/compact now", t)).toMatchObject({ ok: false });
+    expect(parseComposerCommand("/goal resume", t)).toEqual({
+      ok: true,
+      command: { type: "goal", action: "resume" },
+    });
   });
 
   it("returns actionable errors and filtered suggestions", () => {
@@ -43,6 +56,7 @@ describe("Composer commands", () => {
     expect(matchingCommands("/re").map((command) => command.name)).toEqual([
       "review",
       "rename",
+      "rewind",
     ]);
     expect(matchingCommands("normal prompt")).toEqual([]);
   });
@@ -62,5 +76,11 @@ describe("Composer commands", () => {
       ok: false,
       message: "未知命令：/nope",
     });
+  });
+
+  it("leaves a message that starts with a path or a comment alone", () => {
+    for (const text of ["/etc/hosts 是什么？", "/Users/me/app.py has a bug", "// TODO"]) {
+      expect(parseComposerCommand(text, t)).toBeNull();
+    }
   });
 });

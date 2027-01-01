@@ -47,3 +47,23 @@ it("keeps the Desktop service's own message for codes it reuses", () => {
     ).toBe(slow);
   }
 });
+
+it("says what became of a Session on every host, but not over a stopped service", () => {
+  const t = i18n.t.bind(i18n);
+  const title = (code: string, serviceOffline: boolean, browser: boolean) =>
+    runtimeNoticeText(code, "service text", { serviceOffline, browser }, t)[0];
+  for (const browser of [true, false]) {
+    expect(title("THREAD_NOT_FOUND", false, browser)).toBe(
+      "This Session no longer exists",
+    );
+    expect(title("APPROVAL_EXPIRED", false, browser)).toBe(
+      "Your answer came too late",
+    );
+    expect(title("FORK_SHARES_FOLDER", false, browser)).toBe(
+      "The fork works in the same folder",
+    );
+    expect(title("THREAD_NOT_FOUND", true, browser)).not.toBe(
+      "This Session no longer exists",
+    );
+  }
+});

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from typing import Any
 
 from cli.thread_client import ThreadListing, TurnDelivery, turn_access_summary
 from cli.project_trust import (
@@ -20,6 +21,7 @@ from core.application.interactive_turn_router import (
     InteractiveTurnResult,
     InteractiveTurnRouter,
 )
+from core.application.rewind_service import rewind_offer_view, rewind_view
 from core.domain.approval import Approval, ApprovalStatus
 from core.domain.common import new_id
 from core.domain.event import DomainEvent
@@ -278,6 +280,24 @@ class TuiThreadClient:
         # profile would silently undo that fix.
         snapshot = self.application.turns.retry(turn_id, use_current_selection=True)
         return snapshot.turn
+
+    def list_turns(self) -> list[Turn]:
+        return self.application.turns.list_for_thread(self.thread.id)
+
+    def rewind_preview(self, turn_id: str) -> dict[str, Any]:
+        return rewind_offer_view(
+            self.application.rewinds.offer(self.thread.id, turn_id)
+        )
+
+    def rewind(self, turn_id: str, last_turn_id: str, files: dict[str, str]) -> dict:
+        return rewind_view(
+            self.application.rewinds.rewind(
+                self.thread.id, turn_id, last_turn_id=last_turn_id, files=files
+            )
+        )
+
+    def undo_rewind(self, rewind_id: str) -> dict:
+        return rewind_view(self.application.rewinds.undo(self.thread.id, rewind_id))
 
     def interrupt(self) -> tuple[bool, Turn] | None:
         active = self.application.turns.active_for_thread(self.thread.id)

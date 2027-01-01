@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -27,6 +28,14 @@ from core.sessions.store import SessionDeletionGuard
 logger = logging.getLogger(__name__)
 DeletionCallback = Callable[[str], None]
 ProjectionCallback = Callable[[str], object]
+
+# Said when deleting and when archiving a Session an Automation still uses.
+AUTOMATION_ATTACHED_MESSAGE = "Remove the Automation attached to this Session first."
+# Said when deleting a Session and when removing its worktree.
+SESSION_IN_USE_MESSAGE = (
+    "This Session is still used by a terminal, the CLI, a test run, or a change to "
+    "its worktree. Close it or let it finish, then try again."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,22 +61,38 @@ class SessionDeletionService:
         *,
         ensure_projection: ProjectionCallback | None = None,
         on_deleted: DeletionCallback | None = None,
+        remove_worktree: DeletionCallback | None = None,
     ) -> None:
         self.database = database
         self.sessions = sessions
         self.goals = goals
         self._ensure_projection = ensure_projection
-        self._on_deleted = on_deleted
+        self._listeners: dict[str, DeletionCallback] = {}
+        if on_deleted is not None:
+            self.subscribe_deleted(on_deleted)
+        self._remove_worktree = remove_worktree
 
-    def delete(self, thread_id: str) -> SessionDeletionResult:
+    def subscribe_deleted(self, listener: DeletionCallback) -> str:
+        token = uuid.uuid4().hex
+        self._listeners[token] = listener
+        return token
+
+    def unsubscribe_deleted(self, token: str) -> None:
+        self._listeners.pop(token, None)
+
+    def delete(
+        self, thread_id: str, *, remove_worktree: bool = False
+    ) -> SessionDeletionResult:
+        """Delete one Session for good.
+
+        Its own worktree blocks that, unless ``remove_worktree`` says the
+        folder goes too, with whatever was not committed in it.
+        """
         activity = self.sessions.acquire_deletion_lease(thread_id)
         if activity is None:
             raise ConflictError(
                 "Session is open in another DeepCode surface",
-                user_message=(
-                    "Close the CLI, terminal, or worktree operation using this "
-                    "Session, then try again."
-                ),
+                user_message=SESSION_IN_USE_MESSAGE,
                 details={
                     "threadId": thread_id,
                     "blockers": [
@@ -80,6 +105,14 @@ class SessionDeletionService:
             )
         with activity:
             self._project_canonical_session(thread_id)
+            # Not under the guard, which stops the work of every Session: Git
+            # takes a while to delete a large folder.
+            if (
+                remove_worktree
+                and self._remove_worktree is not None
+                and self._only_its_worktree_blocks(thread_id)
+            ):
+                self._remove_worktree(thread_id)
             with self.sessions.deletion_guard(thread_id) as guarded:
                 result = self._delete_guarded(thread_id, guarded)
         self._notify_deleted(thread_id)
@@ -129,6 +162,14 @@ class SessionDeletionService:
             ticket.session_id,
             cleanup_pending=cleanup_pending,
         )
+
+    def _only_its_worktree_blocks(self, thread_id: str) -> bool:
+        with self.sessions.deletion_guard(thread_id) as guarded:
+            if guarded.pending or not guarded.exists:
+                return False
+            with self.database.read() as connection:
+                blockers = self._blockers(connection, thread_id, guarded.directory)
+        return [blocker["code"] for blocker in blockers] == ["WORKTREE_ATTACHED"]
 
     def _delete_guarded(
         self,
@@ -204,9 +245,7 @@ class SessionDeletionService:
             blockers.append(
                 {
                     "code": "AUTOMATION_ATTACHED",
-                    "message": (
-                        "Remove the Automation attached to this Session before deleting it."
-                    ),
+                    "message": AUTOMATION_ATTACHED_MESSAGE,
                 }
             )
         thread = ThreadRepository(connection).get(thread_id)
@@ -215,7 +254,8 @@ class SessionDeletionService:
                 {
                     "code": "WORKTREE_ATTACHED",
                     "message": (
-                        "Clean or detach the managed worktree before deleting this Session."
+                        "This Session has its own copy of the folder. Remove it in "
+                        "Review, under Changes, before deleting the Session."
                     ),
                 }
             )
@@ -230,12 +270,11 @@ class SessionDeletionService:
         return blockers
 
     def _notify_deleted(self, thread_id: str) -> None:
-        if self._on_deleted is None:
-            return
-        try:
-            self._on_deleted(thread_id)
-        except Exception:  # noqa: BLE001 - deletion is already durable
-            logger.exception("post-delete cleanup failed for %s", thread_id)
+        for listener in tuple(self._listeners.values()):
+            try:
+                listener(thread_id)
+            except Exception:  # noqa: BLE001 - deletion is already durable
+                logger.exception("post-delete cleanup failed for %s", thread_id)
 
 
 __all__ = ["SessionDeletionResult", "SessionDeletionService"]

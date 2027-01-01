@@ -1,0 +1,71 @@
+.backdrop {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  overflow: hidden;
+  opacity: var(--strength);
+  pointer-events: none;
+}
+
+.backdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.backdrop[data-kind="sea"] {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--surface-canvas), #58c4ea 34%),
+    color-mix(in oklab, var(--surface-canvas), #1c86c0 58%) 52%,
+    color-mix(in oklab, var(--surface-canvas), #0a3f70 82%)
+  );
+}
+
+.rays,
+.plankton {
+  position: absolute;
+  inset: -10% -20% -260px;
+}
+
+/* Light falling from the surface, swaying with the swell. */
+.rays {
+  background: repeating-linear-gradient(
+    101deg,
+    transparent 0 90px,
+    rgb(255 255 255 / 26%) 130px 160px,
+    transparent 210px 330px
+  );
+  mask-image: linear-gradient(to bottom, #000, transparent 72%);
+  animation: sway 17s ease-in-out infinite alternate;
+}
+
+.plankton {
+  background-image:
+    radial-gradient(circle, rgb(255 255 255 / 70%) 1.3px, transparent 2px),
+    radial-gradient(circle, rgb(190 240 255 / 60%) 2px, transparent 3px);
+  background-position:
+    0 0,
+    70px 120px;
+  background-size:
+    170px 240px,
+    310px 240px;
+  animation: rise 46s linear infinite;
+}
+
+@keyframes sway {
+  from {
+    transform: translateX(-4%) skewX(-3deg);
+  }
+
+  to {
+    transform: translateX(4%) skewX(3deg);
+  }
+}
+
+/* By one tile, so its end is its beginning. */
+@keyframes rise {
+  to {
+    transform: translateY(-240px);
+  }
+}

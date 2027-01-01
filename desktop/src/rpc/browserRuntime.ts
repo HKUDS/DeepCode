@@ -3,6 +3,7 @@ import type {
   MethodParams,
   MethodResults,
 } from "../generated/app-server";
+import { serviceText } from "../app/serviceText";
 import type {
   AnyRpcNotification,
   BridgeError,
@@ -17,6 +18,8 @@ const RPC_PROTOCOL = "deepcode.rpc";
 const SESSION_PROTOCOL = "deepcode.session.";
 // Origin-scoped storage: unlike a cookie, it never reaches other local ports.
 const SESSION_KEY = "deepcode.web.session.v1";
+// What Paper2Code reads; the desktop app's chooser lists the same.
+const PAPER_FILES = [".pdf", ".md", ".markdown", ".txt", ".docx", ".html", ".htm"];
 
 function storedSession(): string | null {
   try {
@@ -33,7 +36,7 @@ export class BrowserRuntimeError extends Error implements BridgeError {
     readonly retryable = false,
     readonly data?: unknown,
   ) {
-    super(message);
+    super(serviceText(message));
   }
 }
 
@@ -82,6 +85,7 @@ export class BrowserRuntime implements ClientRuntime {
       history.replaceState(null, "", location.pathname + location.search);
     window.addEventListener("online", this.wake);
     document.addEventListener("visibilitychange", this.wake);
+    window.addEventListener("storage", this.stored);
   }
 
   private wake = () => {
@@ -93,6 +97,11 @@ export class BrowserRuntime implements ClientRuntime {
       this.reconnectAttempt = 0;
       void this.connect().catch(() => this.scheduleReconnect());
     }
+  };
+
+  /** Another tab opened a fresh access link: this one may go on too. */
+  private stored = (event: StorageEvent) => {
+    if (event.key === SESSION_KEY && event.newValue) this.wake();
   };
 
   private emitStatus(
@@ -123,6 +132,12 @@ export class BrowserRuntime implements ClientRuntime {
       credentials: "omit",
       cache: "no-store",
       signal: AbortSignal.timeout(15000),
+    }).catch(() => {
+      throw new BrowserRuntimeError(
+        "CONNECTION_LOST",
+        "Connection lost; the service may still be running",
+        true,
+      );
     });
     if (!response.ok) {
       if (response.status === 401)
@@ -176,18 +191,26 @@ export class BrowserRuntime implements ClientRuntime {
 
   private async open(): Promise<void> {
     this.emitStatus("starting", "Connecting to the local service…");
+    // Another tab may have opened a fresh access link meanwhile.
+    this.session = storedSession() ?? this.session;
     if (this.ticket) {
-      const ticket = this.ticket;
-      this.ticket = null;
-      const response = await this.http("/auth/exchange", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ticket }),
-      });
-      this.remember((await response.json()).session ?? null);
-    } else {
-      // Another tab may have opened a fresh access link meanwhile.
-      this.session = storedSession() ?? this.session;
+      try {
+        const response = await this.http("/auth/exchange", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ticket: this.ticket }),
+        });
+        this.remember((await response.json()).session ?? null);
+        this.ticket = null;
+      } catch (error) {
+        // A link works once. A used one takes no access away: the service
+        // says next whether the session this browser holds is still good.
+        // Without that answer the link is kept for the next try.
+        const used =
+          error instanceof BrowserRuntimeError && error.code === "AUTH_REQUIRED";
+        if (used) this.ticket = null;
+        if (!used || !this.session) throw error;
+      }
     }
     await this.http("/api/session");
     if (this.stopped) return;
@@ -420,12 +443,16 @@ export class BrowserRuntime implements ClientRuntime {
     const values = original as Record<string, unknown>;
     if (typeof values.projectId === "string" && this.projects.size < 500)
       this.projects.add(values.projectId);
+    const read = policy?.readMethods.includes(method);
     const safe =
-      policy?.readMethods.includes(method) ||
+      read ||
       (key &&
         typeof values[key] === "string" &&
         (values[key] as string).trim().length > 0);
+    // It went out at least once, and what came of it is not known.
+    let sent = false;
     for (let attempt = 0; ; attempt++) {
+      let sending = false;
       try {
         if (this.state.phase !== "ready") {
           if (!safe)
@@ -448,27 +475,31 @@ export class BrowserRuntime implements ClientRuntime {
               "The reconnected service no longer advertises safe retry for this operation. Inspect its state before trying again.",
             );
         }
+        sending = true;
         return await this.send(method, original);
       } catch (error) {
+        const code = error instanceof BrowserRuntimeError ? error.code : null;
         // A timed-out response closes the socket too: either way the
         // request may or may not have been applied.
-        const lost =
-          error instanceof BrowserRuntimeError &&
-          (error.code === "CONNECTION_LOST" || error.code === "RESPONSE_TIMEOUT");
-        const pending =
-          error instanceof BrowserRuntimeError &&
-          error.code === "INPUT_DELIVERY_PENDING";
-        if (lost && !safe)
+        const lost = code === "CONNECTION_LOST" || code === "RESPONSE_TIMEOUT";
+        const pending = code === "INPUT_DELIVERY_PENDING";
+        if (sending && (lost || pending)) sent = true;
+        if (safe && sent && (lost || pending) && attempt < 2) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, 250 * (attempt + 1)),
+          );
+          continue;
+        }
+        const answered =
+          sending && !lost && code !== "NOT_CONNECTED" && code !== "CLIENT_BUSY";
+        if (sent && !read && !answered)
           throw new BrowserRuntimeError(
             "RESULT_UNKNOWN",
             `${method} may have been applied. Reconnect and inspect its state before trying again.`,
             false,
             { method },
           );
-        if (!safe || (!lost && !pending) || attempt >= 2) throw error;
-        await new Promise((resolve) =>
-          setTimeout(resolve, 250 * (attempt + 1)),
-        );
+        throw error;
       }
     }
   }
@@ -511,11 +542,15 @@ export class BrowserRuntime implements ClientRuntime {
     return this.options.chooseDirectory();
   }
 
-  private chooseFiles(multiple: boolean): Promise<File[]> {
+  private chooseFiles(
+    multiple: boolean,
+    accept: readonly string[],
+  ): Promise<File[]> {
     return new Promise((resolve) => {
       const input = document.createElement("input");
       input.type = "file";
       input.multiple = multiple;
+      input.accept = accept.join();
       input.onchange = () => {
         resolve(Array.from(input.files ?? []));
         input.remove();
@@ -536,35 +571,64 @@ export class BrowserRuntime implements ClientRuntime {
   private async upload(
     threadId: string | undefined,
     multiple: boolean,
+    onUpload?: (names: string[]) => void,
+    accept: readonly string[] = [],
   ): Promise<string[]> {
     if (!threadId)
       throw new BrowserRuntimeError(
         "NO_THREAD",
         "Select a trusted workspace before uploading files",
       );
-    const files = await this.chooseFiles(multiple);
+    const files = await this.chooseFiles(multiple, accept);
+    // The chooser itself may let the user pick any file all the same.
+    const accepted = ({ name }: File) =>
+      accept.some((ending) => name.toLowerCase().endsWith(ending));
+    if (accept.length && !files.every(accepted))
+      throw new BrowserRuntimeError(
+        "UNSUPPORTED_FILE",
+        "Choose a PDF, Markdown, DOCX, HTML or text file",
+      );
+    onUpload?.(files.map((file) => file.name));
+    return this.uploadFiles(threadId, files);
+  }
+  async uploadFiles(threadId: string, files: File[]): Promise<string[]> {
     if (files.length > 8 || files.some((file) => file.size > 10 * 1024 * 1024))
       throw new BrowserRuntimeError(
         "UPLOAD_TOO_LARGE",
         "Choose up to 8 files, each at most 10 MiB",
       );
     const paths: string[] = [];
-    for (const file of files) {
-      const query = new URLSearchParams({ threadId, name: file.name });
-      const response = await this.http(`/api/uploads?${query}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/octet-stream" },
-        body: file,
-      });
-      paths.push((await response.json()).path);
+    try {
+      for (const file of files) {
+        const query = new URLSearchParams({ threadId, name: file.name });
+        const response = await this.http(`/api/uploads?${query}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: file,
+        });
+        paths.push((await response.json()).path);
+      }
+    } catch (error) {
+      for (const path of paths)
+        void this.discardUpload(threadId, path).catch(() => {});
+      throw error;
     }
     return paths;
   }
-  async pickContextFiles(threadId?: string): Promise<string[]> {
-    return this.upload(threadId, true);
+  async discardUpload(threadId: string, path: string): Promise<void> {
+    const query = new URLSearchParams({ threadId, path });
+    await this.http(`/api/uploads?${query}`, { method: "DELETE" });
+  }
+  async pickContextFiles(
+    threadId?: string,
+    onUpload?: (names: string[]) => void,
+  ): Promise<string[]> {
+    return this.upload(threadId, true, onUpload);
   }
   async pickFile(threadId?: string): Promise<string | null> {
-    return (await this.upload(threadId, false))[0] ?? null;
+    return (
+      (await this.upload(threadId, false, undefined, PAPER_FILES))[0] ?? null
+    );
   }
   async downloadFile(threadId: string, path: string): Promise<void> {
     const response = await this.http(
@@ -604,25 +668,12 @@ export class BrowserRuntime implements ClientRuntime {
       "Update the service installation on its host machine",
     );
   }
-  async logout(): Promise<void> {
-    try {
-      await this.http("/auth/logout", { method: "POST" });
-    } finally {
-      // Signing out forgets the session even if the service was unreachable.
-      this.remember(null);
-    }
-    this.dispose();
-    this.emitStatus(
-      "stopped",
-      "Run deepcode web in your terminal to open a new browser access link. No DeepCode account is needed.",
-      "AUTH_REQUIRED",
-    );
-  }
   dispose(): void {
     this.stopped = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.socket?.close();
     window.removeEventListener("online", this.wake);
     document.removeEventListener("visibilitychange", this.wake);
+    window.removeEventListener("storage", this.stored);
   }
 }

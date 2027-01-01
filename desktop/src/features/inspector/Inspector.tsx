@@ -1,5 +1,5 @@
-import { useEffect, useMemo } from "react";
-import { X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Download, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -11,6 +11,7 @@ import type {
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
+import { useUnsavedEdits } from "../../app/useUnsavedEdits";
 import { confirmAction } from "../../platform/confirmAction";
 import { TerminalPanel } from "../workbench/TerminalPanel";
 import { useCodeWorkbench } from "../workbench/useCodeWorkbench";
@@ -25,12 +26,16 @@ interface InspectorProps {
   runtime: ClientRuntime;
   thread: Thread | null;
   trusted: boolean;
+  historyLoaded: boolean;
   turns: Turn[];
   items: Item[];
   workflows: WorkflowRun[];
   artifacts: Artifact[];
   selectedItemId: string | null;
   tab: DesktopInspectorTab;
+  /** A file asked for from the conversation. */
+  requestedFile: string | null;
+  onFileOpened(): void;
   onSelectItem(itemId: string): void;
   onTabChange(tab: DesktopInspectorTab): void;
   onDirtyChange(dirty: boolean): void;
@@ -50,12 +55,15 @@ export function Inspector({
   runtime,
   thread,
   trusted,
+  historyLoaded,
   turns,
   items,
   workflows,
   artifacts,
   selectedItemId,
   tab,
+  requestedFile,
+  onFileOpened,
   onSelectItem,
   onTabChange,
   onDirtyChange,
@@ -87,24 +95,31 @@ export function Inspector({
     ["queued", "running", "waiting_approval"].includes(turn.status),
   );
 
+  // The panel shows the folder as the work leaves it: read it again after
+  // each file change, when a Turn ends, and when some are taken back. What the
+  // user did meanwhile, as in the terminal, shows when a tab is opened. The
+  // history of a Session arrives bit by bit, and is waited for.
+  const progress = `${thread?.id}:${tab}:${hasActiveTurn}:${turns.length}:${
+    items.filter(
+      (item) => item.kind === "file_change" && item.status === "completed",
+    ).length
+  }`;
+  const seenProgress = useRef<string | null>(progress);
   useEffect(() => {
-    if (!dirty) return;
-    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warnBeforeUnload);
-    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [dirty]);
+    // It arrives anew after a lost connection, and the folder is read with it.
+    if (!historyLoaded) seenProgress.current = null;
+    if (!historyLoaded || seenProgress.current === progress) return;
+    seenProgress.current = progress;
+    void workbench.refresh();
+  }, [historyLoaded, progress, workbench]);
 
-  useEffect(() => {
-    onDirtyChange(dirty);
-    return () => onDirtyChange(false);
-  }, [dirty, onDirtyChange]);
+  useUnsavedEdits(dirty, onDirtyChange);
 
   // Every way of opening a file goes through here: another file replaces
   // the editor draft, so ask first.
-  const openFile = async (path: string) => {
+  const openFile = async (path: string): Promise<boolean> => {
+    // The file being edited is shown with its draft as it stands.
+    if (dirty && workbench.file?.path === path) return true;
     if (
       dirty &&
       !(await confirmAction(
@@ -117,17 +132,27 @@ export function Inspector({
         },
       ))
     ) {
-      return;
+      return false;
     }
-    await workbench.openFile(path);
+    return workbench.openFile(path);
   };
 
   const openChangedFile = (path: string) => {
     onTabChange("files");
-    // The file being edited is shown with its draft as it stands.
-    if (dirty && workbench.file?.path === path) return;
     void openFile(path);
   };
+
+  const [linked, setLinked] = useState(0);
+  useEffect(() => {
+    if (requestedFile === null) return;
+    onFileOpened();
+    void openFile(requestedFile).then((shown) => {
+      if (shown) setLinked((count) => count + 1);
+    });
+  });
+
+  const notText =
+    workbench.notText?.error === workbench.error ? workbench.notText : null;
 
   const badge = (candidate: DesktopInspectorTab): number | null => {
     if (candidate === "changes") return workbench.diffs.length || null;
@@ -144,10 +169,21 @@ export function Inspector({
     details: t("inspector.tab.details", "details"),
   };
 
+  // These two have something to say only at times.
+  const shown = tabs.filter(
+    (candidate) =>
+      candidate === tab ||
+      (candidate === "artifacts"
+        ? artifacts.length > 0 || latestWorkflow !== null
+        : candidate === "details"
+          ? selected !== null
+          : true),
+  );
+
   return (
     <aside className={styles.inspector} aria-label={t("inspector.label", "Inspector")}>
       <div className={styles.tabs} role="tablist" aria-label={t("inspector.views", "Inspector views")}>
-        {tabs.map((candidate) => (
+        {shown.map((candidate) => (
           <button
             key={candidate}
             type="button"
@@ -156,7 +192,7 @@ export function Inspector({
             onClick={() => onTabChange(candidate)}
           >
             {TAB_LABELS[candidate] ?? candidate}
-            {badge(candidate) ? ` ${badge(candidate)}` : ""}
+            {badge(candidate) ? <small>{badge(candidate)}</small> : null}
           </button>
         ))}
       </div>
@@ -170,7 +206,29 @@ export function Inspector({
       </button>
 
       <div className={styles.panel}>
-        {workbench.error ? <p className={styles.error}>{workbench.error}</p> : null}
+        {workbench.error ? (
+          <div className={styles.error} role="alert">
+            <span>{workbench.error}</span>
+            {notText && workbench.downloadFile ? (
+              <button
+                type="button"
+                onClick={() => void workbench.downloadFile?.(notText.path)}
+                aria-label={t("inspector.files.download", "Download")}
+                title={t("inspector.files.download", "Download")}
+              >
+                <Download size={14} />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={workbench.dismissError}
+              aria-label={t("runtime.dismissError", "Dismiss error")}
+              title={t("runtime.dismissError", "Dismiss error")}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        ) : null}
         {tab === "changes" ? (
           <ChangesPanel
             thread={thread}
@@ -182,10 +240,13 @@ export function Inspector({
         ) : null}
         {tab === "files" ? (
           <FilesPanel
-            onDownload={runtime.downloadFile && thread ? (path) => runtime.downloadFile!(thread.id, path) : undefined}
+            key={thread?.id}
+            runtime={runtime}
+            threadId={thread?.id ?? null}
             trusted={trusted}
             hasActiveTurn={hasActiveTurn}
             workbench={workbench}
+            linked={linked}
             onOpenFile={openFile}
           />
         ) : null}

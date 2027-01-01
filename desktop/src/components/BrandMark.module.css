@@ -1,0 +1,32 @@
+.mark {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.mark stop {
+  stop-color: #00b7cc;
+}
+
+.mark stop:nth-child(2) {
+  stop-color: #007fb9;
+}
+
+.mark stop:last-child {
+  stop-color: #064f9d;
+}
+
+/* The logo's own dark colours. light-dark() follows each theme's
+   color-scheme, so every dark palette gets them without being listed. */
+@supports (color: light-dark(#000, #fff)) {
+  .mark stop {
+    stop-color: light-dark(#00b7cc, #16e2ee);
+  }
+
+  .mark stop:nth-child(2) {
+    stop-color: light-dark(#007fb9, #00bfff);
+  }
+
+  .mark stop:last-child {
+    stop-color: light-dark(#064f9d, #3695ff);
+  }
+}

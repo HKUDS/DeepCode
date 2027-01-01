@@ -85,6 +85,33 @@ def test_listing_uses_the_last_complete_message_after_a_crash(
         reopened.close()
 
 
+def test_listing_without_an_index_follows_rewind_and_undo(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path, use_index=False)
+    sid = store.create_session().session_id
+    store.append_message(sid, "user", "first")
+    store.append_message(sid, "assistant", "second")
+    with (tmp_path / sid / "session.jsonl").open("ab") as handle:
+        handle.write(_TORN)
+
+    with store.session_guard(sid):
+        assert store.rewind_session(sid, "r1", keep=1)
+    session = store.read_file(sid)
+    assert session is not None
+    assert [m.content for m in session.messages] == ["first"]
+    (summary,) = store.list_sessions()
+    assert summary.message_count == 1
+    assert summary.updated_at == session.updated_at
+
+    with store.session_guard(sid):
+        assert store.undo_rewind(sid, "r1")
+    restored = store.read_file(sid)
+    assert restored is not None
+    assert [m.content for m in restored.messages] == ["first", "second"]
+    (summary,) = store.list_sessions()
+    assert summary.message_count == 2
+    assert summary.updated_at == restored.updated_at
+
+
 def test_a_line_cut_short_by_a_crash_survives_later_writes(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "sessions")
     session = store.create_session(title="")

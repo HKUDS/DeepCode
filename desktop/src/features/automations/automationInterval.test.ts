@@ -35,6 +35,10 @@ describe("automation intervals", () => {
       "Interval value must be a positive whole number.",
     ],
     [
+      { value: "0", unit: "hours" as const },
+      "Interval value must be a positive whole number.",
+    ],
+    [
       { value: "59", unit: "seconds" as const },
       "Interval must be at least 60 seconds.",
     ],

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.application.errors import (
+    FileNotFoundApplicationError,
     InvalidArgumentError,
     ProjectNotFoundError,
     ProjectNotTrustedError,
@@ -51,7 +52,12 @@ class WorkspaceService:
         if not root.is_dir():
             raise InvalidArgumentError("thread workspace must be a directory")
 
-        project_root = Path(project.canonical_path).resolve(strict=True)
+        try:
+            project_root = Path(project.canonical_path).resolve(strict=True)
+        except OSError as exc:
+            raise InvalidArgumentError(
+                f"project folder does not exist: {project.canonical_path}"
+            ) from exc
         if thread.worktree_path is None:
             if not root.is_relative_to(project_root):
                 raise WorkspaceOutOfScopeError(
@@ -73,10 +79,9 @@ class WorkspaceService:
         must_exist: bool = True,
         allow_root: bool = False,
     ) -> Path:
-        clean = relative_path.strip()
-        if "\x00" in clean:
+        if "\x00" in relative_path:
             raise InvalidArgumentError("path contains a null byte")
-        relative = Path(clean or ".")
+        relative = Path(relative_path)
         if relative.is_absolute() or ".." in relative.parts:
             raise WorkspaceOutOfScopeError("path must stay inside the thread workspace")
         if relative == Path(".") and not allow_root:
@@ -88,6 +93,10 @@ class WorkspaceService:
                 if must_exist
                 else candidate.parent.resolve(strict=True) / candidate.name
             )
+        except FileNotFoundError as exc:
+            raise FileNotFoundApplicationError(
+                f"file not found: {relative_path}"
+            ) from exc
         except OSError as exc:
             raise InvalidArgumentError(
                 f"path cannot be resolved: {relative_path}"

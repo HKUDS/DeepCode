@@ -433,7 +433,26 @@ class LLMProvider(ABC):
         if kind in cls._TRANSIENT_ERROR_KINDS:
             return True
 
-        return cls._is_transient_error(response.content)
+        return any(
+            cls._is_transient_error(text)
+            for text in (response.content, response.error_type, response.error_code)
+        )
+
+    @staticmethod
+    def _error_body_text(body: Any) -> str:
+        """What a provider's error body says, for people to read.
+
+        A router names the provider behind it and quotes that one's own answer
+        in ``metadata.raw``; without it the message says next to nothing.
+        """
+        if isinstance(body, dict):
+            error = body.get("error") or body
+            detail = error if isinstance(error, dict) else {"message": error}
+            message, metadata = detail.get("message"), detail.get("metadata")
+            if isinstance(message, str) and message.strip():
+                raw = metadata.get("raw") if isinstance(metadata, dict) else None
+                return f"{message.strip()}: {raw}" if raw else message.strip()
+        return "" if body is None else str(body).strip()
 
     @staticmethod
     def _normalize_error_token(value: Any) -> str | None:

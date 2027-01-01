@@ -22,6 +22,7 @@ function project(id: string): Project {
   return {
     id,
     canonicalPath: `/workspace/${id}`,
+    folderExists: true,
     displayName: id,
     trustState: "trusted",
     settings: {},
@@ -113,6 +114,7 @@ describe("useMcpCatalog project ownership", () => {
         promptCount: 0,
         elapsedSeconds: 0,
         error: null,
+      needsLogin: false,
       });
       await pendingProbe;
     });

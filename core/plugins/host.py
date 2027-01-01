@@ -24,8 +24,9 @@ from core.plugins.formats.agent_plugins_v1 import (
     PLUGIN_MANIFEST_RESOURCE,
     SKILLS_RESOURCE,
 )
+from core.plugins.formats.vendor import VENDOR_MANIFESTS, VENDOR_MCP_RESOURCE
 from core.plugins.mcp import (
-    load_agent_plugin_mcp,
+    load_plugin_mcp,
     plugin_policy_key,
     plugin_server_id,
 )
@@ -131,10 +132,7 @@ class LocalPluginHost:
             component = plugin.package.component(PluginComponentKind.MCP)
             if component is None or component.status is not PluginComponentStatus.READY:
                 continue
-            parsed = load_agent_plugin_mcp(
-                plugin.root,
-                plugin_schema=plugin.package.schema,
-            )
+            parsed = load_plugin_mcp(plugin)
             if parsed.fatal:
                 logger.warning(
                     "Plugin '%s' MCP component changed after discovery; skipped",
@@ -303,6 +301,8 @@ class LocalPluginHost:
             PLUGIN_MANIFEST_RESOURCE,
             SKILLS_RESOURCE,
             MCP_RESOURCE,
+            VENDOR_MCP_RESOURCE,
+            *VENDOR_MANIFESTS.values(),
         )
         packages = tuple(
             (

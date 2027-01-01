@@ -1,4 +1,6 @@
+import type { TFunction } from "i18next";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { DictationStatusResult } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
@@ -8,7 +10,7 @@ import type { ClientRuntime } from "../../rpc/contracts";
  *
  * The audio never becomes prompt text by itself: the hook records, uploads the
  * clip, and hands the transcript to `onTranscript`, so the caller decides where
- * it lands (the composer inserts it at the caret). Three behaviours are worth
+ * it lands (the composer inserts it at the caret). Four behaviours are worth
  * knowing before changing anything here:
  *
  * - Nothing is uploaded when dictation is not configured. `dictation/status`
@@ -17,13 +19,12 @@ import type { ClientRuntime } from "../../rpc/contracts";
  *   without a request, which is what Escape does.
  * - A transcript that arrives after `cancel()` is dropped, so a slow endpoint
  *   cannot paste text the user already abandoned.
+ * - Leaving the Session discards a recording, but a clip that is already being
+ *   transcribed still reaches `onTranscript`.
  */
 
 /** Containers to try, best first. Chromium records webm, WKWebView only mp4. */
 const MIME_CANDIDATES = ["audio/webm", "audio/ogg", "audio/mp4"] as const;
-
-const RECORDING_UNAVAILABLE =
-  "Dictation recording is not available in this environment.";
 
 export interface UseDictationOptions {
   runtime: ClientRuntime;
@@ -34,6 +35,8 @@ export interface UseDictationOptions {
 export interface UseDictationResult {
   /** True only when the app server reports a configured endpoint. */
   available: boolean;
+  /** The person has yet to allow the microphone. */
+  asking: boolean;
   recording: boolean;
   transcribing: boolean;
   elapsedSeconds: number;
@@ -53,18 +56,25 @@ function errorName(cause: unknown): string {
   return String((cause as { name: unknown }).name);
 }
 
-function microphoneMessage(cause: unknown): string {
+function microphoneMessage(cause: unknown, t: TFunction): string {
   const name = errorName(cause);
   if (name === "NotAllowedError" || name === "SecurityError") {
-    return (
-      "Microphone access was denied. Allow it for DeepCode in your system " +
-      "settings, then try again."
+    return t(
+      "composer.dictation.denied",
+      "Microphone access was denied. Allow it for DeepCode in your system settings, then try again.",
     );
   }
   if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-    return "No microphone was found on this machine.";
+    return t(
+      "composer.dictation.noMicrophone",
+      "No microphone was found on this machine.",
+    );
   }
-  return `The microphone could not be opened (${messageOf(cause)}).`;
+  return t(
+    "composer.dictation.microphoneFailed",
+    "The microphone could not be opened ({{reason}}).",
+    { reason: messageOf(cause) },
+  );
 }
 
 /** Strip codec parameters: the endpoint dispatches on the container alone. */
@@ -99,7 +109,9 @@ export function useDictation({
   runtime,
   onTranscript,
 }: UseDictationOptions): UseDictationResult {
+  const { t } = useTranslation();
   const [status, setStatus] = useState<DictationStatusResult | null>(null);
+  const [asking, setAsking] = useState(false);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -110,6 +122,8 @@ export function useDictation({
   const chunksRef = useRef<Blob[]>([]);
   const mimeTypeRef = useRef<string>("");
   const discardRef = useRef(false);
+  /** The request for the microphone that is still waiting for an answer. */
+  const askingRef = useRef<object | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef(0);
   const maxSecondsRef = useRef<number | null>(null);
@@ -164,7 +178,12 @@ export function useDictation({
       return;
     }
     if (!chunks.length || !mimeType) {
-      setError("The recording was empty; nothing was transcribed.");
+      setError(
+        t(
+          "composer.dictation.empty",
+          "The recording was empty; nothing was transcribed.",
+        ),
+      );
       return;
     }
     setTranscribing(true);
@@ -181,14 +200,20 @@ export function useDictation({
       }
       const text = result.text.trim();
       if (text) transcriptRef.current(text);
-      else setError("No speech was detected in the recording.");
+      else
+        setError(
+          t(
+            "composer.dictation.noSpeech",
+            "No speech was detected in the recording.",
+          ),
+        );
     } catch (cause) {
       if (!discardRef.current) setError(messageOf(cause));
     } finally {
       discardRef.current = false;
       setTranscribing(false);
     }
-  }, [releaseStream, runtime, stopTimer]);
+  }, [releaseStream, runtime, stopTimer, t]);
 
   const stop = useCallback(() => {
     const recorder = recorderRef.current;
@@ -204,20 +229,38 @@ export function useDictation({
   const start = useCallback(async () => {
     // The caller renders no microphone while dictation is unavailable, so this
     // guard only matters to a host that calls the hook directly.
-    if (!available) return;
+    if (!available || askingRef.current) return;
     setError(null);
     const media = globalThis.navigator?.mediaDevices;
     if (!media?.getUserMedia || typeof globalThis.MediaRecorder !== "function") {
-      setError(RECORDING_UNAVAILABLE);
+      setError(
+        t(
+          "composer.dictation.unavailable",
+          "Dictation recording is not available in this environment.",
+        ),
+      );
       return;
     }
     let stream: MediaStream;
+    const request = {};
+    askingRef.current = request;
+    setAsking(true);
     try {
       stream = await media.getUserMedia({ audio: true });
     } catch (cause) {
-      setError(microphoneMessage(cause));
+      if (askingRef.current !== request) return;
+      askingRef.current = null;
+      setAsking(false);
+      setError(microphoneMessage(cause, t));
       return;
     }
+    // Cancelled, or the Session was left, while the person was being asked.
+    if (askingRef.current !== request) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    askingRef.current = null;
+    setAsking(false);
     const mimeType = preferredMimeType();
     let recorder: MediaRecorder;
     try {
@@ -229,7 +272,13 @@ export function useDictation({
       });
     } catch (cause) {
       stream.getTracks().forEach((track) => track.stop());
-      setError(`Recording could not start (${messageOf(cause)}).`);
+      setError(
+        t(
+          "composer.dictation.startFailed",
+          "Recording could not start ({{reason}}).",
+          { reason: messageOf(cause) },
+        ),
+      );
       return;
     }
     streamRef.current = stream;
@@ -260,9 +309,11 @@ export function useDictation({
         active.stop();
       }
     }, 1000);
-  }, [available, finish, stopTimer]);
+  }, [available, finish, stopTimer, t]);
 
   const cancel = useCallback(() => {
+    askingRef.current = null;
+    setAsking(false);
     discardRef.current = true;
     stopTimer();
     const recorder = recorderRef.current;
@@ -286,10 +337,11 @@ export function useDictation({
 
   useEffect(
     () => () => {
-      discardRef.current = true;
+      askingRef.current = null;
       if (timerRef.current !== null) clearInterval(timerRef.current);
       timerRef.current = null;
       const recorder = recorderRef.current;
+      if (recorder) discardRef.current = true;
       if (recorder && recorder.state !== "inactive") recorder.stop();
       recorderRef.current = null;
       streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -305,6 +357,7 @@ export function useDictation({
 
   return {
     available,
+    asking,
     recording,
     transcribing,
     elapsedSeconds,

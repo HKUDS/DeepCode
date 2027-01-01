@@ -9,7 +9,7 @@
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 import { initI18n } from "../../app/i18n";
 import { ModelListEditor } from "./ModelListEditor";
@@ -53,6 +53,36 @@ test("editing an id keeps the row's own capacity", () => {
   fireEvent.change(idInputs[0], { target: { value: "alpha-2" } });
   expect(ids()).toEqual(["alpha-2", "beta"]);
   expect(caps()).toEqual(["111K", "", "222K", ""]);
+});
+
+test("a capacity with a thousands comma is the whole number, not its start", () => {
+  const change = vi.fn();
+  function Recorder() {
+    const [entries, setEntries] = useState<ManualModelEntry[]>([{ id: "alpha" }]);
+    change(entries[0].contextWindow);
+    return <ModelListEditor entries={entries} onChange={setEntries} />;
+  }
+  render(<Recorder />);
+  const field = screen.getByLabelText("Context window") as HTMLInputElement;
+  for (const typed of ["200", "200,", "200,000"]) {
+    fireEvent.change(field, { target: { value: typed } });
+    expect(field.value).toBe(typed);
+  }
+  expect(change).toHaveBeenLastCalledWith(200_000);
+  fireEvent.blur(field);
+  expect(field.value).toBe("200K");
+});
+
+test("text that is no number stays, marked, after leaving the field", () => {
+  render(<Harness />);
+  const [field] = screen.getAllByLabelText(/Context window/) as HTMLInputElement[];
+  fireEvent.change(field, { target: { value: "1e6" } });
+  fireEvent.blur(field);
+  expect(field.value).toBe("1e6");
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  // The text belongs to the removed row, not to the one that moves up.
+  fireEvent.click(screen.getByRole("button", { name: /Remove model alpha/ }));
+  expect(caps()).toEqual(["222K", ""]);
 });
 
 test("unparseable capacity text stays visible without corrupting the value", () => {

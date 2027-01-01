@@ -1788,6 +1788,13 @@ def test_json_rpc_turn_approval_and_terminal_replay(tmp_path: Path) -> None:
         )
         approval_id = requested["params"]["payload"]["approval"]["id"]
 
+        def waiting(request_id: int) -> list[str]:
+            """What every Session waits for, as a page asks for it."""
+            writer.write(_request(request_id, "approval/list", {}))
+            listed = _read_until(reader, lambda m: m.get("id") == request_id)
+            return [approval["id"] for approval in listed["result"]["approvals"]]
+
+        assert waiting(21) == [approval_id]
         writer.write(
             _request(
                 3,
@@ -1797,6 +1804,7 @@ def test_json_rpc_turn_approval_and_terminal_replay(tmp_path: Path) -> None:
         )
         approved = _read_until(reader, lambda message: message.get("id") == 3)
         assert approved["result"]["approval"]["status"] == "approved_once"
+        assert waiting(22) == []
         _read_until(
             reader,
             lambda message: message.get("method") == "turn.completed",

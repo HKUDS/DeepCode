@@ -1,147 +1,151 @@
 import {
+  AppWindow,
   Archive,
-  Check,
+  Columns2,
   MoreHorizontal,
   Pencil,
   Trash2,
-  X,
 } from "lucide-react";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
+import { useContext, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useEscapeLayer } from "../../app/escapeLayer";
-import { Dialog } from "../../components/Dialog";
+import type { Mood } from "../../app/attention";
+import { SESSION_DRAG, SessionWindowsContext } from "../../app/sessionWindows";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { Menu } from "../../components/Menu";
 import type { Thread } from "../../generated/app-server";
+import { sessionTitle } from "../../app/sessionTitle";
+import { RenameForm } from "./RenameForm";
 import styles from "./SessionRow.module.css";
+
+/** Archives or deletes a Session. ``places`` can have the focus afterwards, the
+ * first one still there. */
+export type RemoveSession = (
+  threadId: string,
+  places: Array<HTMLElement | undefined>,
+) => Promise<void>;
 
 interface SessionRowProps {
   thread: Thread;
+  /** A quiet word after the title, such as the project it belongs to. */
+  note?: string;
   active: boolean;
+  mood: Mood;
   busy: boolean;
+  /** The new name typed so far, or null. Held by the list, because the row is
+   * built anew when its Session moves to another part of it. */
+  renaming: string | null;
+  onRenaming(name: string | null): void;
   onSelect(threadId: string): void;
   onRename(threadId: string, title: string): Promise<void>;
-  onArchive(threadId: string): Promise<void>;
-  onDelete(threadId: string): Promise<void>;
+  onArchive: RemoveSession;
+  onDelete: RemoveSession;
 }
 
-type RowMode = "closed" | "menu" | "rename" | "archive" | "delete";
+type RowMode = "closed" | "menu" | "archive" | "delete";
 
 export function SessionRow({
   thread,
+  note,
   active,
+  mood,
   busy,
+  renaming,
+  onRenaming,
   onSelect,
   onRename,
   onArchive,
   onDelete,
 }: SessionRowProps) {
   const { t } = useTranslation();
+  const title = sessionTitle(thread.title, t);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const moreRef = useRef<HTMLButtonElement | null>(null);
+  const { openWindow, openBeside } = useContext(SessionWindowsContext);
   const [mode, setMode] = useState<RowMode>("closed");
-  const [draft, setDraft] = useState(thread.title);
+  const status = mood === "waiting" ? mood : thread.status;
   const archiveDisabled =
     thread.status === "running" || thread.status === "waiting";
-
-  useEffect(() => {
-    if (mode !== "rename") return;
-    requestAnimationFrame(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    });
-  }, [mode]);
-
-  // The menu and the inline rename close themselves; the archive and delete
-  // confirmations are dialogs and handle Escape and outside presses there.
-  useEffect(() => {
-    if (mode !== "menu") return;
-    const closeOnOutsidePress = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) {
-        setMode("closed");
-      }
-    };
-    document.addEventListener("pointerdown", closeOnOutsidePress);
-    return () => document.removeEventListener("pointerdown", closeOnOutsidePress);
-  }, [mode]);
-
-  // On the shared Escape stack, so Escape closes this menu and not also the
-  // drawer or dialog around it.
-  useEscapeLayer(() => setMode("closed"), mode === "menu" || mode === "rename");
-
-  const submitRename = async (event: FormEvent) => {
-    event.preventDefault();
-    const title = draft.trim();
-    if (!title) return;
-    if (title !== thread.title) {
-      await onRename(thread.id, title);
-    }
+  // The next row's menu button, or that of the one before or of the project.
+  // Its own comes first: the row stays when it could not be removed.
+  const removeWith = (remove: RemoveSession) => {
     setMode("closed");
+    const buttons = Array.from(
+      rootRef.current
+        ?.closest("section")
+        ?.querySelectorAll<HTMLElement>("[aria-haspopup='menu']") ?? [],
+    );
+    const at = buttons.findIndex((button) => button === moreRef.current);
+    void remove(thread.id, [buttons[at], buttons[at + 1], buttons[at - 1]]);
   };
 
   return (
     <div className={styles.row} data-active={active} ref={rootRef}>
-      {mode === "rename" ? (
-        <form className={styles.renameForm} onSubmit={(event) => void submitRename(event)}>
-          <span
-            className={styles.beacon}
-            data-status={thread.status}
-            aria-hidden="true"
-          />
-          <label>
-            <span className={styles.srOnly}>
-              {t("session.rename", "Rename Session")}
-            </span>
-            <input
-              ref={inputRef}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              disabled={busy}
-              maxLength={160}
+      {renaming !== null ? (
+        <RenameForm
+          icon={
+            <span
+              className={styles.beacon}
+              data-status={thread.status}
+              aria-hidden="true"
             />
-          </label>
-          <button
-            type="submit"
-            disabled={busy || !draft.trim()}
-            aria-label={t("session.saveName", "Save Session name")}
-          >
-            <Check size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode("closed")}
-            aria-label={t("session.cancelRename", "Cancel Session rename")}
-          >
-            <X size={14} />
-          </button>
-        </form>
+          }
+          name={title}
+          draft={renaming}
+          label={t("session.rename", "Rename Session")}
+          saveLabel={t("session.saveName", "Save Session name")}
+          cancelLabel={t("session.cancelRename", "Cancel Session rename")}
+          busy={busy}
+          returnFocus={moreRef}
+          onDraft={onRenaming}
+          onRename={(name) => onRename(thread.id, name)}
+          onClose={() => onRenaming(null)}
+        />
       ) : (
         <>
           <button
             type="button"
             className={styles.sessionButton}
-            onClick={() => {
+            draggable={openBeside !== undefined && !busy}
+            onDragStart={(event) =>
+              event.dataTransfer.setData(SESSION_DRAG, thread.id)
+            }
+            onClick={(event) => {
               setMode("closed");
-              onSelect(thread.id);
+              // The same keys that open a link elsewhere.
+              if ((event.metaKey || event.ctrlKey) && openWindow) {
+                openWindow(thread.id);
+              } else if (event.altKey && openBeside) {
+                openBeside(thread.id);
+              } else {
+                onSelect(thread.id);
+              }
+            }}
+            onAuxClick={(event) => {
+              if (event.button === 1) openWindow?.(thread.id);
             }}
             disabled={busy}
             aria-label={t("session.open", "Open Session {{title}}", {
-              title: thread.title,
+              title,
             })}
-            title={`${thread.title}\n${thread.workspacePath}`}
+            title={`${title}\n${thread.workspacePath}`}
           >
             <span
               className={styles.beacon}
-              data-status={thread.status}
-              aria-label={t(`session.status.${thread.status}`, thread.status)}
+              data-status={
+                mood === "queued" || mood === "done" ? mood : status
+              }
+              aria-label={
+                mood === "queued"
+                  ? t("turn.run.queued", "Queued")
+                  : mood === "done"
+                    ? t("mood.done", "Finished")
+                    : t(`session.status.${status}`, status)
+              }
             />
             <span className={styles.copy}>
-              <strong>{thread.title}</strong>
+              <strong>{title}</strong>
+              {note ? <small>{note}</small> : null}
             </span>
           </button>
           <button
@@ -151,7 +155,7 @@ export function SessionRow({
             onClick={() => setMode((current) => (current === "closed" ? "menu" : "closed"))}
             disabled={busy}
             aria-label={t("session.actionsFor", "Session actions for {{title}}", {
-              title: thread.title,
+              title,
             })}
             aria-expanded={mode !== "closed"}
             aria-haspopup="menu"
@@ -162,19 +166,46 @@ export function SessionRow({
       )}
 
       {mode === "menu" ? (
-        <div
-          className={styles.menu}
-          role="menu"
-          aria-label={t("session.actions", "Actions for {{title}}", {
-            title: thread.title,
+        <Menu
+          label={t("session.actions", "Actions for {{title}}", {
+            title,
           })}
+          button={moreRef}
+          within={rootRef}
+          onClose={() => setMode("closed")}
         >
+          {openBeside && !active ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMode("closed");
+                openBeside(thread.id);
+              }}
+            >
+              <Columns2 size={14} />
+              {t("session.openBeside", "Open beside")}
+            </button>
+          ) : null}
+          {openWindow ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMode("closed");
+                openWindow(thread.id);
+              }}
+            >
+              <AppWindow size={14} />
+              {t("session.openWindow", "Open in a new window")}
+            </button>
+          ) : null}
           <button
             type="button"
             role="menuitem"
             onClick={() => {
-              setDraft(thread.title);
-              setMode("rename");
+              setMode("closed");
+              onRenaming(title);
             }}
           >
             <Pencil size={14} />
@@ -183,7 +214,6 @@ export function SessionRow({
           <button
             type="button"
             role="menuitem"
-            className={styles.archiveAction}
             onClick={() => setMode("archive")}
             disabled={archiveDisabled}
             title={
@@ -201,7 +231,7 @@ export function SessionRow({
           <button
             type="button"
             role="menuitem"
-            className={styles.deleteAction}
+            data-tone="danger"
             onClick={() => setMode("delete")}
             disabled={archiveDisabled}
             title={
@@ -216,82 +246,47 @@ export function SessionRow({
             <Trash2 size={14} />
             {t("session.delete", "Delete permanently")}
           </button>
-        </div>
+        </Menu>
       ) : null}
 
       {mode === "archive" ? (
-        <Dialog
-          className={styles.confirmation}
-          role="alertdialog"
-          label={t("session.archiveTitle", "Archive {{title}}", {
-            title: thread.title,
-          })}
-          dismissOnPressOutside={rootRef}
+        <ConfirmDialog
+          title={t("session.archiveTitle", "Archive “{{title}}”?", { title })}
+          confirmLabel={t("session.archive", "Archive")}
+          cancelLabel={t("session.cancel", "Cancel")}
+          busy={busy}
           returnFocus={moreRef}
-          onClose={() => setMode("closed")}
+          onCancel={() => setMode("closed")}
+          onConfirm={() => removeWith(onArchive)}
         >
-          <p>
-            {t("session.archiveConfirm", "Archive this Session?")}
-            <span>
-              {t("session.archiveNote", "Its canonical history is preserved.")}
-            </span>
-          </p>
-          <div>
-            <button type="button" onClick={() => setMode("closed")}>
-              {t("session.cancel", "Cancel")}
-            </button>
-            <button
-              type="button"
-              className={styles.confirmArchive}
-              disabled={busy}
-              onClick={() => {
-                setMode("closed");
-                void onArchive(thread.id);
-              }}
-            >
-              {t("session.archive", "Archive")}
-            </button>
-          </div>
-        </Dialog>
+          {t(
+            "session.archiveNote",
+            "It leaves the list and keeps its whole history. Restore it any time in Settings.",
+          )}
+        </ConfirmDialog>
       ) : null}
 
       {mode === "delete" ? (
-        <Dialog
-          className={styles.confirmation}
-          role="alertdialog"
-          label={t("session.deleteTitle", "Delete {{title}}", {
-            title: thread.title,
-          })}
-          dismissOnPressOutside={rootRef}
+        <ConfirmDialog
+          title={t("session.deleteTitle", "Delete “{{title}}” permanently?", { title })}
+          confirmLabel={t("session.delete", "Delete permanently")}
+          cancelLabel={t("session.cancel", "Cancel")}
+          tone="danger"
+          busy={busy}
           returnFocus={moreRef}
-          onClose={() => setMode("closed")}
+          onCancel={() => setMode("closed")}
+          onConfirm={() => removeWith(onDelete)}
         >
-          <p>
-            {t("session.deleteConfirm", "Permanently delete this Session?")}
-            <span>
-              {t(
+          {thread.worktreePath
+            ? t(
+                "session.deleteForkNote",
+                "Conversation and Goal history will be removed, and so will this Session's own copy of the folder, with every change in it that was not committed. Commits stay on its Git branch, and the project folder stays untouched.",
+              )
+            : t(
                 "session.deleteNote",
                 "Conversation and Goal history will be removed. Workspace files stay untouched.",
               )}
-            </span>
-          </p>
-          <div>
-            <button type="button" onClick={() => setMode("closed")}>
-              {t("session.cancel", "Cancel")}
-            </button>
-            <button
-              type="button"
-              className={styles.confirmDelete}
-              disabled={busy}
-              onClick={() => {
-                setMode("closed");
-                void onDelete(thread.id);
-              }}
-            >
-              {t("session.delete", "Delete permanently")}
-            </button>
-          </div>
-        </Dialog>
+        </ConfirmDialog>
       ) : null}
     </div>
   );

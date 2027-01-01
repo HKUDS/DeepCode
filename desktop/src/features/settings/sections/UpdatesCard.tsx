@@ -1,6 +1,5 @@
 /** Application updates — extracted from the old SettingsPage unchanged. */
 
-import { Download, Rocket } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -21,9 +20,18 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
     useState<DesktopUpdateProgress | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
 
-  if (runtime.host?.updates === false) return <section className={styles.section}>
-    <h2>{t("settings.updates.serviceTitle", "Service updates")}</h2><p>{t("settings.updates.serviceBefore", "Update DeepCode on the service machine, then open a fresh link with")} <code>deepcode web</code>{t("settings.updates.serviceAfter", ". Reload this page after updating.")}</p>
-  </section>;
+  if (runtime.host?.updates === false) {
+    return (
+      <section className={styles.settingGroup}>
+        <h2>{t("settings.updates.serviceTitle", "Service updates")}</h2>
+        <p className={styles.note}>
+          {t("settings.updates.serviceBefore", "Update DeepCode on the service machine, then open a fresh link with")}{" "}
+          <code>deepcode web</code>
+          {t("settings.updates.serviceAfter", ". Reload this page after updating.")}
+        </p>
+      </section>
+    );
+  }
 
   const checkForUpdate = async () => {
     setUpdateState("checking");
@@ -53,11 +61,9 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
   };
 
   return (
-    <section className={styles.section}>
-      <header className={styles.sectionHeader}>
-        <div>
-          <h2>{t("settings.updates.title", "Application updates")}</h2>
-        </div>
+    <section className={styles.settingGroup}>
+      <header>
+        <h2>{t("settings.updates.title", "Application updates")}</h2>
         <div className={styles.headerActions}>
           {updateInfo ? (
             <button
@@ -66,7 +72,6 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
               disabled={updateState === "installing"}
               onClick={() => void installUpdate()}
             >
-              <Download size={14} />
               {updateState === "installing"
                 ? updateProgressLabel(updateProgress, t)
                 : `${t("settings.updates.install", "Install")} ${updateInfo.version}`}
@@ -78,7 +83,6 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
             disabled={updateState === "checking" || updateState === "installing"}
             onClick={() => void checkForUpdate()}
           >
-            <Rocket size={14} />
             {updateState === "checking" ? t("settings.updates.checking", "Checking…") : t("settings.updates.check", "Check for updates")}
           </button>
         </div>
@@ -87,7 +91,7 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
       <p className={styles.note}>
         {updateStatusMessage(updateState, updateInfo, updateProgress, t)}
       </p>
-      {updateInfo?.body ? <p>{updateInfo.body}</p> : null}
+      {updateInfo?.body ? <p className={styles.note}>{updateInfo.body}</p> : null}
     </section>
   );
 }

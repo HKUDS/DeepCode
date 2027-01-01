@@ -129,11 +129,7 @@ class ApprovalService:
             ApprovalRepository(connection).add(approval)
             waiting_turn = replace(turn, status=TurnStatus.WAITING_APPROVAL)
             turns.update(waiting_turn)
-            waiting_thread = replace(
-                thread,
-                status=ThreadStatus.WAITING,
-                updated_at=now,
-            )
+            waiting_thread = thread.with_turn_status(ThreadStatus.WAITING, now)
             threads.update(waiting_thread)
             event_repo = EventRepository(connection)
             events.extend(
@@ -278,7 +274,7 @@ class ApprovalService:
                 else turn
             )
             running_thread = (
-                replace(thread, status=ThreadStatus.RUNNING, updated_at=now)
+                thread.with_turn_status(ThreadStatus.RUNNING, now)
                 if not remaining_pending
                 else thread
             )

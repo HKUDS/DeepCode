@@ -4,18 +4,23 @@ import {
   ChevronDown,
   Mic,
   Paperclip,
-  ShieldCheck,
+  Plus,
   Sparkles,
   Square,
+  Target,
   X,
 } from "lucide-react";
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
+  type DragEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 
 import type {
@@ -32,6 +37,7 @@ import type {
 import type { GoalDefinitionInput } from "../../app/useWorkspaceController";
 import type { InteractiveDelivery } from "../../app/interactiveTurnRouter";
 import { useComposerBehavior } from "../../app/composerBehavior";
+import { isComposing } from "../../app/composing";
 import { useEscapeLayer } from "../../app/escapeLayer";
 import { useTranslation } from "react-i18next";
 import {
@@ -42,26 +48,43 @@ import {
   turnExecutionAccessState,
 } from "../../app/accessPreset";
 import type { ClientRuntime } from "../../rpc/contracts";
-import type { TranscriptMode } from "../thread/transcriptMode";
+import { COMMAND_KEY } from "../../platform/commandKey";
+import { Dialog } from "../../components/Dialog";
+import { keyboardInUse } from "../../components/dialogStack";
 import { PresetPicker } from "../presets/PresetPicker";
 import { usePresetCatalog } from "../presets/usePresetCatalog";
 import { useSkillCatalog } from "../skills/useSkillCatalog";
-import { GoalRail } from "../goal/GoalRail";
+import { GoalRail, type GoalRailHandle } from "../goal/GoalRail";
 import { skillOriginLabel } from "../extensions/skillPresentation";
+import { promptTokenAt, useFileMatches } from "./promptSuggestions";
 import {
   matchingCommands,
   parseComposerCommand,
   type ComposerCommand,
 } from "./commands";
 import styles from "./Composer.module.css";
+import {
+  fileName,
+  isPicture,
+  isUpload,
+  normalizedPath,
+  pastedFile,
+  withContextFiles,
+} from "./contextFiles";
 import { attachmentErrorText } from "./attachmentErrorText";
 import { useDictation } from "./useDictation";
-import { usePromptDraft } from "./usePromptDraft";
+import {
+  appendToDraft,
+  isShared,
+  putBack,
+  usePromptDraft,
+} from "./usePromptDraft";
 import { ModelPicker } from "./ModelPicker";
-import { TranscriptModePicker } from "./TranscriptModePicker";
 
 interface ComposerProps {
   editable: boolean;
+  /** The service answers; without it one can still write. */
+  connected: boolean;
   canExecute: boolean;
   busy: boolean;
   /** True once this thread has any Turn — the agent preset is then fixed. */
@@ -76,9 +99,10 @@ interface ComposerProps {
   goalOutcome: GoalOutcome | null;
   goalReviews?: readonly GoalReview[];
   goalTurns: readonly Turn[];
+  /** How much of its context window the model used for its latest answer. */
+  contextUse?: { tokens: number; window: number } | null;
   disabledReason: string | null;
-  transcriptMode: TranscriptMode;
-  onTranscriptModeChange(mode: TranscriptMode): void;
+  onOpenModelSettings(): void;
   onModelChange(
     connectionId: string | null,
     model: string | null,
@@ -94,7 +118,6 @@ interface ComposerProps {
   onConfirmGoalChecks?(checks: GoalCheck[]): Promise<void>;
   onDismissGoalChecks?(): Promise<void>;
   onSelectGoalEvidence(itemId: string): void;
-  onPickContextFiles(): Promise<string[]>;
   onCommand(command: ComposerCommand): Promise<boolean>;
   onSend(
     prompt: string,
@@ -102,6 +125,8 @@ interface ComposerProps {
   ): Promise<InteractiveDelivery | null>;
   onQueue(prompt: string, skillIds?: string[]): Promise<boolean>;
   onInterrupt(): void;
+  /** Said above the box. */
+  notice?: ReactNode;
   launchIntent: ComposerLaunchIntent | null;
   onLaunchIntentConsumed(): void;
 }
@@ -112,8 +137,17 @@ export interface ComposerLaunchIntent {
   skillIds: string[];
 }
 
+interface Suggestion {
+  text: string;
+  label: string;
+  note: string;
+  /** Choosing it runs it, instead of putting it in the draft. */
+  runs?: boolean;
+}
+
 export function Composer({
   editable,
+  connected,
   canExecute,
   busy,
   conversationStarted,
@@ -127,9 +161,9 @@ export function Composer({
   goalOutcome,
   goalReviews,
   goalTurns,
+  contextUse = null,
   disabledReason,
-  transcriptMode,
-  onTranscriptModeChange,
+  onOpenModelSettings,
   onModelChange,
   onAccessPresetChange,
   onSetGoal,
@@ -140,19 +174,20 @@ export function Composer({
   onConfirmGoalChecks,
   onDismissGoalChecks,
   onSelectGoalEvidence,
-  onPickContextFiles,
   onCommand,
   onSend,
   onQueue,
   onInterrupt,
+  notice,
   launchIntent,
   onLaunchIntentConsumed,
 }: ComposerProps) {
   const active = executingTurn !== null;
   const { busyEnter } = useComposerBehavior();
   const { t } = useTranslation();
-  const initialLaunch =
+  const launch =
     launchIntent && launchIntent.threadId === thread?.id ? launchIntent : null;
+  const draftId = thread?.id ?? "unselected";
   const {
     prompt,
     setPrompt,
@@ -160,27 +195,43 @@ export function Composer({
     browse,
     browsingHistory,
     attachments,
-    addAttachments,
-    removeAttachment,
-    clearAttachments,
-  } = usePromptDraft(
-    thread?.id ?? "unselected",
-    initialLaunch?.prompt,
-  );
+    skillIds: selectedSkillIds,
+    uploads,
+    edit,
+  } = usePromptDraft(draftId);
   const regionRef = useRef<HTMLElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const caretRef = useRef<number | null>(null);
   const [contextError, setContextError] = useState<string | null>(null);
   const [commandError, setCommandError] = useState<string | null>(null);
+  const [compacting, setCompacting] = useState(false);
   const [skillPickerOpen, setSkillPickerOpen] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addRef = useRef<HTMLDivElement | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement | null>(null);
+  const goalRailRef = useRef<GoalRailHandle | null>(null);
   const [skillQuery, setSkillQuery] = useState("");
-  const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>(() =>
-    initialLaunch?.skillIds ?? [],
+  const [delivery, setDelivery] = useState<InteractiveDelivery | null>(null);
+  // What was said about a Turn goes when the Turn does.
+  if (
+    delivery &&
+    !(delivery === "steered" ? active : delivery === "queued" && queuedTurns.length)
+  ) {
+    setDelivery(null);
+  }
+  const [dropping, setDropping] = useState(false);
+  const [caret, setCaret] = useState(0);
+  const [highlight, setHighlight] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+  // A recalled message is not being typed: the arrows go on through history.
+  const token =
+    dismissed || browsingHistory ? null : promptTokenAt(prompt, caret);
+  const files = useFileMatches(
+    runtime,
+    thread?.id ?? null,
+    token?.kind === "@" ? token.query : null,
   );
-  const [deliveryNotice, setDeliveryNotice] = useState<string | null>(null);
-  // The Skill picker is a non-modal list beside the prompt (typing $name
-  // still works while it is open), so it does not trap focus; Escape closes it.
-  useEscapeLayer(() => setSkillPickerOpen(false), skillPickerOpen && !active);
+  useEscapeLayer(() => setDismissed(true), token !== null);
   const dictation = useDictation({
     runtime,
     onTranscript: insertDictation,
@@ -229,6 +280,12 @@ export function Composer({
     : new Set(queuedAccessStates).size === 1
       ? queuedAccessStates[0]
       : "mixed";
+  // What the work already sent runs with, shown when the next message would
+  // run with something else.
+  const frozenAccessDiffers = [
+    ...(executingTurn ? [executingAccessState] : []),
+    ...queuedAccessStates,
+  ].some((state) => state !== effectiveProductAccess);
 
   useEffect(() => {
     const textarea = textareaRef.current;
@@ -267,11 +324,16 @@ export function Composer({
     };
   }, []);
 
+  // What another page hands over may arrive after this box is on screen. It
+  // goes before a draft that is already here.
+  const takenRef = useRef<ComposerLaunchIntent | null>(null);
   useEffect(() => {
-    if (!initialLaunch) return;
-    textareaRef.current?.focus();
+    if (!launch || launch === takenRef.current) return;
+    takenRef.current = launch;
+    edit(putBack(launch));
+    if (!keyboardInUse()) textareaRef.current?.focus();
     onLaunchIntentConsumed();
-  }, [initialLaunch, onLaunchIntentConsumed]);
+  }, [edit, launch, onLaunchIntentConsumed]);
 
   /**
    * Insert a transcript at the caret.
@@ -281,8 +343,13 @@ export function Composer({
    */
   function insertDictation(text: string): void {
     const textarea = textareaRef.current;
-    const start = textarea ? textarea.selectionStart : prompt.length;
-    const end = textarea ? textarea.selectionEnd : prompt.length;
+    if (!textarea) {
+      // The user went to another Session while the clip was being transcribed.
+      appendToDraft(draftId, text);
+      return;
+    }
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
     const before = prompt.slice(0, start);
     const after = prompt.slice(end);
     const separator = before && !/\s$/.test(before) ? " " : "";
@@ -290,12 +357,12 @@ export function Composer({
     setPrompt(`${before}${insertion}${after}`);
     caretRef.current = start + insertion.length;
     setCommandError(null);
-    setDeliveryNotice(null);
-    textarea?.focus();
+    setDelivery(null);
+    textarea.focus();
   }
 
-  const submit = async () => {
-    const value = prompt.trim();
+  const submit = async (text = prompt, queue = false) => {
+    const value = text.trim();
     if (!value || !canExecute || busy) return;
     const parsed = parseComposerCommand(value, t);
     if (parsed) {
@@ -303,12 +370,47 @@ export function Composer({
         setCommandError(parsed.message);
         return;
       }
+      const { command } = parsed;
+      if (command.type === "goal" && command.action !== "write" && !goal) {
+        setCommandError(t("composer.command.noGoal", "This Session has no Goal yet."));
+        return;
+      }
+      if (
+        (command.type === "fork" ||
+          command.type === "rewind" ||
+          command.type === "clear" ||
+          command.type === "compact") &&
+        (executingTurn || queuedTurns.length || compacting)
+      ) {
+        setCommandError(
+          t("composer.command.afterTurn", "/{{name}} is possible once the Turn is done.", {
+            name: command.type,
+          }),
+        );
+        return;
+      }
       record(value);
-      if (!(await onCommand(parsed.command))) return;
-      setPrompt("");
       setCommandError(null);
+      // Cleared first: a command that opens another Session closes this box.
+      setPrompt("");
+      if (command.type === "goal") {
+        if (command.action === "write") goalRailRef.current?.openEditor(command.objective);
+        else await (command.action === "pause" ? onPauseGoal : onResumeGoal)();
+      } else {
+        if (command.type === "compact") setCompacting(true);
+        if (!(await onCommand(command))) {
+          edit(putBack({ prompt: value }));
+          if (command.type === "rewind")
+            setCommandError(
+              t("composer.command.noMessage", "There is no message to go back to yet."),
+            );
+        }
+        if (command.type === "compact") setCompacting(false);
+      }
       return;
     }
+    // A file still on its way belongs to this message.
+    if (uploads.length) return;
     record(value);
     const executionPrompt = withContextFiles(
       value,
@@ -319,58 +421,106 @@ export function Composer({
     const selectedIds = selectedSkillIds.filter((skillId) =>
       selectable.has(skillId),
     );
-    const delivery = await onSend(executionPrompt, selectedIds);
-    if (!delivery) return;
-    setDeliveryNotice(
-      delivery === "steered"
-        ? t("composer.notice.steered", "Update delivered to the active Turn.")
-        : delivery === "queued"
-          ? t("composer.notice.queued", "Queued for the next Turn.")
-          : t("composer.notice.started", "Started a new Turn."),
-    );
+    // The box is free for the next message at once.
     setPrompt("");
-    clearAttachments();
-    if (delivery !== "steered") setSelectedSkillIds([]);
+    edit(() => ({ attachments: [], skillIds: [] }));
     setSkillPickerOpen(false);
+    const sent = queue
+      ? (await onQueue(executionPrompt, selectedIds)) && "queued"
+      : await onSend(executionPrompt, selectedIds);
+    if (!sent) {
+      edit(putBack({ prompt: value, attachments, skillIds: selectedSkillIds }));
+      return;
+    }
+    // Skills start with a Turn; one that already runs leaves them waiting.
+    if (sent === "steered") edit(putBack({ skillIds: selectedSkillIds }));
+    setDelivery(sent);
   };
 
-  const submitQueued = async () => {
-    const value = prompt.trim();
-    if (!value || !canExecute || busy) return;
-    if (parseComposerCommand(value, t)) {
-      await submit();
+  const suggestions: Suggestion[] = !token
+    ? []
+    : token.kind === "/"
+      ? matchingCommands(prompt).map((command) => ({
+          text: command.usage,
+          label: `/${command.name}`,
+          note: t(`composer.command.${command.name}`, command.description),
+          // One that takes no argument has nothing left to type.
+          runs: !command.usage.endsWith(" "),
+        }))
+      : token.kind === "@"
+        ? (files ?? []).slice(0, 8).map((file) => ({
+            text:
+              file.kind === "directory"
+                ? `@${/\s/.test(file.path) ? '"' : ""}${file.path}/`
+                : /\s/.test(file.path)
+                  ? `"${file.path}" `
+                  : `${file.path} `,
+            label: file.kind === "directory" ? `${file.name}/` : file.name,
+            note: file.path === file.name ? "" : file.path,
+          }))
+        : skillCatalog.activeSkills
+            // What joins the running Turn loads no Skill, so offer none there.
+            .filter(() => !active || busyEnter === "queue")
+            .filter((skill) =>
+              skill.name.toLocaleLowerCase().includes(token.query.toLocaleLowerCase()),
+            )
+            .slice(0, 8)
+            .map((skill) => ({
+              text: `$${skill.name} `,
+              label: `$${skill.name}`,
+              note: skill.shortDescription || skill.description,
+            }));
+  const highlighted = Math.min(highlight, suggestions.length - 1);
+
+  const accept = (suggestion: Suggestion) => {
+    if (!token) return;
+    if (suggestion.runs) {
+      void submit(suggestion.text);
       return;
     }
-    const executionPrompt = withContextFiles(
-      value,
-      attachments,
-      thread?.workspacePath,
-    );
-    const selectable = new Set(skillCatalog.activeSkills.map((skill) => skill.id));
-    const selectedIds = selectedSkillIds.filter((skillId) =>
-      selectable.has(skillId),
-    );
-    if (!(await onQueue(executionPrompt, selectedIds))) return;
-    record(value);
-    setDeliveryNotice(t("composer.notice.queued", "Queued for the next Turn."));
-    setPrompt("");
-    clearAttachments();
-    setSelectedSkillIds([]);
-    setSkillPickerOpen(false);
+    const end = token.start + suggestion.text.length;
+    setPrompt(prompt.slice(0, token.start) + suggestion.text + prompt.slice(caret));
+    caretRef.current = end;
+    setCaret(end);
+    setHighlight(0);
+    textareaRef.current?.focus();
   };
-  const commandSuggestions = matchingCommands(prompt);
+  const sendable =
+    canExecute && !busy && !uploads.length && prompt.trim() !== "";
+  // Under the box only when there is something to say.
+  const status =
+    commandError ??
+    contextError ??
+    dictation.error ??
+    // A Turn that started shows itself in the conversation.
+    (delivery === "steered"
+      ? t("composer.notice.steered", "Update delivered to the active Turn.")
+      : delivery === "queued"
+        ? t("composer.notice.queued", "Queued for the next Turn.")
+        : compacting
+          ? t("composer.notice.compacting", "Summing up the conversation so far…")
+          : null);
   const dictationStatus = dictation.recording
     ? t("composer.dictation.recording", "Recording {{seconds}}s · stop to transcribe", {
         seconds: dictation.elapsedSeconds,
       })
-    : dictation.transcribing
-      ? t("composer.dictation.transcribing", "Transcribing…")
-      : null;
+    : dictation.asking
+      ? t("composer.dictation.asking", "Waiting for the microphone…")
+      : dictation.transcribing
+        ? t("composer.dictation.transcribing", "Transcribing…")
+        : null;
 
-  const pickContextFiles = async () => {
+  /** Adds files to this Session's message, even if it is left meanwhile. */
+  const attach = async (
+    find: (onUpload: (names: string[]) => void) => Promise<string[]>,
+  ) => {
     setContextError(null);
+    let names: string[] = [];
     try {
-      const selected = await onPickContextFiles();
+      const selected = await find((started) => {
+        names = started;
+        edit((draft) => ({ uploads: [...draft.uploads, names] }));
+      });
       const workspace = thread?.workspacePath;
       const accepted = workspace
         ? selected.filter((path) => isInsideWorkspace(path, workspace))
@@ -383,33 +533,137 @@ export function Composer({
           ),
         );
       }
-      addAttachments(accepted);
+      edit((draft) => ({
+        attachments: [...new Set([...draft.attachments, ...accepted])],
+      }));
     } catch (error) {
       setContextError(attachmentErrorText(error, t));
+    } finally {
+      edit((draft) => ({
+        uploads: draft.uploads.filter((upload) => upload !== names),
+      }));
+    }
+  };
+  const attachPaths = useEffectEvent((paths: string[]) => {
+    void attach(async () => paths);
+  });
+
+  // Dragged files are announced again and again until they are dropped or
+  // taken away, so the highlight ends when that stops.
+  useEffect(() => {
+    let ended: ReturnType<typeof setTimeout> | undefined;
+    const hover = () => {
+      setDropping(true);
+      clearTimeout(ended);
+      ended = setTimeout(() => setDropping(false), 500);
+    };
+    const onDragOver = (event: globalThis.DragEvent) => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      hover();
+      if (event.defaultPrevented) return;
+      // Dropped beside the box, a file would open in place of this page.
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", onDragOver);
+    const native = runtime.onFileDrag?.((paths) => {
+      if (!paths) return hover();
+      setDropping(false);
+      attachPaths(paths);
+    });
+    return () => {
+      clearTimeout(ended);
+      window.removeEventListener("dragover", onDragOver);
+      void native?.then((stop) => stop());
+    };
+  }, [runtime]);
+
+  const upload = (files: File[]) =>
+    attach((onUpload) => {
+      if (!thread || !runtime.uploadFiles) return Promise.resolve([]);
+      onUpload(files.map((file) => file.name));
+      return runtime.uploadFiles(thread.id, files);
+    });
+
+  const removeAttachment = (path: string) => {
+    edit((draft) => ({
+      attachments: draft.attachments.filter((candidate) => candidate !== path),
+    }));
+    // The project's own files stay, and an upload that another window may
+    // have on its message; of any other upload nothing else knows.
+    if (thread && isUpload(path) && !isShared(thread.id, path)) {
+      void runtime.discardUpload?.(thread.id, path).catch(() => undefined);
     }
   };
 
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(event.clipboardData.files);
+    // Copied text and table cells may carry a picture of themselves.
+    const text = event.clipboardData.getData("text/plain");
+    if (
+      !runtime.uploadFiles ||
+      !files.length ||
+      (text && !files.some((file) => text.includes(file.name)))
+    ) {
+      return;
+    }
+    event.preventDefault();
+    void upload(files.map((file) => pastedFile(file)));
+  };
+
+  const takesDrop = (event: DragEvent) =>
+    editable &&
+    runtime.uploadFiles !== undefined &&
+    event.dataTransfer.types.includes("Files");
+
+  const onDrop = (event: DragEvent) => {
+    if (!takesDrop(event)) return;
+    event.preventDefault();
+    setDropping(false);
+    const files = Array.from(event.dataTransfer.items)
+      .filter((item) => !item.webkitGetAsEntry()?.isDirectory)
+      .flatMap((item) => item.getAsFile() ?? []);
+    if (files.length) void upload(files);
+    else setContextError(t("attach.folder", "Only files can be added, not folders."));
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Escape" && dictation.recording) {
+    const composing = isComposing(event.nativeEvent);
+    if (event.key === "Escape" && (dictation.recording || dictation.asking)) {
       event.preventDefault();
       dictation.cancel();
       return;
     }
     if (
+      suggestions.length &&
+      !composing &&
+      !event.shiftKey &&
+      !event.metaKey &&
+      !event.ctrlKey
+    ) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : suggestions.length - 1;
+        setHighlight((highlighted + step) % suggestions.length);
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        accept(suggestions[highlighted]);
+        return;
+      }
+    }
+    if (
       event.key === "Enter" &&
       !event.shiftKey &&
-      !event.nativeEvent.isComposing
+      !composing
     ) {
       event.preventDefault();
       // While a Turn runs, plain Enter follows the busy-Enter preference
       // (steer or queue); Cmd/Ctrl+Enter always performs the other verb.
       const inverted = event.metaKey || event.ctrlKey;
       const queues = active && (busyEnter === "queue") !== inverted;
-      if (queues) {
-        void submitQueued();
-      } else {
-        void submit();
-      }
+      void submit(prompt, queues);
       return;
     }
     if (
@@ -434,7 +688,10 @@ export function Composer({
 
   return (
     <footer className={styles.region} ref={regionRef}>
+      {notice}
       <GoalRail
+        ref={goalRailRef}
+        openerRef={addButtonRef}
         goal={goal}
         outcome={goalOutcome}
         reviews={goalReviews}
@@ -451,7 +708,19 @@ export function Composer({
         onDismissChecks={onDismissGoalChecks}
         onSelectEvidence={onSelectGoalEvidence}
       />
-      <div className={styles.composer}>
+      <div
+        className={styles.composer}
+        data-composer=""
+        onDragOver={(event) => {
+          if (takesDrop(event)) event.preventDefault();
+        }}
+        onDrop={onDrop}
+      >
+        {dropping && editable ? (
+          <div className={styles.drop}>
+            {t("composer.drop", "Drop files here to add them")}
+          </div>
+        ) : null}
         <label className={styles.promptLabel} htmlFor="turn-prompt">
           {t("composer.taskInstruction", "Task instruction")}
         </label>
@@ -459,12 +728,22 @@ export function Composer({
           ref={textareaRef}
           id="turn-prompt"
           value={prompt}
+          aria-autocomplete="list"
+          aria-controls={suggestions.length ? "prompt-suggestions" : undefined}
+          aria-activedescendant={
+            suggestions.length ? `prompt-suggestion-${highlighted}` : undefined
+          }
+          onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
           onChange={(event) => {
+            setCaret(event.target.selectionStart);
+            setHighlight(0);
+            setDismissed(false);
             setPrompt(event.target.value);
             setCommandError(null);
-            setDeliveryNotice(null);
+            setDelivery(null);
           }}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
           placeholder={
             active
               ? t(
@@ -473,117 +752,42 @@ export function Composer({
                 )
               : t(
                   "composer.placeholder.idle",
-                  "Ask DeepCode to build, inspect, or verify…",
+                  "Ask DeepCode anything. @ for files, / for commands",
                 )
           }
           rows={1}
           disabled={!editable}
         />
-        {commandSuggestions.length ? (
+        {suggestions.length ? (
           <div
-            className={styles.commandMenu}
+            className={styles.suggestions}
+            id="prompt-suggestions"
             role="listbox"
-            aria-label={t("composer.commands", "Commands")}
+            aria-label={
+              token?.kind === "/"
+                ? t("composer.commands", "Commands")
+                : token?.kind === "@"
+                  ? t("composer.files", "Files")
+                  : t("composer.skillNames", "Skills")
+            }
           >
-            {commandSuggestions.map((command) => (
+            {suggestions.map((suggestion, index) => (
               <button
                 type="button"
                 role="option"
-                aria-selected={false}
-                key={command.name}
+                id={`prompt-suggestion-${index}`}
+                aria-selected={index === highlighted}
+                tabIndex={-1}
+                key={suggestion.text}
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  setPrompt(command.usage);
-                  textareaRef.current?.focus();
-                }}
+                onMouseMove={() => setHighlight(index)}
+                onClick={() => accept(suggestion)}
               >
-                <code>/{command.name}</code>
-                <span>
-                  {t(`composer.command.${command.name}`, command.description)}
-                </span>
+                <strong>{suggestion.label}</strong>
+                <span>{suggestion.note}</span>
               </button>
             ))}
           </div>
-        ) : null}
-        {skillPickerOpen && !active ? (
-          <section
-            className={styles.skillMenu}
-            aria-label={t("composer.skills.select", "Select Skills")}
-          >
-            <header>
-              <div>
-                <strong>{t("composer.skills.title", "Skills for this turn")}</strong>
-                <span>
-                  {t(
-                    "composer.skills.hint",
-                    "Choose up to 8. You can also type $name.",
-                  )}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSkillPickerOpen(false)}
-                aria-label={t("composer.skills.close", "Close Skill picker")}
-              >
-                <X size={14} />
-              </button>
-            </header>
-            <input
-              value={skillQuery}
-              onChange={(event) => setSkillQuery(event.target.value)}
-              placeholder={t("composer.skills.filter", "Filter Skills")}
-              aria-label={t("composer.skills.filter", "Filter Skills")}
-              autoFocus
-            />
-            <div className={styles.skillOptions} role="listbox" aria-multiselectable>
-              {availableSkills.length ? (
-                availableSkills.map((skill) => {
-                  const selected = selectedSkillIds.includes(skill.id);
-                  return (
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      key={skill.id}
-                      onClick={() =>
-                        setSelectedSkillIds((current) => {
-                          const selectable = new Set(
-                            skillCatalog.activeSkills.map((entry) => entry.id),
-                          );
-                          const valid = current.filter((skillId) =>
-                            selectable.has(skillId),
-                          );
-                          return selected
-                            ? valid.filter((skillId) => skillId !== skill.id)
-                            : valid.length < 8
-                              ? [...valid, skill.id]
-                              : valid;
-                        })
-                      }
-                    >
-                      <span className={styles.skillCheck}>
-                        {selected ? <Check size={12} /> : null}
-                      </span>
-                      <span>
-                        <strong>{skill.displayName ?? skill.name}</strong>
-                        <small>
-                          {skill.shortDescription ?? skill.description}
-                        </small>
-                      </span>
-                      <em>{skillOriginLabel(skill, t)}</em>
-                    </button>
-                  );
-                })
-              ) : (
-                <p>
-                  {skillCatalog.loading
-                    ? t("composer.skills.loading", "Loading Skills…")
-                    : skillCatalog.error ??
-                      t("composer.skills.noMatches", "No matching Skills.")}
-                </p>
-              )}
-            </div>
-          </section>
         ) : null}
         {selectedSkills.length ? (
           <div
@@ -600,9 +804,11 @@ export function Composer({
                 <button
                   type="button"
                   onClick={() =>
-                    setSelectedSkillIds((current) =>
-                      current.filter((skillId) => skillId !== skill.id),
-                    )
+                    edit((draft) => ({
+                      skillIds: draft.skillIds.filter(
+                        (skillId) => skillId !== skill.id,
+                      ),
+                    }))
                   }
                   aria-label={t("composer.remove", "Remove {{name}}", {
                     name: skill.name,
@@ -614,7 +820,7 @@ export function Composer({
             ))}
           </div>
         ) : null}
-        {attachments.length ? (
+        {attachments.length || uploads.length ? (
           <div
             className={styles.attachments}
             aria-label={t("composer.attachments", "Attached context files")}
@@ -622,7 +828,7 @@ export function Composer({
             {attachments.map((path) => (
               <span key={path} title={path}>
                 <Paperclip size={12} />
-                {fileName(path)}
+                <b>{fileName(path)}</b>
                 <button
                   type="button"
                   onClick={() => removeAttachment(path)}
@@ -634,9 +840,23 @@ export function Composer({
                 </button>
               </span>
             ))}
+            {uploads.flat().map((name, index) => (
+              <span key={`${index} ${name}`} title={name} data-uploading="">
+                <Paperclip size={12} />
+                <b>{t("composer.uploading", "Adding {{name}}…", { name })}</b>
+              </span>
+            ))}
+            {attachments.some(isPicture) ? (
+              <small>
+                {t(
+                  "composer.pictureNote",
+                  "The model gets a picture as a file and cannot see it.",
+                )}
+              </small>
+            ) : null}
           </div>
         ) : null}
-        {executingTurn || queuedTurns.length ? (
+        {frozenAccessDiffers ? (
           <div
             className={styles.accessStatusRail}
             aria-label={t("composer.access.frozen", "Frozen Turn access")}
@@ -687,94 +907,163 @@ export function Composer({
         ) : null}
         <div className={styles.toolbar}>
           <div className={styles.context}>
-            <button
-              className={styles.attachButton}
-              type="button"
-              onClick={() => void pickContextFiles()}
-              disabled={!editable || busy}
-              aria-label={t("composer.attach", "Attach workspace files")}
-              title={t("composer.attach", "Attach workspace files")}
-            >
-              <Paperclip size={14} />
-            </button>
-            <button
-              className={styles.skillButton}
-              type="button"
-              onClick={() => setSkillPickerOpen((open) => !open)}
-              disabled={
-                !editable || busy || active || !skillCatalog.activeSkills.length
-              }
-              aria-expanded={skillPickerOpen}
-              aria-label={t("composer.skills.open", "Select Skills for this turn")}
-              title={
-                skillCatalog.activeSkills.length
-                  ? t("composer.skills.open", "Select Skills for this turn")
-                  : t("composer.skills.none", "No selectable Skills")
-              }
-            >
-              <Sparkles size={14} />
-              {selectedSkills.length ? <b>{selectedSkills.length}</b> : null}
-            </button>
-            {dictation.available ? (
+            <div className={styles.add} ref={addRef}>
               <button
-                className={styles.dictationButton}
-                data-recording={dictation.recording}
+                ref={addButtonRef}
+                className={styles.iconButton}
                 type="button"
-                onClick={dictation.toggle}
-                disabled={
-                  dictation.transcribing || (!editable && !dictation.recording)
-                }
-                aria-pressed={dictation.recording}
-                aria-label={
-                  dictation.recording
-                    ? t("composer.dictation.stop", "Stop and transcribe")
-                    : t("composer.dictation.start", "Start voice input")
-                }
-                title={
-                  dictation.recording
-                    ? t("composer.dictation.stop", "Stop and transcribe")
-                    : t("composer.dictation.start", "Start voice input")
-                }
+                onClick={() => setAddMenuOpen((open) => !open)}
+                disabled={!editable || busy}
+                aria-expanded={addMenuOpen}
+                aria-haspopup="dialog"
+                aria-label={t("composer.add", "Add files, Skills or a Goal")}
+                title={t("composer.add", "Add files, Skills or a Goal")}
               >
-                {dictation.recording ? <Square size={12} /> : <Mic size={14} />}
+                <Plus size={18} strokeWidth={1.7} />
               </button>
-            ) : null}
-            {dictation.recording ? (
-              <button
-                className={styles.dictationCancel}
-                type="button"
-                onClick={dictation.cancel}
-                aria-label={t("composer.dictation.cancel", "Discard recording")}
-                title={t("composer.dictation.cancel", "Discard recording")}
-              >
-                <X size={12} />
-              </button>
-            ) : null}
-            <span title={thread?.workspacePath ?? project?.canonicalPath}>
-              {thread?.mode === "paper"
-                ? "Paper2Code"
-                : t("composer.local", "Local")}
-            </span>
-            <ModelPicker
-              runtime={runtime}
-              project={project}
-              thread={thread}
-              settings={settings}
-              disabled={busy}
-              onChange={onModelChange}
-            />
-            <PresetPicker
-              entries={presetCatalog.entries}
-              current={presetCatalog.current}
-              locked={conversationStarted}
-              busy={busy || presetCatalog.busy}
-              error={presetCatalog.error}
-              onSelect={(presetId) => void presetCatalog.select(presetId)}
-            />
-            <TranscriptModePicker
-              mode={transcriptMode}
-              onChange={onTranscriptModeChange}
-            />
+              {addMenuOpen ? (
+                <Dialog
+                  className={styles.addMenu}
+                  data-popover=""
+                  label={t("composer.add", "Add files, Skills or a Goal")}
+                  dismissOnPressOutside={addRef}
+                  onClose={() => setAddMenuOpen(false)}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      void attach((onUpload) =>
+                        runtime.pickContextFiles(thread?.id, onUpload),
+                      );
+                    }}
+                  >
+                    <Paperclip size={16} />
+                    {t("composer.attach", "Add files")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      setSkillPickerOpen(true);
+                    }}
+                    disabled={active || !skillCatalog.activeSkills.length}
+                    title={
+                      skillCatalog.activeSkills.length
+                        ? undefined
+                        : t("composer.skills.none", "No selectable Skills")
+                    }
+                  >
+                    <Sparkles size={16} />
+                    {t("composer.skills.open", "Select Skills for this turn")}
+                  </button>
+                  {goal ? null : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        goalRailRef.current?.openEditor();
+                      }}
+                      disabled={!canExecute}
+                      title={t(
+                        "goal.setGoalHint",
+                        "Keep a durable outcome across ordinary Turns",
+                      )}
+                    >
+                      <Target size={16} />
+                      {t("goal.setGoal", "Set a Goal")}
+                    </button>
+                  )}
+                </Dialog>
+              ) : null}
+              {skillPickerOpen && !active ? (
+                <Dialog
+                  as="section"
+                  className={styles.skillMenu}
+                  data-popover=""
+                  label={t("composer.skills.select", "Select Skills")}
+                  dismissOnPressOutside={addRef}
+                  returnFocus={textareaRef}
+                  onClose={() => setSkillPickerOpen(false)}
+                >
+                  <header>
+                    <div>
+                      <strong>{t("composer.skills.title", "Skills for this turn")}</strong>
+                      <span>
+                        {t(
+                          "composer.skills.hint",
+                          "Choose up to 8. You can also type $name.",
+                        )}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSkillPickerOpen(false)}
+                      aria-label={t("composer.skills.close", "Close Skill picker")}
+                    >
+                      <X size={14} />
+                    </button>
+                  </header>
+                  <input
+                    value={skillQuery}
+                    onChange={(event) => setSkillQuery(event.target.value)}
+                    placeholder={t("composer.skills.filter", "Filter Skills")}
+                    aria-label={t("composer.skills.filter", "Filter Skills")}
+                    autoFocus
+                  />
+                  <div className={styles.skillOptions} role="listbox" aria-multiselectable>
+                    {availableSkills.length ? (
+                      availableSkills.map((skill) => {
+                        const selected = selectedSkillIds.includes(skill.id);
+                        return (
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            key={skill.id}
+                            onClick={() =>
+                              edit((draft) => {
+                                const selectable = new Set(
+                                  skillCatalog.activeSkills.map((entry) => entry.id),
+                                );
+                                const valid = draft.skillIds.filter((skillId) =>
+                                  selectable.has(skillId),
+                                );
+                                return {
+                                  skillIds: selected
+                                    ? valid.filter((skillId) => skillId !== skill.id)
+                                    : valid.length < 8
+                                      ? [...valid, skill.id]
+                                      : valid,
+                                };
+                              })
+                            }
+                          >
+                            <span className={styles.skillCheck}>
+                              {selected ? <Check size={12} /> : null}
+                            </span>
+                            <span>
+                              <strong>{skill.displayName ?? skill.name}</strong>
+                              <small>
+                                {skill.shortDescription ?? skill.description}
+                              </small>
+                            </span>
+                            <em>{skillOriginLabel(skill, t)}</em>
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <p>
+                        {skillCatalog.loading
+                          ? t("composer.skills.loading", "Loading Skills…")
+                          : skillCatalog.error ??
+                            t("composer.skills.noMatches", "No matching Skills.")}
+                      </p>
+                    )}
+                  </div>
+                </Dialog>
+              ) : null}
+            </div>
             <label
               className={styles.selector}
               data-access={effectiveProductAccess ?? "inherit"}
@@ -787,7 +1076,6 @@ export function Composer({
                   : t("composer.access.newTitle", "Tool access for new submissions")
               }
             >
-              <ShieldCheck size={13} />
               <select
                 aria-label={t("composer.access.newLabel", "New submissions access")}
                 value={accessPresetOverride ?? ""}
@@ -812,22 +1100,81 @@ export function Composer({
               </select>
               <ChevronDown size={12} aria-hidden="true" />
             </label>
+            {/* Chosen before the first message and fixed after it; from then on
+                only a Session that is not the default one needs to say so. */}
+            {!conversationStarted || thread?.agentPreset ? (
+              <PresetPicker
+                entries={presetCatalog.entries}
+                current={thread?.agentPreset ?? null}
+                locked={conversationStarted}
+                busy={busy || presetCatalog.busy}
+                error={presetCatalog.error}
+                onSelect={(presetId) => void presetCatalog.select(presetId)}
+              />
+            ) : null}
           </div>
+          <div className={styles.run}>
+            {contextUse ? <ContextUse {...contextUse} /> : null}
+            <ModelPicker
+              runtime={runtime}
+              project={project}
+              thread={thread}
+              settings={settings}
+              disabled={busy}
+              onOpenModelSettings={onOpenModelSettings}
+              onChange={onModelChange}
+            />
+            {dictation.available ? (
+              <button
+                className={styles.dictationButton}
+                data-recording={dictation.recording}
+                type="button"
+                onClick={dictation.toggle}
+                disabled={
+                  dictation.transcribing ||
+                  (!(editable && connected) && !dictation.recording)
+                }
+                aria-pressed={dictation.recording}
+                aria-label={
+                  dictation.recording
+                    ? t("composer.dictation.stop", "Stop and transcribe")
+                    : t("composer.dictation.start", "Start voice input")
+                }
+                title={
+                  dictation.recording
+                    ? t("composer.dictation.stop", "Stop and transcribe")
+                    : t("composer.dictation.start", "Start voice input")
+                }
+              >
+                {dictation.recording ? <Square size={12} /> : <Mic size={16} strokeWidth={1.7} />}
+              </button>
+            ) : null}
+            {dictation.recording || dictation.asking ? (
+              <button
+                className={styles.dictationCancel}
+                type="button"
+                onClick={dictation.cancel}
+                aria-label={t("composer.dictation.cancel", "Discard recording")}
+                title={t("composer.dictation.cancel", "Discard recording")}
+              >
+                <X size={12} />
+              </button>
+            ) : null}
           {active ? (
             <div className={styles.activeActions}>
               <button
                 className={styles.steerButton}
                 type="button"
                 onClick={() => void submit()}
-                disabled={!canExecute || busy || !prompt.trim()}
+                disabled={!sendable}
               >
                 {t("composer.steer", "Steer")}
               </button>
               <button
                 className={styles.queueButton}
                 type="button"
-                onClick={() => void submitQueued()}
-                disabled={!canExecute || busy || !prompt.trim()}
+                onClick={() => void submit(prompt, true)}
+                disabled={!sendable}
               >
                 {t("composer.queueNext", "Queue next")}
               </button>
@@ -836,9 +1183,9 @@ export function Composer({
                 type="button"
                 onClick={onInterrupt}
                 aria-label={t("composer.stopTurn", "Stop turn")}
+                title={t("composer.stopTurn", "Stop turn")}
               >
-                <Square size={14} fill="currentColor" />
-                {t("composer.stop", "Stop")}
+                <Square size={11} fill="currentColor" />
               </button>
             </div>
           ) : (
@@ -846,69 +1193,60 @@ export function Composer({
               className={styles.sendButton}
               type="button"
               onClick={() => void submit()}
-              disabled={!canExecute || busy || !prompt.trim()}
+              disabled={!sendable}
               aria-label={t("composer.runTurn", "Run turn")}
             >
-              <ArrowUp size={18} strokeWidth={2.2} />
+              <ArrowUp size={17} strokeWidth={2.1} />
             </button>
           )}
+          </div>
         </div>
       </div>
-      <p className={styles.hint}>
-        {commandError ??
-          contextError ??
-          dictation.error ??
-          deliveryNotice ??
-          dictationStatus ??
-          disabledReason ??
-          t(
-            "composer.hint.sensitive",
-            "DeepCode may ask before sensitive tools run.",
-          )}
-        <span>
-          {active
-            ? busyEnter === "queue"
-              ? t("composer.hint.queueSteer", "↵ queue · ⌘↵ steer")
-              : t("composer.hint.steerQueue", "↵ steer · ⌘↵ queue")
-            : t("composer.hint.send", "↵ send")}{" "}
-          · {t("composer.hint.newline", "⇧↵ newline")}
-        </span>
-      </p>
+      {status || dictationStatus || disabledReason || active ? (
+        <p className={styles.hint}>
+          {status ?? dictationStatus ?? disabledReason}
+          {active && prompt ? (
+            <span>
+              {busyEnter === "queue"
+                ? t("composer.hint.queueSteer", "↵ queue · {{key}}↵ steer", { key: COMMAND_KEY })
+                : t("composer.hint.steerQueue", "↵ steer · {{key}}↵ queue", { key: COMMAND_KEY })}
+            </span>
+          ) : null}
+        </p>
+      ) : null}
     </footer>
   );
 }
 
-function normalizedPath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/\/+$/, "");
+function ContextUse({ tokens, window }: { tokens: number; window: number }) {
+  const { t, i18n } = useTranslation();
+  const percent = Math.min(100, Math.ceil((tokens / window) * 100));
+  const short = (value: number) =>
+    new Intl.NumberFormat(i18n.language, {
+      notation: "compact",
+      maximumFractionDigits: 1,
+    }).format(value);
+  return (
+    <span
+      className={styles.contextUse}
+      role="meter"
+      aria-label={t("composer.contextUse", "Context in use")}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      title={t(
+        "composer.contextUseHint",
+        "The model has {{used}} of the {{window}} tokens it can keep in view in use. /compact makes room.",
+        { used: short(tokens), window: short(window) },
+      )}
+    >
+      {percent}%
+    </span>
+  );
 }
 
 function isInsideWorkspace(path: string, workspace: string): boolean {
   const candidate = normalizedPath(path);
   const root = normalizedPath(workspace);
   return candidate === root || candidate.startsWith(`${root}/`);
-}
-
-function fileName(path: string): string {
-  return normalizedPath(path).split("/").at(-1) ?? path;
-}
-
-function withContextFiles(
-  prompt: string,
-  paths: string[],
-  workspace: string | undefined,
-): string {
-  if (!paths.length) return prompt;
-  const root = workspace ? normalizedPath(workspace) : "";
-  const references = paths.map((path) => {
-    const normalized = normalizedPath(path);
-    return normalized.startsWith(`${root}/`)
-      ? normalized.slice(root.length + 1)
-      : normalized;
-  });
-  return [
-    prompt,
-    "",
-    "Attached workspace context:",
-    ...references.map((path) => `- ${path}`),
-  ].join("\n");
 }

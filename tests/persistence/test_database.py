@@ -137,7 +137,9 @@ def test_repositories_round_trip_every_p1_entity(tmp_path: Path) -> None:
         connection_id="router-test",
         reasoning_effort="high",
         context_window=64_000,
+        agent_preset="reviewer",
         workspace_path=str(tmp_path),
+        queued=True,
     )
     turn = Turn(
         thread_id=thread.id,

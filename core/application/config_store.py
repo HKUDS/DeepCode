@@ -11,7 +11,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from core.config import DeepCodeConfig, home_config_path
+from core.config import (
+    ConfigError,
+    DeepCodeConfig,
+    deepcode_home,
+    home_config_path,
+    lock_file_for,
+)
 from core.private_storage import (
     atomic_write_private_json,
     ensure_private_directory,
@@ -38,7 +44,7 @@ class ConfigStore:
             if path is not None
             else home_config_path()
         )
-        self.lock_path = self.path.with_suffix(self.path.suffix + ".lock")
+        self.lock_path = lock_file_for(self.path)
 
     def read(self) -> dict[str, Any]:
         if not self.path.is_file():
@@ -46,7 +52,7 @@ class ConfigStore:
         try:
             value = json.loads(self.path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
-            raise ValueError(f"invalid DeepCode config JSON: {exc}") from exc
+            raise ConfigError(f"Invalid JSON in {self.path}: {exc}") from exc
         if not isinstance(value, dict):
             raise TypeError("DeepCode config must contain a JSON object")
         return value
@@ -71,6 +77,9 @@ class ConfigStore:
         expected_revision: str | None = None,
     ) -> dict[str, Any]:
         with self._thread_lock, _file_lock(self.lock_path):
+            # First: a file that cannot be read is the reason to give, not
+            # that it changed.
+            current = self.read()
             if expected_revision is not None and self.revision() != expected_revision:
                 # Checked under the lock so the answer cannot race a
                 # concurrent writer. Omitting the revision keeps the
@@ -79,7 +88,6 @@ class ConfigStore:
                     "the configuration changed since it was read — reload "
                     "settings and retry"
                 )
-            current = self.read()
             updated = transform(_json_copy(current))
             if not isinstance(updated, dict):
                 raise TypeError("config mutation must return a JSON object")
@@ -88,7 +96,14 @@ class ConfigStore:
             return updated
 
     def _replace(self, value: dict[str, Any]) -> None:
-        atomic_write_private_json(self.path, value)
+        folder = self.path.parent
+        atomic_write_private_json(
+            self.path,
+            value,
+            # A project's folder keeps the access its owner gave it.
+            private_directory=not folder.exists()
+            or folder.is_relative_to(deepcode_home()),
+        )
 
 
 def deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:

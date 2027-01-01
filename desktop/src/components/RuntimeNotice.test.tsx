@@ -1,8 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { __setLocaleForTests, initI18n } from "../app/i18n";
+import { confirmAction } from "../platform/confirmAction";
 import type { SidecarStatus } from "../rpc/contracts";
+import { ConfirmHost } from "./ConfirmHost";
 import { RuntimeNotice } from "./RuntimeNotice";
 
 const stopped: SidecarStatus = {
@@ -36,21 +38,55 @@ it.each(["en", "zh-CN"] as const)(
         onDismissError={vi.fn()}
       />,
     );
-    expect(screen.getByRole("alert").textContent).toContain("deepcode web");
-    expect(screen.getByRole("alert").textContent).toContain(
-      locale === "en" ? "Browser access required" : "需要授权浏览器访问",
+    const notice = screen.getByRole("alertdialog").textContent;
+    expect(notice).toContain("deepcode web");
+    expect(notice).toContain(
+      locale === "en" ? "Browser access required" : "需要新的访问链接",
     );
-    expect(screen.getByRole("alert").textContent).not.toContain("APP_SERVER_OFFLINE");
+    expect(notice).not.toContain("APP_SERVER_OFFLINE");
     expect(screen.queryByRole("button")).toBeNull();
   },
 );
+
+it("stands before a question that is open when access is lost", async () => {
+  const page = (runtime: SidecarStatus) => (
+    <>
+      <ConfirmHost />
+      <RuntimeNotice
+        runtime={runtime}
+        error={null}
+        busy={false}
+        browserHost
+        onRestart={vi.fn()}
+        onDismissError={vi.fn()}
+      />
+    </>
+  );
+  const ready: SidecarStatus = { ...stopped, phase: "ready", errorCode: null };
+  const { rerender } = render(page(ready));
+  const answer = vi.fn();
+  act(() => void confirmAction("Delete it?").then(answer));
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(cancel);
+
+  rerender(page(stopped));
+  const notice = screen.getByRole("alertdialog", { name: "Browser access required" });
+  expect(document.activeElement).toBe(notice);
+  act(() => cancel.focus());
+  expect(document.activeElement).toBe(notice);
+  fireEvent.keyDown(notice, { key: "Escape" });
+
+  rerender(page(ready));
+  expect(document.activeElement).toBe(cancel);
+  expect(answer).not.toHaveBeenCalled();
+});
 
 it("keeps reconnection available for network failures", () => {
   const reconnect = vi.fn();
   render(
     <RuntimeNotice
       runtime={{ ...stopped, errorCode: "CONNECTION_LOST", message: "Network unavailable" }}
-      error={null}
+      error={{ code: "RESULT_UNKNOWN", message: "", retryable: false }}
       busy={false}
       browserHost
       onRestart={reconnect}
@@ -62,6 +98,8 @@ it("keeps reconnection available for network failures", () => {
   expect(screen.getByRole("alert").textContent).toContain(
     "The service is unavailable. Reconnect when it is ready.",
   );
+  // Not shown yet, so not to be dismissed either.
+  expect(screen.queryByRole("button", { name: "Dismiss error" })).toBeNull();
 });
 
 it("says a request timed out, not that the connection was lost", () => {

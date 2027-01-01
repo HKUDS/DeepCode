@@ -59,6 +59,8 @@ class _ConfigModel(BaseModel):
         populate_by_name=True,
         extra="forbid",
         frozen=True,
+        # A definition may hold a key; its errors reach pages and logs.
+        hide_input_in_errors=True,
     )
 
 

@@ -1,94 +1,221 @@
+/* One card in the conversation: the question, what would happen, the answers. */
 .card {
-  margin-top: 13px;
-  padding: 13px 14px;
-  border: 1px solid color-mix(in srgb, var(--attention) 26%, var(--border-subtle));
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--attention-soft) 58%, var(--surface-raised));
-}
-
-.operation {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-  color: var(--attention);
-}
-
-.operation > span {
-  display: grid;
-  gap: 1px;
-}
-
-.operation strong {
-  color: var(--text-primary);
-  font: var(--text-xs) var(--font-mono);
-}
-
-.operation small {
-  color: var(--text-tertiary);
-  font-size: var(--text-2xs);
-}
-
-.card p {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  line-height: 1.62;
-}
-
-.arguments {
-  margin-top: 11px;
+  margin: 10px 0;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--attention) 20%, var(--border-subtle));
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface-raised) 55%, transparent);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
 }
 
-.arguments summary {
-  padding: 8px 10px;
+.card > header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 11px 14px 9px;
+}
+
+.card strong {
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.card em {
+  flex: 0 0 auto;
+  color: var(--danger);
+  font-size: var(--text-xs);
+  font-style: normal;
+}
+
+.card small {
+  min-width: 0;
+  max-width: 45%;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note {
+  margin: 0;
+  padding: 8px 14px 2px;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+header + .note {
+  padding: 0 14px 10px;
   color: var(--text-secondary);
-  cursor: pointer;
-  font-size: var(--text-2xs);
+}
+
+.code,
+.change,
+.values {
+  max-height: min(44vh, 380px);
+  margin: 0;
+  overflow: auto;
+  border-block: 1px solid var(--border-subtle);
+  background: var(--surface-code);
+  color: var(--text-primary);
+  font: var(--text-xs)/1.7 var(--font-mono);
+}
+
+.code {
+  padding: 9px 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.change {
+  padding: 5px 0;
+}
+
+.values {
+  display: grid;
+  gap: 6px;
+  padding: 10px 14px;
+}
+
+.values > div {
+  display: grid;
+  grid-template-columns: minmax(64px, max-content) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.values dt {
+  color: var(--text-tertiary);
+}
+
+.values dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.change code {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  padding-right: 14px;
+  color: var(--text-secondary);
+  font: inherit;
+}
+
+.change code > i {
+  font-style: normal;
+  text-align: center;
+  user-select: none;
+}
+
+.change code > span {
+  min-height: 1.7em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.change [data-kind="addition"] {
+  background: var(--success-soft);
+  color: var(--text-primary);
+}
+
+.change [data-kind="addition"] > i {
+  color: var(--success);
+}
+
+.change [data-kind="deletion"] {
+  background: var(--danger-soft);
+  color: var(--text-primary);
+}
+
+.change [data-kind="deletion"] > i {
+  color: var(--danger);
+}
+
+.change [data-kind="heading"] {
+  color: var(--text-tertiary);
+}
+
+.change [data-file] {
+  padding-block: 4px;
+  color: var(--text-primary);
   font-weight: var(--weight-semibold);
 }
 
-.arguments pre {
-  max-height: 220px;
+.change > p {
   margin: 0;
-  padding: 9px 10px;
-  overflow: auto;
-  border-top: 1px solid var(--border-subtle);
-  background: var(--surface-code);
-  color: var(--text-secondary);
-  font: var(--text-2xs)/1.62 var(--font-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  padding: 4px 14px 2px 30px;
+  color: var(--text-tertiary);
+  font: var(--text-xs) var(--font-ui);
+}
+
+.arguments summary {
+  width: fit-content;
+  padding: 8px 14px 2px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  font-size: var(--text-xs);
+}
+
+.arguments summary:hover {
+  color: var(--text-primary);
+}
+
+.arguments .code {
+  margin-top: 6px;
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
+  gap: 7px;
+  padding: 10px 12px 12px;
+}
+
+.actions code {
+  margin-inline: 4px;
+  font: inherit;
+  font-family: var(--font-mono);
 }
 
 .actions button {
-  min-height: 36px;
-  padding: 0 13px;
-  border: 1px solid color-mix(in srgb, var(--attention) 32%, var(--border-subtle));
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background: var(--surface-raised);
-  color: var(--attention);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
 }
 
 .actions button:hover:not(:disabled) {
-  border-color: var(--attention);
-  background: var(--surface-raised);
+  background: var(--surface-hover);
 }
 
-.actions .danger {
-  border-color: color-mix(in srgb, var(--danger) 25%, var(--border-subtle));
-  color: var(--danger);
+.actions .primary {
+  border-color: transparent;
+  background: var(--text-primary);
+  color: var(--text-inverse);
+}
+
+.actions .primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 86%, var(--surface-raised));
+}
+
+.actions .deny {
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+/* Answered with a thumb on a phone. */
+@media (max-width: 480px) {
+  .actions button {
+    min-height: 38px;
+    flex: 1 1 auto;
+  }
 }

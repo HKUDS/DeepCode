@@ -22,7 +22,7 @@ async def _close_socket(
     ws: web.WebSocketResponse, *, code: int = 1000, message: bytes = b""
 ) -> None:
     # aiohttp's close timeout covers reading the peer's reply, not all writes.
-    # Bound the whole close so a stalled client cannot hold logout or shutdown.
+    # Bound the whole close so a stalled client cannot hold a shutdown.
     try:
         await asyncio.wait_for(ws.close(code=code, message=message, drain=False), 3)
     except TimeoutError:
@@ -106,7 +106,7 @@ class WebSocketTransport:
     # Requests that wait on a model or an external process (see
     # RpcPeer.runs_alongside) get their own few workers, so a /compact taking
     # minutes never holds one an ordinary request needs.
-    MAX_SLOW_REQUESTS = 4
+    MAX_SLOW_REQUESTS = 8
     DRAIN_METHODS = frozenset(
         {
             "initialize",
@@ -142,7 +142,7 @@ class WebSocketTransport:
         self._native_authenticated = native_authenticated
         self._phase = phase
         self._service_info = service_info
-        self._connections: dict[web.WebSocketResponse, str | None] = {}
+        self._connections: set[web.WebSocketResponse] = set()
         self._slots = asyncio.Semaphore(self.MAX_REQUESTS)
         self._executor = ThreadPoolExecutor(
             max_workers=self.MAX_REQUESTS, thread_name_prefix="deepcode-rpc"
@@ -201,11 +201,11 @@ class WebSocketTransport:
             protocols=(RPC_PROTOCOL,),
         )
         # Reserve before the first await, including handshakes in progress.
-        self._connections[ws] = session
+        self._connections.add(ws)
         outbox = FrameQueue()
         incoming = FrameQueue(max_frames=32, max_bytes=4 * 1024 * 1024)
         peer = None
-        writer = expiry = dispatcher = None
+        writer = keeper = dispatcher = None
         try:
             await ws.prepare(request)
             if self._closing or (
@@ -223,7 +223,7 @@ class WebSocketTransport:
                 self._dispatch(ws, peer, incoming, outbox, session)
             )
             if session is not None:
-                expiry = asyncio.create_task(self._expire(ws, session))
+                keeper = asyncio.create_task(self._keep(session))
             async for message in ws:
                 if message.type != WSMsgType.TEXT:
                     if message.type == WSMsgType.BINARY:
@@ -241,21 +241,20 @@ class WebSocketTransport:
         except (ConnectionError, OSError):
             pass
         finally:
+            if keeper is not None:
+                keeper.cancel()
             incoming.close()
             outbox.close()
             if dispatcher is not None:
                 await asyncio.gather(dispatcher, return_exceptions=True)
             if peer is not None:
                 await asyncio.to_thread(peer.close)
-            for task in (writer, expiry):
-                if task is not None:
-                    task.cancel()
-            await asyncio.gather(
-                *(t for t in (writer, expiry) if t is not None), return_exceptions=True
-            )
+            if writer is not None:
+                writer.cancel()
+                await asyncio.gather(writer, return_exceptions=True)
             if ws.prepared:
                 await _close_socket(ws)
-            self._connections.pop(ws, None)
+            self._connections.discard(ws)
         return ws
 
     async def _dispatch(
@@ -346,19 +345,10 @@ class WebSocketTransport:
         finally:
             await _close_socket(ws, code=1013 if outbox.overflowed else 1000)
 
-    async def _expire(self, ws: web.WebSocketResponse, session: str) -> None:
-        await asyncio.sleep(self.auth.remaining(session))
-        await _close_socket(ws, code=1008, message=b"Browser session expired")
-
-    async def revoke(self, session: str) -> None:
-        self.auth.revoke(session)
-        await asyncio.gather(
-            *(
-                _close_socket(ws, code=1008, message=b"Browser session revoked")
-                for ws, owner in tuple(self._connections.items())
-                if owner == session and ws.prepared
-            )
-        )
+    async def _keep(self, session: str) -> None:
+        while True:
+            self.auth.renew(session)
+            await asyncio.sleep(self.auth.SESSION_TTL / 4)
 
     async def shutdown(self, _app: web.Application) -> None:
         self._closing = True

@@ -104,7 +104,17 @@ export interface ClientRuntime extends RpcTransport {
   stopService?(): Promise<void>;
   pickDirectory(): Promise<string | null>;
   pickFile(threadId?: string): Promise<string | null>;
-  pickContextFiles(threadId?: string): Promise<string[]>;
+  /** `onUpload` hears the names of files that take time to get here. */
+  pickContextFiles(
+    threadId?: string,
+    onUpload?: (names: string[]) => void,
+  ): Promise<string[]>;
+  /** Copy the browser's files into the Session's workspace. */
+  uploadFiles?(threadId: string, files: File[]): Promise<string[]>;
+  /** Delete the copy of a file that its message will not carry after all. */
+  discardUpload?(threadId: string, path: string): Promise<void>;
+  /** Files dragged onto the native window: null while they hover over it. */
+  onFileDrag?(listener: (paths: string[] | null) => void): Promise<() => void>;
   downloadFile?(threadId: string, path: string): Promise<void>;
   exportDiagnostics(diagnostics: DiagnosticsSnapshot): Promise<string | null>;
   /** Open a local file in the platform's default application. */

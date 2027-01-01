@@ -26,7 +26,7 @@ from core.harness.permissions import is_sensitive_path
 _MAX_MATCHES = 200
 _MAX_CONTEXT_LINES = 50
 _MAX_CONTENT_LINES = 1_000
-_SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
+SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
 _MODES = ("content", "files_with_matches", "count")
 
 # The pure-Python fallback ignores .gitignore; an unbounded scan of a big
@@ -406,7 +406,7 @@ class GrepTool(Tool):
 
     def _walk(self, root: Path, include: str | None):
         for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
             for name in filenames:
                 if include and not Path(name).match(include):
                     continue
@@ -579,7 +579,7 @@ class GlobTool(Tool):
             # workspace's own ancestors, so a workspace rooted under a
             # directory named e.g. "build" or "venv" skipped every file.
             rel = os.path.relpath(p, base)
-            if any(part in _SKIP_DIRS for part in Path(rel).parts):
+            if any(part in SKIP_DIRS for part in Path(rel).parts):
                 continue
             if self._protect and is_sensitive_path(str(p)):
                 continue

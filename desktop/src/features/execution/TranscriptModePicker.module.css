@@ -1,28 +1,39 @@
+/* A row of the Session menu: what it sets, and the setting. */
 .picker {
-  display: inline-flex;
-  min-width: 0;
-  height: 30px;
+  display: flex;
+  min-height: 32px;
   align-items: center;
-  gap: 5px;
+  gap: 9px;
   padding: 0 9px;
   border-radius: var(--radius-xs);
-  color: var(--text-tertiary);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
 }
 
 .picker:hover,
 .picker:focus-within {
   background: var(--surface-hover);
+}
+
+.picker > svg {
+  flex: 0 0 auto;
   color: var(--text-secondary);
+}
+
+.picker > span {
+  flex: 1;
+  white-space: nowrap;
 }
 
 .picker select {
   field-sizing: content;
-  max-width: 76px;
-  padding: 0;
+  max-width: 90px;
+  padding: 0 16px 0 8px;
   border: 0;
   outline: 0;
-  background: transparent;
-  color: inherit;
+  background-color: transparent;
+  background-position: right center;
+  color: var(--text-tertiary);
   font: var(--text-xs) var(--font-ui);
   text-transform: capitalize;
 }

@@ -242,25 +242,27 @@ catalog should be resolved from a directory other than the current one. A Skill
 can guide an Agent Turn, but it cannot grant permissions or bypass trust,
 approvals, or tool policy.
 
-### Local Plugin management
+### Plugin management
 
-Local Plugins contribute Skills to the same catalog. A valid Agent Plugins
-1.0 `mcp.json` may additionally contribute session-scoped MCP servers;
-registration and listing remain inert. Standalone project and user Skills
+Plugins contribute Skills to the same catalog, and may contribute
+session-scoped MCP servers; installing and listing start no process. Standalone project and user Skills
 continue to work without a Plugin and retain precedence over same-named Plugin
 Skills:
 
 | Action | Command |
 |---|---|
 | List plugins | `deepcode plugin list` |
-| Register a plugin | `deepcode plugin add ./my-plugin` |
+| Search the Claude Code and Codex catalogs | `deepcode plugin search WORDS` |
+| Install from GitHub or a catalog | `deepcode plugin install owner/repo --yes`, `deepcode plugin install codex:linear --yes` |
+| Get the newest version | `deepcode plugin update PLUGIN_ID --yes` |
+| Use a folder of your own | `deepcode plugin add ./my-plugin` |
 | Disable | `deepcode plugin disable PLUGIN_ID` |
 | Enable | `deepcode plugin enable PLUGIN_ID` |
-| Remove registration without confirmation | `deepcode plugin remove PLUGIN_ID --yes` |
+| Remove without confirmation | `deepcode plugin remove PLUGIN_ID --yes` |
 
-Adding and removing only changes the user registry; source files stay in their
-original directory. See [Local Plugins](LOCAL_PLUGINS.md) for the manifest and
-security contract.
+Removing an installed Plugin deletes DeepCode's copy. A folder of your own stays
+where it is. See [Plugins](LOCAL_PLUGINS.md) for the formats and the security
+contract.
 
 ### Generic MCP clients
 
@@ -528,21 +530,24 @@ DeepCode 将新 Skill 写入标准 Agent Skills 目录，并把旧目录作为�
 `--workspace <路径>` 放在 Skill 子命令之前。Skill 可以指导 Agent，但不能授予
 权限，也不能绕过 trust、审批或工具策略。
 
-### 本地 Plugin 管理
+### Plugin 管理
 
-本地 Plugin 通过同一份 Skill 目录贡献能力。符合 Agent Plugins 1.0 的
-`mcp.json` 还可以贡献会话级 MCP server；注册和查看 Plugin 时不会启动进程：
+Plugin 通过同一份 Skill 目录贡献能力，还可以贡献会话级 MCP server；安装和查看
+Plugin 时不会启动进程：
 
 | 操作 | 命令 |
 |---|---|
 | 列出插件 | `deepcode plugin list` |
-| 注册插件 | `deepcode plugin add ./my-plugin` |
+| 搜索 Claude Code 和 Codex 的目录 | `deepcode plugin search 关键词` |
+| 从 GitHub 或目录安装 | `deepcode plugin install owner/repo --yes`、`deepcode plugin install codex:linear --yes` |
+| 更新到最新版本 | `deepcode plugin update PLUGIN_ID --yes` |
+| 使用自己的文件夹 | `deepcode plugin add ./my-plugin` |
 | 停用 | `deepcode plugin disable PLUGIN_ID` |
 | 启用 | `deepcode plugin enable PLUGIN_ID` |
-| 跳过确认并取消注册 | `deepcode plugin remove PLUGIN_ID --yes` |
+| 跳过确认并移除 | `deepcode plugin remove PLUGIN_ID --yes` |
 
-添加和移除只会修改用户注册表，不会复制或删除源文件。Manifest 与安全边界见
-[Local Plugins](LOCAL_PLUGINS.md)。
+移除已安装的 Plugin 会删掉 DeepCode 下载的那份；你自己的文件夹不会动。格式与安全
+边界见 [Plugins](LOCAL_PLUGINS.md)。
 
 ### 通用 MCP client
 

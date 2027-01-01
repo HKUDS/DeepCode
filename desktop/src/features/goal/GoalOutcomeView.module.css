@@ -37,22 +37,34 @@
   font: var(--text-2xs) var(--font-ui);
 }
 
-.related {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
+.related summary {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  font: var(--text-2xs) var(--font-ui);
+  list-style: none;
 }
 
-.related > span {
-  color: var(--text-tertiary);
-  font: var(--text-2xs) var(--font-ui);
+.related summary::-webkit-details-marker {
+  display: none;
+}
+
+.related summary:hover {
+  color: var(--text-primary);
+}
+
+.related[open] summary svg {
+  transform: rotate(90deg);
 }
 
 .related ul {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
-  margin: 0;
+  margin: 4px 0 0;
   padding: 0;
   list-style: none;
 }

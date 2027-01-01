@@ -9,7 +9,6 @@
   place-items: center;
   padding: 28px;
   background: var(--scrim);
-  backdrop-filter: blur(8px);
 }
 
 .dialog {
@@ -95,29 +94,23 @@
 }
 
 .dialog footer .confirm {
-  border-color: var(--signal);
-  background: var(--signal);
-  color: var(--text-on-accent);
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+  color: var(--text-inverse);
 }
 
 .dialog footer .confirm:hover {
-  border-color: var(--signal-strong);
-  background: var(--signal-strong);
-  color: var(--text-on-accent);
+  color: var(--text-inverse);
+  opacity: 0.88;
 }
 
 .dialog footer .confirm[data-tone="danger"] {
   border-color: var(--danger);
   background: var(--danger);
+  color: var(--text-on-accent);
 }
 
 .dialog footer .confirm[data-tone="danger"]:hover {
   border-color: color-mix(in srgb, var(--danger) 85%, black);
   background: color-mix(in srgb, var(--danger) 85%, black);
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .backdrop {
-    backdrop-filter: none;
-  }
 }
