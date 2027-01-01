@@ -1,23 +1,25 @@
 import {
   AlertTriangle,
   BookOpen,
-  CheckCircle2,
+  Check,
   ChevronDown,
   ChevronRight,
   Clock3,
-  Cpu,
   FilePenLine,
   FlaskConical,
   ListTree,
   ListChecks,
   PackageOpen,
+  Paperclip,
   RotateCcw,
   ScrollText,
   Search,
   Sparkles,
   Target,
   TerminalSquare,
+  Undo2,
   Wrench,
+  X,
 } from "lucide-react";
 import type { TFunction } from "i18next";
 import { Fragment, type ReactNode, useEffect, useId, useState } from "react";
@@ -28,19 +30,28 @@ import type {
   ApprovalDecision,
   GoalOutcome,
   Item,
+  Thread,
   Turn,
 } from "../../generated/app-server";
+import { fileName, splitContextFiles } from "../execution/contextFiles";
+import { serviceText } from "../../app/serviceText";
+import { sessionTitle } from "../../app/sessionTitle";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
+import { CopyButton } from "../../components/CopyButton";
 import { ApprovalCard } from "../execution/ApprovalCard";
 import { effortLabel } from "../execution/effortLabel";
 import { GoalOutcomeView } from "../goal/GoalOutcomeView";
 import {
   activityLabel,
+  agentStopText,
   approvalCategoryLabel,
   approvalOutcome,
   isWarning,
   itemStatusText,
+  itemSummary,
   presentItem,
+  wasStopped,
+  workflowStageText,
 } from "../execution/itemPresentation";
 import {
   formatTurnDuration,
@@ -55,7 +66,7 @@ import {
 } from "./conversationModel";
 import { MarkdownContent } from "./MarkdownContent";
 import { ReasoningBlock } from "./ReasoningBlock";
-import { readableCommand, useSessionFolder } from "./sessionFolder";
+import { pathInFolder, readableCommand, useSessionFolder } from "./sessionFolder";
 import type { TranscriptMode } from "./transcriptMode";
 import styles from "./ThreadConversation.module.css";
 
@@ -68,15 +79,33 @@ interface TurnBlockProps {
   following: boolean;
   /** The Goal outcome this Turn decided, if it decided one. */
   goalOutcome: GoalOutcome | null;
+  /** A Paper2Code run is retried from its own box, not from the Turn. */
+  paper?: boolean;
   busy: boolean;
+  /** Whether a Turn could start in this Session now. */
+  canRetry: boolean;
+  /** Why nothing can be taken back now, or null. */
+  noRewind: string | null;
+  /** The Session this queued Turn stands behind, if one is known. */
+  heldBy: Thread | null;
+  onOpenThread(threadId: string): void;
   onSelectItem(itemId: string): void;
   onOpenInspector(tab?: DesktopInspectorTab): void;
   onRespondToApproval(approvalId: string, decision: ApprovalDecision): void;
   onRetryTurn(turnId: string): void;
+  onOpenModelSettings(): void;
   onCancelQueuedTurn(turnId: string): void;
+  /** Go back to before this Turn's message. */
+  onRewind(turnId: string): void;
 }
 
 const activeTurnStatuses = new Set(["queued", "running", "waiting_approval"]);
+/** The Turn did not end itself, and nobody stopped it: DeepCode went away. */
+const serviceStops = new Set([
+  "application_restarted",
+  "worker_crashed",
+  "application_closed",
+]);
 const summaryVisibleItemKinds = new Set<Item["kind"]>([
   "file_change",
   "diff",
@@ -171,7 +200,7 @@ function useElapsedNow(active: boolean): number {
 function runLabel(group: ConversationTurn, now: number, t: TFunction): string {
   const status = group.turn?.status;
   const duration = turnDurationSeconds(group.turn, now);
-  const formatted = duration === null ? null : formatTurnDuration(duration);
+  const formatted = duration ? formatTurnDuration(duration) : null;
   const options = { duration: formatted };
   switch (status) {
     case "queued":
@@ -215,6 +244,7 @@ function ActivityItem({
   onOpenInspector,
   onRespondToApproval,
   transcriptMode,
+  following,
 }: {
   item: Item;
   approval: Approval | undefined;
@@ -224,48 +254,49 @@ function ActivityItem({
   onOpenInspector(tab?: DesktopInspectorTab): void;
   onRespondToApproval(approvalId: string, decision: ApprovalDecision): void;
   transcriptMode: TranscriptMode;
+  following: boolean;
 }) {
   const { t } = useTranslation();
   const folder = useSessionFolder();
   if (item.kind === "reasoning_summary") {
-    return <ReasoningBlock item={item} mode={transcriptMode} />;
+    return (
+      <ReasoningBlock item={item} mode={transcriptMode} following={following} />
+    );
   }
   if (item.kind === "approval_request" && approval) {
-    const pending = approval.status === "pending";
+    if (approval.status === "pending") {
+      return (
+        <ApprovalCard
+          approval={approval}
+          busy={busy}
+          onRespond={onRespondToApproval}
+        />
+      );
+    }
+    const allowed = approval.status.startsWith("approved");
     return (
-      <section
-        className={styles.runApproval}
-        data-pending={pending}
-        data-status={approval.status}
-      >
-        <div className={styles.runApprovalHeading}>
-          {pending ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}
-          <span>
-            <strong>
-              {pending
-                ? t("approval.label", "Approval required")
-                : approvalOutcome(approval.status, t)}
-            </strong>
-            <small>{approvalCategoryLabel(approval.category, t)}</small>
-          </span>
-        </div>
-        {pending ? (
-          <ApprovalCard
-            approval={approval}
-            busy={busy}
-            onRespond={onRespondToApproval}
-          />
-        ) : null}
-      </section>
+      <div className={styles.runApproval} data-allowed={allowed}>
+        {allowed ? <Check size={14} /> : <X size={14} />}
+        <strong>{approvalOutcome(approval.status, t)}</strong>
+        <small>{approvalCategoryLabel(approval.category, t)}</small>
+      </div>
     );
   }
 
   const presentation = presentItem(item, t);
   const activity = itemActivity(item);
   const warning = isWarning(item);
+  const stopped = wasStopped(item);
+  if (item.kind === "error" && !warning) {
+    return (
+      <p className={styles.runError}>
+        {serviceText(presentation.body ?? item.summary)}
+      </p>
+    );
+  }
   const body = presentation.body;
   const hasBody = Boolean(body && body.trim() && body.trim() !== item.summary.trim());
-  const subject = readableCommand(stepSubject(item, t), folder);
+  const subject = pathInFolder(readableCommand(stepSubject(item, t), folder), folder);
   const label = stepLabel(item, t);
   // Commands and paths read as code; a search or a tool's name as words.
   const literal =
@@ -286,7 +317,7 @@ function ActivityItem({
       </span>
       {warning ? null : (
         <span className={styles.runStepStatus}>
-          {itemStatusText(item.status, t)}
+          {stopped ? t("turn.run.stopped", "Run stopped") : itemStatusText(item.status, t)}
         </span>
       )}
       {hasBody ? <ChevronRight className={styles.runStepChevron} size={14} /> : null}
@@ -298,7 +329,7 @@ function ActivityItem({
       <div
         className={styles.runStep}
         data-active={active}
-        data-status={item.status}
+        data-status={stopped ? "stopped" : item.status}
         data-warning={warning || undefined}
       >
         {heading}
@@ -311,7 +342,7 @@ function ActivityItem({
     <details
       className={styles.runStep}
       data-active={active}
-      data-status={item.status}
+      data-status={stopped ? "stopped" : item.status}
       data-warning={warning || undefined}
       open={
         item.status === "in_progress" ||
@@ -380,11 +411,23 @@ function RunStatus({ group }: { group: ConversationTurn }) {
   const now = useElapsedNow(active);
   const { t } = useTranslation();
   if (!shouldShowRunStatus(group, now)) return null;
+  const profile = group.turn?.executionProfile;
 
   return (
     <div className={styles.runStatus} data-status={group.turn?.status}>
-      <Clock3 size={14} aria-hidden="true" />
       <span>{runLabel(group, now, t)}</span>
+      {profile ? (
+        <small title={`${profile.connectionId} / ${profile.modelId}`}>
+          {profile.modelId}
+          {profile.reasoningEffort ? (
+            <span>
+              {t("turn.thinking", "Thinking {{effort}}", {
+                effort: effortLabel(profile.reasoningEffort, t),
+              })}
+            </span>
+          ) : null}
+        </small>
+      ) : null}
     </div>
   );
 }
@@ -402,24 +445,9 @@ const tallyLabels: Record<WorkTally, [key: string, fallback: string]> = {
  * any other failure keeps the service's message.
  */
 function turnErrorText(turn: Turn, t: TFunction): string | null {
-  if (turn.errorCode !== "AGENT_TURN_FAILED") return turn.errorMessage;
-  switch (turn.stopReason) {
-    case "error":
-      return t("turn.failed.error", "The agent stopped because of an error.");
-    case "empty_final_response":
-      return t("turn.failed.empty", "The model returned an empty answer.");
-    case "busy":
-      return t("turn.failed.busy", "The Session was busy with another Turn.");
-    case "invalid_skill":
-      return t("turn.failed.invalidSkill", "A selected skill could not be loaded.");
-    case "no_progress":
-      return t(
-        "turn.failed.noProgress",
-        "The agent stopped: its recent tool calls kept bringing nothing new.",
-      );
-    default:
-      return turn.errorMessage;
-  }
+  const stopped =
+    turn.errorCode === "AGENT_TURN_FAILED" ? agentStopText(turn.stopReason, t) : null;
+  return stopped ?? (turn.errorMessage && serviceText(turn.errorMessage));
 }
 
 /** How a skill came into a Turn, in words; its revision hash is not for people. */
@@ -446,11 +474,22 @@ function stepSubject(item: Item, t: TFunction): string {
   if (item.kind === "reasoning_summary") {
     return t("thread.reasoning.thinking", "Thinking");
   }
-  const subject = itemActivity(item)?.subject;
-  if (subject) return subject;
+  if (item.kind === "workflow_stage") {
+    return workflowStageText(item.payload.stage, t) ?? item.summary;
+  }
+  const activity = itemActivity(item);
+  if (activity?.subject) return activity.subject;
+  // Read back from a Session file by an earlier version: its summary is what
+  // the tool printed, not what it did.
+  if (!activity && item.payload.projectedFromSession && typeof item.payload.name === "string") {
+    return item.payload.name;
+  }
   // A step with nothing more to say is summarised by its tool's raw name.
-  const named = item.summary && item.summary !== item.payload.name;
-  return named ? item.summary : stepLabel(item, t);
+  const named =
+    item.summary &&
+    item.summary !== item.payload.name &&
+    !item.payload.interactionId;
+  return named ? itemSummary(item) : stepLabel(item, t);
 }
 
 /** What kind of step this is, in words. */
@@ -563,7 +602,6 @@ function WorkGroup({
           disclosure.toggle();
         }}
       >
-        <Wrench size={14} aria-hidden="true" />
         <span>
           <strong>{title}</strong>
           <small className={styles.workTallies}>
@@ -584,7 +622,7 @@ function WorkGroup({
             ) : null}
           </small>
         </span>
-        <ChevronDown size={14} aria-hidden="true" />
+        <ChevronRight size={14} aria-hidden="true" />
       </summary>
       {disclosure.open ? (
         <div className={styles.workGroupItems}>
@@ -613,6 +651,8 @@ function AssistantMessage({ item }: { item: Item }) {
   const presentation = presentItem(item, t);
   const phase =
     item.payload.phase === "commentary" ? "commentary" : "final_answer";
+  const text = presentation.body ?? item.summary;
+  const streaming = item.status === "in_progress";
   return (
     <article
       className={styles.assistantMessage}
@@ -626,16 +666,25 @@ function AssistantMessage({ item }: { item: Item }) {
       </span>
       <div
         className={styles.messageBody}
-        aria-live={item.status === "in_progress" ? "polite" : undefined}
+        aria-live={streaming ? "polite" : undefined}
       >
-        <MarkdownContent>{presentation.body ?? item.summary}</MarkdownContent>
-        {item.status === "in_progress" ? (
+        <MarkdownContent>{text}</MarkdownContent>
+        {streaming ? (
           <span
             className={styles.streamingCursor}
             aria-label={t("turn.responding", "Agent is responding")}
           />
         ) : null}
       </div>
+      {phase === "final_answer" && !streaming ? (
+        <div className={styles.copyMessage}>
+          <CopyButton
+            text={text}
+            label={t("turn.copyAnswer", "Copy answer")}
+            iconOnly
+          />
+        </div>
+      ) : null}
     </article>
   );
 }
@@ -651,51 +700,80 @@ export function TurnBlock({
   approvalsByItem,
   selectedItemId,
   busy,
+  canRetry,
+  noRewind,
+  heldBy,
+  onOpenThread,
   onSelectItem,
   onOpenInspector,
   onRespondToApproval,
   onRetryTurn,
+  onOpenModelSettings,
   onCancelQueuedTurn,
+  onRewind,
   transcriptMode,
   following,
   goalOutcome,
+  paper = false,
 }: TurnBlockProps) {
   const { t } = useTranslation();
   const queued = group.turn?.status === "queued";
   const turnId = group.turn?.id ?? null;
+  const messageView = (item: Item) => {
+    const { prompt, paths } = splitContextFiles(
+      presentItem(item, t).body ?? item.summary,
+    );
+    return {
+      id: item.id,
+      // A Paper2Code run is asked for by its source alone. Older ones carry the
+      // name of the uploaded copy.
+      text: item.payload.workflowRunId
+        ? prompt.replace(/^Run Paper2Code from \w+: (deepcode-upload-[0-9a-f]{24}-)?/, "")
+        : prompt,
+      files: paths,
+      skills: itemSkills(item),
+      goalPrompt: goalPrompt(item),
+    };
+  };
   const userMessages = group.userMessages.length
-    ? group.userMessages.map((item) => ({
-        id: item.id,
-        text: presentItem(item, t).body ?? item.summary,
-        skills: itemSkills(item),
-        goalPrompt: goalPrompt(item),
-      }))
-    : group.turn?.prompt
+    ? group.userMessages.map(messageView)
+    : // A Turn read back from the Session file has its message, if it had one.
+      group.turn?.prompt && group.turn.stopReason !== "session_projection"
       ? [
           {
             id: `${group.id}-prompt`,
-            text: group.turn.prompt,
+            text: splitContextFiles(group.turn.prompt).prompt,
+            files: splitContextFiles(group.turn.prompt).paths,
             skills: [],
             goalPrompt: null,
           },
         ]
       : [];
   const orderedItems = timelineItems(group);
-  const lastExecutionItem =
-    [...orderedItems]
-      .reverse()
-      .find((item) => item.kind !== "assistant_message") ?? null;
+  const lastChange = [...orderedItems]
+    .reverse()
+    .find(
+      (item) =>
+        (item.kind === "file_change" || item.kind === "diff") &&
+        item.status !== "failed" &&
+        item.status !== "declined",
+    );
+  const explained = orderedItems.some(
+    (item) => item.kind === "error" && !isWarning(item),
+  );
   const failed =
     group.turn?.status === "failed" ||
     group.turn?.status === "interrupted" ||
     group.completion?.status === "failed";
   const errorMessage =
-    group.completion?.payload.stopReason === "application_restarted"
+    serviceStops.has(
+      String(group.completion?.payload.stopReason ?? group.turn?.stopReason),
+    )
       ? t(
           "turn.restarted",
           "The previous process stopped. Retry from the same prompt.",
         )
-      : group.turn
+      : group.turn && !(explained && group.turn.stopReason === "error")
         ? turnErrorText(group.turn, t)
         : null;
 
@@ -712,6 +790,7 @@ export function TurnBlock({
       onOpenInspector={onOpenInspector}
       onRespondToApproval={onRespondToApproval}
       transcriptMode={transcriptMode}
+      following={following}
     />
   );
   const renderItem = (item: Item) => {
@@ -725,73 +804,119 @@ export function TurnBlock({
     );
   };
 
-  return (
-    <section className={styles.turnBlock} data-status={group.turn?.status}>
-      {userMessages.map((message) => (
-        <article
-          className={styles.userMessage}
-          data-queued={queued}
-          data-goal-prompt={message.goalPrompt ?? undefined}
-          key={message.id}
-        >
-          {message.goalPrompt ? (
-            <GoalPromptNote
-              kind={message.goalPrompt}
+  const renderMessage = (
+    message: ReturnType<typeof messageView>,
+    index?: number,
+  ) => (
+    <article
+      className={styles.userMessage}
+      data-queued={queued}
+      data-goal-prompt={message.goalPrompt ?? undefined}
+      key={message.id}
+    >
+      {message.goalPrompt ? (
+        <GoalPromptNote
+          kind={message.goalPrompt}
+          text={message.text}
+          transcriptMode={transcriptMode}
+        />
+      ) : (
+        <div className={styles.userLine}>
+          <div className={styles.userBubble}>{message.text}</div>
+          <div className={styles.copyMessage}>
+            <CopyButton
               text={message.text}
-              transcriptMode={transcriptMode}
+              label={t("turn.copyMessage", "Copy message")}
+              iconOnly
             />
-          ) : (
-            <div className={styles.userBubble}>
-              <MarkdownContent>{message.text}</MarkdownContent>
-            </div>
-          )}
-          {message.skills.length ? (
-            <div
-              className={styles.userSkills}
-              aria-label={t("turn.skillsUsed", "Skills used in this turn")}
-            >
-              {message.skills.map((skill) => (
-                <span
-                  key={skill.skillId}
-                  title={skillInvocationText(skill.invocation, t)}
-                >
-                  <Sparkles size={12} />
-                  {skill.name}
-                </span>
-              ))}
-            </div>
-          ) : null}
-          {queued && turnId ? (
-            <div className={styles.queueState}>
-              <Clock3 size={12} />
-              <span>{t("turn.run.queued", "Queued")}</span>
+            {index === 0 && turnId && group.turn?.prompt && !queued && !paper ? (
               <button
                 type="button"
-                onClick={() => onCancelQueuedTurn(turnId)}
-                disabled={busy}
+                aria-label={t("turn.rewind", "Go back to before this message")}
+                title={
+                  noRewind ?? t("turn.rewind", "Go back to before this message")
+                }
+                disabled={busy || noRewind !== null}
+                onClick={() => onRewind(turnId)}
               >
-                {t("turn.cancel", "Cancel")}
+                <Undo2 size={14} />
               </button>
-            </div>
-          ) : null}
-        </article>
-      ))}
-      {group.turn?.executionProfile ? (
-        <div className={styles.executionBadge}>
-          <Cpu size={12} />
-          <span>{group.turn.executionProfile.connectionId}</span>
-          <i aria-hidden="true">/</i>
-          <strong>{group.turn.executionProfile.modelId}</strong>
-          {group.turn.executionProfile.reasoningEffort ? (
-            <small>
-              {t("turn.thinking", "Thinking {{effort}}", {
-                effort: effortLabel(group.turn.executionProfile.reasoningEffort, t),
-              })}
-            </small>
-          ) : null}
+            ) : null}
+          </div>
+        </div>
+      )}
+      {message.files.length ? (
+        <div
+          className={styles.userSkills}
+          aria-label={t("composer.attachments", "Attached context files")}
+        >
+          {message.files.map((path) => (
+            <span key={path} title={path}>
+              <Paperclip size={12} />
+              {fileName(path)}
+            </span>
+          ))}
         </div>
       ) : null}
+      {message.skills.length ? (
+        <div
+          className={styles.userSkills}
+          aria-label={t("turn.skillsUsed", "Skills used in this turn")}
+        >
+          {message.skills.map((skill) => (
+            <span
+              key={skill.skillId}
+              title={skillInvocationText(skill.invocation, t)}
+            >
+              <Sparkles size={12} />
+              {skill.name}
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {queued && turnId ? (
+        <div className={styles.queueState}>
+          <Clock3 size={12} />
+          <span>
+            {!heldBy
+              ? t("turn.queue.next", "Queued · starts when the work ahead is done")
+              : heldBy.status === "waiting"
+                ? t(
+                    "turn.queue.held",
+                    "Queued behind “{{title}}”, which is waiting for you",
+                    { title: sessionTitle(heldBy.title, t) },
+                  )
+                : t(
+                    "turn.queue.behind",
+                    "Queued behind “{{title}}”, starts when it is done",
+                    { title: sessionTitle(heldBy.title, t) },
+                  )}
+          </span>
+          {heldBy ? (
+            <button type="button" onClick={() => onOpenThread(heldBy.id)}>
+              {t("turn.queue.open", "Go to it")}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            data-tone="danger"
+            onClick={() => onCancelQueuedTurn(turnId)}
+            disabled={busy}
+          >
+            {t("turn.cancel", "Cancel")}
+          </button>
+        </div>
+      ) : null}
+    </article>
+  );
+  // What the user adds at the end does not end the work before it.
+  const lastStep = group.timeline
+    .map((entry) => entry.type === "item" && entry.item.kind === "user_message")
+    .lastIndexOf(false);
 
+  return (
+    <section className={styles.turnBlock} data-status={group.turn?.status}>
+      {userMessages.map(renderMessage)}
       <RunStatus group={group} />
 
       <div className={styles.timeline}>
@@ -806,12 +931,15 @@ export function TurnBlock({
                 // A new transcript mode starts the group in that mode's state.
                 key={`${entry.id}:${transcriptMode}`}
                 group={entry}
-                live={live && index === group.timeline.length - 1}
+                live={live && index === lastStep}
                 following={following}
                 transcriptMode={transcriptMode}
                 renderActivity={renderActivity}
               />
             );
+          }
+          if (entry.item.kind === "user_message") {
+            return renderMessage(messageView(entry.item));
           }
           if (entry.item.kind === "assistant_message") {
             if (
@@ -827,23 +955,29 @@ export function TurnBlock({
       </div>
 
       {errorMessage ? <p className={styles.runError}>{errorMessage}</p> : null}
-      {failed || lastExecutionItem ? (
+      {(failed && !paper) || lastChange ? (
         <div className={styles.runActions}>
-          {failed && turnId ? (
+          {failed && turnId && !paper ? (
             <button
               type="button"
               onClick={() => onRetryTurn(turnId)}
-              disabled={busy}
+              disabled={busy || !canRetry}
             >
               <RotateCcw size={14} />
               {t("turn.retry", "Retry")}
             </button>
           ) : null}
-          {lastExecutionItem ? (
+          {/* The model gave no answer: its key, its name or its provider. */}
+          {failed && group.turn?.stopReason === "error" ? (
+            <button type="button" onClick={onOpenModelSettings}>
+              {t("turn.modelSettings", "Model settings")}
+            </button>
+          ) : null}
+          {lastChange ? (
             <button
               type="button"
               onClick={() => {
-                onSelectItem(lastExecutionItem.id);
+                onSelectItem(lastChange.id);
                 onOpenInspector("changes");
               }}
             >
@@ -864,7 +998,9 @@ export function TurnBlock({
             headingId={goalOutcomeHeading}
             // The only runtime outcome a Turn decides is the block after it
             // failed, and its reason is that Turn's error, shown above.
-            showReason={!(goalOutcome.source === "runtime" && errorMessage)}
+            showReason={
+              !(goalOutcome.source === "runtime" && (errorMessage || explained))
+            }
             onSelectEvidence={(itemId) => {
               onSelectItem(itemId);
               onOpenInspector("details");

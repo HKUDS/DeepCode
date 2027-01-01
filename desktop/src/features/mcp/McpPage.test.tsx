@@ -15,6 +15,7 @@ import { McpPage } from "./McpPage";
 const project: Project = {
   id: "project-1",
   canonicalPath: "/workspace/repo",
+  folderExists: true,
   displayName: "repo",
   trustState: "trusted",
   settings: {},
@@ -91,6 +92,18 @@ class McpRuntime {
       };
       return this.inventory as MethodResults[M];
     }
+    if (method === "mcp/keys/set") {
+      const request = params as MethodParams["mcp/keys/set"];
+      this.inventory = {
+        ...this.inventory,
+        servers: this.inventory.servers.map((server) =>
+          server.id === request.name
+            ? { ...server, missingEnvKeys: [], savedKeyNames: Object.keys(request.keys) }
+            : server,
+        ),
+      };
+      return this.inventory as MethodResults[M];
+    }
     if (method === "mcp/tool-changes/accept") {
       const request = params as MethodParams["mcp/tool-changes/accept"];
       this.inventory = {
@@ -120,6 +133,7 @@ class McpRuntime {
         promptCount: 1,
         elapsedSeconds: 0.1,
         error: null,
+        needsLogin: false,
       } as MethodResults[M];
     }
     if (method === "mcp/upsert") {
@@ -150,6 +164,7 @@ class McpRuntime {
             forwardedEnvKeys: [],
             requiredEnvKeys: [],
             missingEnvKeys: [],
+    savedKeyNames: [],
             credentialEnvKeys: ["OPENROUTER_API_KEY"],
             credentialEnv: { OPENROUTER_API_KEY: "provider:openrouter" },
             headerKeys: [],
@@ -203,6 +218,7 @@ function mcpServer(
     forwardedEnvKeys: [],
     requiredEnvKeys: [],
     missingEnvKeys: [],
+    savedKeyNames: [],
     credentialEnvKeys: [],
     credentialEnv: {},
     headerKeys: [],
@@ -225,9 +241,15 @@ function mcpServer(
   };
 }
 
+// jsdom has no layout, so also no scrolling: what was asked to come into view.
+const shown: Element[] = [];
 beforeEach(() => {
   initI18n();
   __setLocaleForTests("en");
+  shown.length = 0;
+  Element.prototype.scrollIntoView = function () {
+    shown.push(this);
+  };
 });
 afterEach(() => {
   cleanup();
@@ -239,11 +261,13 @@ test("adds a credential-bound stdio MCP server through the shared RPC", async ()
   render(
     <McpPage
       runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
       project={project}
     />,
   );
 
   await screen.findByText("No MCP servers configured");
+  fireEvent.click(screen.getByRole("button", { name: "New server" }));
   fireEvent.change(screen.getByLabelText("Name"), {
     target: { value: "openspace" },
   });
@@ -302,6 +326,7 @@ test("shows Plugin MCP servers without exposing native edit actions", async () =
         forwardedEnvKeys: [],
         requiredEnvKeys: [],
         missingEnvKeys: [],
+    savedKeyNames: [],
         credentialEnvKeys: [],
         credentialEnv: {},
         headerKeys: [],
@@ -327,6 +352,7 @@ test("shows Plugin MCP servers without exposing native edit actions", async () =
   render(
     <McpPage
       runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
       project={project}
     />,
   );
@@ -337,11 +363,12 @@ test("shows Plugin MCP servers without exposing native edit actions", async () =
   expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
 });
 
-test("adds a bundled preset disabled, tests it, then enables agent use", async () => {
+test("adds a preset, tests it, then turns it on", async () => {
   const runtime = new McpRuntime();
   render(
     <McpPage
       runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
       project={project}
     />,
   );
@@ -358,26 +385,97 @@ test("adds a bundled preset disabled, tests it, then enables agent use", async (
       enabled: false,
     },
   });
+  // It needs nothing, so it was tried at once and turned on.
   await screen.findByText(
-    "Added Context7 in disabled state. No package was downloaded and no process was started. Test it before enabling.",
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-
-  await screen.findByText(
-    "context7 passed its connection test: 3 tools · 1 resources · 1 prompts. The test connection is now closed.",
+    "context7 works and is on: 3 tools · 1 resources · 1 prompts.",
   );
   expect(runtime.requests).toContainEqual({
     method: "mcp/probe",
     params: { projectId: project.id, name: "context7" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Enable" }));
-  await screen.findByText(
-    "Enabled context7. The agent can now call its tools when a task needs them.",
-  );
   expect(runtime.requests).toContainEqual({
     method: "mcp/set-enabled",
     params: { projectId: project.id, name: "context7", enabled: true },
   });
+  expect(screen.getByRole("switch", { name: "Use context7" })).toHaveProperty(
+    "checked",
+    true,
+  );
+});
+
+test("asks for a missing key, saves it, then tries the server", async () => {
+  const runtime = new McpRuntime();
+  runtime.inventory = {
+    ...runtime.inventory,
+    servers: [
+      mcpServer("search", {
+        enabled: false,
+        requiredEnvKeys: ["SEARCH_KEY"],
+        missingEnvKeys: ["SEARCH_KEY"],
+        configurationState: "missing_credentials",
+      }),
+    ],
+  };
+  render(
+    <McpPage
+      runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
+      project={project}
+    />,
+  );
+
+  const field = await screen.findByLabelText("SEARCH_KEY");
+  expect(field).toHaveProperty("type", "password");
+  const save = screen.getByRole("button", { name: "Save and test" });
+  expect(save).toHaveProperty("disabled", true);
+  fireEvent.change(field, { target: { value: " a-key " } });
+  fireEvent.click(save);
+
+  await screen.findByText("search works and is on: 3 tools · 1 resources · 1 prompts.");
+  expect(runtime.requests).toContainEqual({
+    method: "mcp/keys/set",
+    params: { projectId: project.id, name: "search", keys: { SEARCH_KEY: "a-key" } },
+  });
+  // Gone from the page, and its name is all that is shown of it.
+  expect(screen.queryByLabelText("SEARCH_KEY")).toBeNull();
+  expect(screen.getByRole("button", { name: "Forget SEARCH_KEY" })).toBeTruthy();
+});
+
+test("brings the answer to Save and to Add into view", async () => {
+  const runtime = new McpRuntime();
+  const answer = runtime.request.bind(runtime);
+  vi.spyOn(runtime, "request").mockImplementation(async (method, params) => {
+    if (method === "mcp/upsert") throw new Error("That name cannot be used");
+    const result = await answer(method, params);
+    if (method === "mcp/preset/add")
+      runtime.inventory.servers[0].missingEnvKeys = ["CONTEXT7_KEY"];
+    return result;
+  });
+  render(
+    <McpPage
+      runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
+      project={project}
+    />,
+  );
+
+  await screen.findByText("No MCP servers configured");
+  fireEvent.click(screen.getByRole("button", { name: "New server" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "bad name" } });
+  fireEvent.change(screen.getByLabelText("Command"), { target: { value: "npx" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add custom server" }));
+  const refusal = await screen.findByText("That name cannot be used");
+  // Beside the button that was pressed, not above the whole form.
+  expect(
+    screen.getByText("More options").compareDocumentPosition(refusal) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await waitFor(() => expect(shown.at(-1)?.contains(refusal)).toBe(true));
+
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add server" }));
+  const key = await screen.findByLabelText("CONTEXT7_KEY");
+  await waitFor(() => expect(shown.at(-1)).toBe(key.closest("article")));
 });
 
 const lookupChange = {
@@ -437,7 +535,7 @@ test("shows what a server changed until the user confirms", async () => {
     ],
   };
   render(
-    <McpPage runtime={runtime as unknown as ClientRuntime} project={project} />,
+    <McpPage onDirtyChange={vi.fn()} runtime={runtime as unknown as ClientRuntime} project={project} />,
   );
 
   const list = await screen.findByRole("group", {
@@ -499,7 +597,7 @@ test("says so when the server said something else before the user confirmed", as
     ],
   };
   render(
-    <McpPage runtime={runtime as unknown as ClientRuntime} project={project} />,
+    <McpPage onDirtyChange={vi.fn()} runtime={runtime as unknown as ClientRuntime} project={project} />,
   );
   const confirm = await screen.findByRole("button", {
     name: "I have read the changes to docs",
@@ -524,7 +622,7 @@ test("says so when the server said something else before the user confirmed", as
     ),
   ).toBeTruthy();
   expect(screen.queryByText(/is compared with what it says now/)).toBeNull();
-  expect((await screen.findByRole("group")).textContent).toContain(
+  expect((await screen.findByRole("group", { name: /says differently/ })).textContent).toContain(
     "Then delete it.",
   );
 });
@@ -544,7 +642,7 @@ test("does not offer to confirm changes it could not show in full", async () => 
     ],
   };
   render(
-    <McpPage runtime={runtime as unknown as ClientRuntime} project={project} />,
+    <McpPage onDirtyChange={vi.fn()} runtime={runtime as unknown as ClientRuntime} project={project} />,
   );
 
   // A project's server is found from its workspace.
@@ -578,6 +676,7 @@ test.each([
   render(
     <McpPage
       runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
       project={{ ...project, canonicalPath: path }}
     />,
   );
@@ -600,6 +699,7 @@ test("clears a saved working directory and tool allow-list", async () => {
   render(
     <McpPage
       runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
       project={project}
     />,
   );
@@ -622,7 +722,7 @@ test("clears a saved working directory and tool allow-list", async () => {
         ?.params,
     ).toMatchObject({
       name: "files",
-      server: { type: "stdio", cwd: null, enabledTools: null },
+      server: { cwd: null, enabledTools: null },
     }),
   );
 });
@@ -644,6 +744,7 @@ test("removes a header or URL parameter mapping from a saved server", async () =
   render(
     <McpPage
       runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
       project={project}
     />,
   );
@@ -688,6 +789,7 @@ test("removes a credential binding from a saved server", async () => {
   render(
     <McpPage
       runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
       project={project}
     />,
   );
@@ -709,4 +811,145 @@ test("removes a credential binding from a saved server", async () => {
       API_KEY: { credentialRef: "provider:openrouter" },
     });
   });
+});
+
+test("does not save a new server over one with the same name", async () => {
+  const runtime = new McpRuntime();
+  runtime.inventory = { ...runtime.inventory, servers: [mcpServer("locked")] };
+  render(
+    <McpPage
+      runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
+      project={project}
+    />,
+  );
+
+  await screen.findByRole("heading", { name: "locked" });
+  fireEvent.click(screen.getByRole("button", { name: "New server" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: " locked " } });
+  fireEvent.change(screen.getByLabelText("Command"), { target: { value: "other" } });
+  expect(screen.getByRole("heading", { name: "Connect an MCP server" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Add custom server" }));
+
+  expect(screen.getByRole("alert").textContent).toContain("already used");
+  expect(runtime.requests.some(({ method }) => method === "mcp/upsert")).toBe(false);
+});
+
+test("sends only what was changed of a server that is edited", async () => {
+  const runtime = new McpRuntime();
+  runtime.inventory = {
+    ...runtime.inventory,
+    servers: [mcpServer("locked", { args: ["--token", "••••••"] })],
+  };
+  render(
+    <McpPage
+      runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
+      project={project}
+    />,
+  );
+
+  await screen.findByRole("heading", { name: "locked" });
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByLabelText("Name")).toHaveProperty("disabled", true);
+  expect(screen.getByLabelText("Scope")).toHaveProperty("disabled", true);
+  expect(screen.getByText(/name and scope cannot be changed here/)).toBeTruthy();
+  expect(screen.getByText(/shown as •••••• is saved already/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Command"), { target: { value: "uvx" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+  await waitFor(() =>
+    expect(
+      runtime.requests.find(({ method }) => method === "mcp/upsert")?.params,
+    ).toEqual({
+      projectId: project.id,
+      name: "locked",
+      scope: "user",
+      server: { command: "uvx" },
+    }),
+  );
+});
+
+test("saves a server anew when its entry could not be read", async () => {
+  const runtime = new McpRuntime();
+  runtime.inventory = {
+    ...runtime.inventory,
+    servers: [
+      mcpServer("broken", {
+        configurationState: "invalid",
+        startupTimeoutSeconds: 0,
+        toolTimeoutSeconds: 0,
+      }),
+    ],
+  };
+  render(
+    <McpPage
+      runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
+      project={project}
+    />,
+  );
+
+  await screen.findByRole("heading", { name: "broken" });
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() =>
+    expect(
+      runtime.requests.find(({ method }) => method === "mcp/upsert")?.params,
+    ).toMatchObject({
+      server: { command: "npx", startupTimeoutSeconds: 10, toolTimeoutSeconds: 60 },
+    }),
+  );
+});
+
+test("names the field that keeps a server from being saved", async () => {
+  const runtime = new McpRuntime();
+  render(
+    <McpPage
+      runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
+      project={project}
+    />,
+  );
+
+  await screen.findByText("No MCP servers configured");
+  fireEvent.click(screen.getByRole("button", { name: "New server" }));
+  const put = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const refusal = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Add custom server" }));
+    return screen.getByRole("alert").textContent;
+  };
+  put("Name", "tools");
+  expect(refusal()).toBe("Enter the command that starts the server.");
+  put("Command", "npx");
+  put("Credential bindings", "GOOD=openrouter\nAPI_KEY");
+  expect(refusal()).toBe(
+    "Credential bindings: write each line as NAME=value. This one is not: API_KEY",
+  );
+  put("Credential bindings", "");
+  put("Startup timeout (seconds)", "0");
+  expect(refusal()).toBe("Startup timeout (seconds): enter a number from 1 to 300.");
+  expect(runtime.requests.some(({ method }) => method === "mcp/upsert")).toBe(false);
+});
+
+test("asks before a half-filled form is left", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const onDirtyChange = vi.fn();
+  render(
+    <McpPage
+      runtime={new McpRuntime() as unknown as ClientRuntime}
+      onDirtyChange={onDirtyChange}
+      project={project}
+    />,
+  );
+
+  await screen.findByText("No MCP servers configured");
+  fireEvent.click(screen.getByRole("button", { name: "New server" }));
+  expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "tools" } });
+  expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+  fireEvent.click(screen.getByRole("button", { name: "MCP Servers" }));
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  expect(screen.getByLabelText("Name")).toHaveProperty("value", "tools");
 });

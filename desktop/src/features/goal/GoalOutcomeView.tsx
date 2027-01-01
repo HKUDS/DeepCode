@@ -5,7 +5,7 @@ import type { GoalOutcome } from "../../generated/app-server";
 import { MarkdownContent } from "../thread/MarkdownContent";
 import { readableCommand, useSessionFolder } from "../thread/sessionFolder";
 import styles from "./GoalOutcomeView.module.css";
-import { formatOutcomeTime, outcomeDecider } from "./goalPresentation";
+import { formatOutcomeTime, outcomeDecider, outcomeReason } from "./goalPresentation";
 
 /**
  * How a Goal ended: who decided it and why, and the work behind it. The
@@ -26,6 +26,13 @@ export function GoalOutcomeView({
   const { t } = useTranslation();
   const folder = useSessionFolder();
   const complete = outcome.status === "complete";
+  // A file read, changed and read again is one line: its last step.
+  const activity = new Map(
+    outcome.evidenceRefs.map((evidence) => [
+      readableCommand(evidence.summary, folder),
+      evidence.itemId,
+    ]),
+  );
   return (
     <div className={styles.outcome} data-status={outcome.status}>
       <header>
@@ -37,30 +44,35 @@ export function GoalOutcomeView({
         <strong id={headingId}>
           {complete
             ? t("goal.reached.complete", "Goal complete")
-            : t("goal.reached.blocked", "Goal blocked")}
+            : outcome.source === "runtime"
+              ? t("goal.reached.stopped", "Goal stopped")
+              : t("goal.reached.blocked", "Goal blocked")}
         </strong>
         <small>
           {outcomeDecider(outcome.source, t)} · {formatOutcomeTime(outcome.decidedAt)}
         </small>
       </header>
-      {showReason ? <MarkdownContent compact>{outcome.reason}</MarkdownContent> : null}
-      {outcome.evidenceRefs.length ? (
-        <div className={styles.related}>
-          <span>{t("goal.relatedActivity", "Related activity")}</span>
+      {showReason ? (
+        <MarkdownContent compact>{outcomeReason(outcome, t)}</MarkdownContent>
+      ) : null}
+      {activity.size ? (
+        <details className={styles.related}>
+          <summary>
+            <ChevronRight size={13} aria-hidden="true" />
+            {t("goal.relatedActivity", "Related activity")}
+            <small>{activity.size}</small>
+          </summary>
           <ul>
-            {outcome.evidenceRefs.map((evidence) => (
-              <li key={evidence.itemId}>
-                <button
-                  type="button"
-                  onClick={() => onSelectEvidence(evidence.itemId)}
-                >
-                  <span>{readableCommand(evidence.summary, folder)}</span>
+            {[...activity].map(([label, itemId]) => (
+              <li key={itemId}>
+                <button type="button" onClick={() => onSelectEvidence(itemId)}>
+                  <span>{label}</span>
                   <ChevronRight size={13} aria-hidden="true" />
                 </button>
               </li>
             ))}
           </ul>
-        </div>
+        </details>
       ) : null}
     </div>
   );

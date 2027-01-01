@@ -8,7 +8,7 @@ import { ConnectionSettings } from "../ConnectionSettings";
 import { useConnectionCatalog } from "../useConnectionCatalog";
 import type { SettingsSectionProps } from "../settingsSections";
 import { AgentModelCard } from "./AgentModelCard";
-import styles from "../../management/ManagementWorkspace.module.css";
+import { agentDraft } from "./agentDraft";
 
 export function ModelsSection({
   runtime,
@@ -16,19 +16,39 @@ export function ModelsSection({
   settings,
   busy,
   scope,
+  onRefresh,
   onUpdate,
+  onUnsaved,
 }: SettingsSectionProps) {
-  const connections = useConnectionCatalog(runtime, project?.id ?? null);
+  // The next save must build on the file as the provider left it.
+  const connections = useConnectionCatalog(
+    runtime,
+    project?.id ?? null,
+    onRefresh,
+  );
+  const inUse = [settings?.agents, settings?.userAgents]
+    .map(agentDraft)
+    .flatMap((agents) => [
+      agents.defaultConnection,
+      agents.planningConnection,
+      agents.implementationConnection,
+    ]);
   return (
-    <div className={styles.settingsGrid}>
-      <ConnectionSettings controller={connections} busy={busy} scope={scope} />
+    <>
+      <ConnectionSettings
+        controller={connections}
+        busy={busy}
+        scope={scope}
+        inUse={inUse}
+      />
       <AgentModelCard
         settings={settings}
         busy={busy}
         scope={scope}
         connections={connections}
         onUpdate={onUpdate}
+        onUnsaved={onUnsaved}
       />
-    </div>
+    </>
   );
 }

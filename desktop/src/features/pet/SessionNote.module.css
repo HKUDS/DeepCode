@@ -1,0 +1,71 @@
+.note {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.note > section {
+  margin-block: 0;
+}
+
+.open {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 8px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+}
+
+.open:hover {
+  background: var(--surface-hover);
+}
+
+.open > i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border-emphasis);
+}
+
+.note[data-mood="working"] .open > i {
+  background: var(--signal);
+}
+
+.note[data-mood="waiting"] .open > i {
+  background: #ffa620;
+}
+
+.note[data-mood="done"] .open > i {
+  background: #35c667;
+}
+
+.note[data-mood="failed"] .open > i {
+  background: #ff5a48;
+}
+
+.open strong,
+.open small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.open strong {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.open small {
+  margin-top: 1px;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.open small span {
+  margin-left: 8px;
+}

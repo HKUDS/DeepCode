@@ -54,6 +54,21 @@ export function TerminalPanel({
     setError(cause instanceof Error ? cause.message : String(cause));
   }, []);
 
+  /** Size the terminal to the panel, and tell its shell. */
+  const fitToPanel = useCallback(() => {
+    if (!activeRef.current || !terminal.current) return;
+    fit.current?.fit();
+    if (!info.current) return;
+    void runtime
+      .request("terminal/resize", {
+        threadId: info.current.threadId,
+        terminalId: info.current.terminalId,
+        columns: Math.max(20, terminal.current.cols),
+        rows: Math.max(5, terminal.current.rows),
+      })
+      .catch(reportError);
+  }, [reportError, runtime]);
+
   const finish = useCallback((code: number | null) => {
     const exit = translate.current;
     terminal.current?.write(
@@ -67,7 +82,7 @@ export function TerminalPanel({
   }, []);
 
   const attach = useCallback(
-    async (current: TerminalInfo) => {
+    async (current: TerminalInfo, keepSize = false) => {
       recovery.current?.stop();
       recovery.current = null;
       terminal.current?.reset();
@@ -96,9 +111,12 @@ export function TerminalPanel({
         reportError,
       );
       recovery.current = reader;
+      // What it wrote so far was laid out for this size.
+      terminal.current?.resize(current.columns, current.rows);
       await reader.recover();
+      if (recovery.current === reader && !keepSize) fitToPanel();
     },
-    [finish, reportError, runtime],
+    [finish, fitToPanel, reportError, runtime],
   );
 
   useEffect(() => {
@@ -117,7 +135,7 @@ export function TerminalPanel({
       const instance = new XTerm({
         cursorBlink: true,
         convertEol: true,
-        fontFamily: '"SFMono-Regular", Consolas, monospace',
+        fontFamily: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace',
         // Left alone on purpose: the fit addon derives cols/rows from these,
         // and those numbers are sent to the PTY. Colour below is canvas-only.
         fontSize: 11,
@@ -127,10 +145,10 @@ export function TerminalPanel({
         // are the literal values of the --*-terminal tokens in tokens.css;
         // when they disagree, a seam shows between the panel and the terminal.
         theme: {
-          background: "#151816",
-          foreground: "#e6eae7",
-          cursor: "#929cff",
-          selectionBackground: "#4d5bd555",
+          background: "#17191b",
+          foreground: "#e6e9ea",
+          cursor: "#4db8ea",
+          selectionBackground: "#0a78b455",
         },
       });
       const fitAddon = new XTermFitAddon();
@@ -151,17 +169,7 @@ export function TerminalPanel({
         }
       });
       observer.current = new ResizeObserver(() => {
-        if (!activeRef.current || !info.current || !connectionReady.current)
-          return;
-        fitAddon.fit();
-        void runtime
-          .request("terminal/resize", {
-            threadId: info.current.threadId,
-            terminalId: info.current.terminalId,
-            columns: Math.max(20, instance.cols),
-            rows: Math.max(5, instance.rows),
-          })
-          .catch(reportError);
+        if (info.current && connectionReady.current) fitToPanel();
       });
       observer.current.observe(hostElement);
       setRendererReady(true);
@@ -169,7 +177,7 @@ export function TerminalPanel({
       initializing.current = false;
       setError(cause instanceof Error ? cause.message : String(cause));
     });
-  }, [active, reportError, runtime]);
+  }, [active, fitToPanel, reportError, runtime]);
 
   useEffect(() => {
     disposed.current = false;
@@ -202,7 +210,7 @@ export function TerminalPanel({
     const cleanups: Array<() => void> = [];
     const currentGeneration = ++generation.current;
 
-    const refresh = async () => {
+    const refresh = async (startedElsewhere = false) => {
       const version = ++refreshVersion;
       const status = await runtime.status();
       if (stopped || version !== refreshVersion) return;
@@ -218,11 +226,14 @@ export function TerminalPanel({
           threadId,
         });
         if (stopped || version !== refreshVersion) return;
-        const previous =
-          recovery.current?.terminal.terminalId ?? info.current?.terminalId;
+        const shown = info.current?.terminalId;
+        const previous = recovery.current?.terminal.terminalId ?? shown;
+        const find = (terminalId?: string) =>
+          terminals.find((entry) => entry.terminal.terminalId === terminalId);
         const chosen =
-          terminals.find((entry) => entry.terminal.terminalId === previous) ??
+          find(shown) ??
           terminals.filter((entry) => !entry.exited).at(-1) ??
+          find(previous) ??
           terminals.at(-1);
         if (chosen) {
           if (
@@ -230,7 +241,8 @@ export function TerminalPanel({
           ) {
             await recovery.current.recover();
           } else {
-            await attach(chosen.terminal);
+            // The window that started it chose its size, until this one is used.
+            await attach(chosen.terminal, startedElsewhere);
           }
         } else if (previous) {
           recovery.current?.stop();
@@ -254,10 +266,27 @@ export function TerminalPanel({
       if (stopped) cleanup();
       else cleanups.push(cleanup);
     };
+    let looking = false;
     void (async () => {
       await register(
         runtime.onNotification((notification) => {
           if (stopped) return;
+          if (
+            notification.method === "terminal.output" &&
+            notification.params.threadId === threadId &&
+            recoverable.current &&
+            !info.current
+          ) {
+            // Another window started a shell in this Session: show it here too.
+            if (looking) return;
+            looking = true;
+            void refresh(true)
+              .catch(reportError)
+              .finally(() => {
+                looking = false;
+              });
+            return;
+          }
           const current = recovery.current?.terminal ?? info.current;
           if (notification.method === "server.warning") {
             if (notification.params.replayRequired)
@@ -323,6 +352,13 @@ export function TerminalPanel({
     threadId,
   ]);
 
+  const runningTerminal = async () => {
+    const { terminals } = await runtime.request("terminal/list", {
+      threadId: threadId!,
+    });
+    return terminals.filter((entry) => !entry.exited).at(-1)?.terminal;
+  };
+
   const start = async () => {
     if (!threadId || !enabled || busy || !connected) return;
     const currentGeneration = generation.current;
@@ -331,6 +367,16 @@ export function TerminalPanel({
     setEnded(false);
     terminal.current?.clear();
     try {
+      if (recoverable.current) {
+        // A Session has one shell. Another window may have started it.
+        const started = await runningTerminal();
+        if (currentGeneration !== generation.current) return;
+        if (started) {
+          await attach(started);
+          terminal.current?.focus();
+          return;
+        }
+      }
       fit.current?.fit();
       const result = await runtime.request("terminal/create", {
         threadId,
@@ -360,6 +406,11 @@ export function TerminalPanel({
       if (currentGeneration !== generation.current) return;
       if (recovery.current) await recovery.current.recover();
       else finish(null);
+      if (!recoverable.current) return;
+      // Older windows could start several: each can be seen and closed.
+      const next = await runningTerminal();
+      if (currentGeneration !== generation.current || info.current) return;
+      if (next && next.terminalId !== current.terminalId) await attach(next);
     } catch (cause) {
       if (currentGeneration === generation.current) reportError(cause);
     } finally {
@@ -367,36 +418,58 @@ export function TerminalPanel({
     }
   };
 
+  const startButton = (
+    <button
+      type="button"
+      onClick={() => void start()}
+      disabled={!enabled || !rendererReady || !connected || busy}
+    >
+      {t("terminal.start", "Start terminal")}
+    </button>
+  );
+  const problem = error ? (
+    <p className={styles.error} role="alert">
+      {error}
+    </p>
+  ) : null;
   return (
     <div className={styles.panel} data-active={active}>
-      <div className={styles.toolbar}>
-        <span>
-          {terminalInfo
-            ? t("terminal.pid", "PID {{pid}}", { pid: terminalInfo.pid })
-            : ended
-              ? t("terminal.exited", "Exited")
-              : t("terminal.noSession", "No session")}
-        </span>
-        {terminalInfo ? (
-          <button
-            type="button"
-            disabled={busy || !connected}
-            onClick={() => void close()}
-          >
-            {t("terminal.close", "Close")}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => void start()}
-            disabled={!enabled || !rendererReady || !connected || busy}
-          >
-            {t("terminal.start", "Start terminal")}
-          </button>
-        )}
-      </div>
-      {error ? <p className={styles.error}>{error}</p> : null}
-      <div className={styles.host} ref={host} />
+      {terminalInfo || ended ? (
+        <div className={styles.toolbar}>
+          <span title={terminalInfo?.workspacePath}>
+            {terminalInfo
+              ? t("terminal.pid", "PID {{pid}}", { pid: terminalInfo.pid })
+              : t("terminal.exited", "Exited")}
+          </span>
+          {terminalInfo ? (
+            <button
+              type="button"
+              disabled={busy || !connected}
+              onClick={() => void close()}
+            >
+              {t("terminal.close", "Close")}
+            </button>
+          ) : (
+            startButton
+          )}
+        </div>
+      ) : (
+        <div className={styles.start}>
+          <p>{t("terminal.empty", "A shell in this Session's folder.")}</p>
+          {startButton}
+          {/* The start view covers the whole panel. */}
+          {problem}
+        </div>
+      )}
+      {terminalInfo || ended ? problem : null}
+      <div
+        className={styles.host}
+        ref={host}
+        // A shell shown in two windows has the size of the one in use.
+        onFocus={() => {
+          if (connectionReady.current) fitToPanel();
+        }}
+      />
     </div>
   );
 }

@@ -5,6 +5,7 @@ import type {
   ProviderLoginFlow,
 } from "../../generated/app-server";
 import type { ConnectionCatalogController } from "./useConnectionCatalog";
+import { serviceText } from "../../app/serviceText";
 import { confirmAction } from "../../platform/confirmAction";
 import styles from "./ConnectionSettings.module.css";
 
@@ -34,7 +35,8 @@ export function ProviderLogin({
           if (next.status === "authenticated") await reload();
         })
         .catch((cause) => {
-          if (!cancelled) setError(String(cause));
+          if (!cancelled)
+            setError(cause instanceof Error ? cause.message : String(cause));
         });
     }, 1000);
     return () => {
@@ -130,7 +132,7 @@ export function ProviderLogin({
       {flow ? (
         <p role="status">{t(`provider.login.${flow.status}`, flow.status)}</p>
       ) : null}
-      {error || flow?.error ? <p role="alert">{error || flow?.error}</p> : null}
+      {error || flow?.error ? <p role="alert">{error || serviceText(flow?.error ?? "")}</p> : null}
     </div>
   );
 }

@@ -1,11 +1,10 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
 import {
   APPEARANCE_DEFAULTS,
+  appearanceStore,
   applyAppearance,
   applyAppearanceSetting,
-  readAppearance,
-  writeAppearance,
   type AppearanceState,
 } from "./appearance";
 
@@ -16,21 +15,14 @@ import {
  * page mounts it to edit them. Per-component `useState` would give those two
  * separate copies that silently disagree, and threading a controller down
  * through the workspace would be prop drilling for a value that is neither
- * server state nor scoped to a subtree. `useSystemDarkMode` uses the same
+ * server state nor scoped to a subtree. `useMediaQuery` uses the same
  * pattern for the same reason.
  */
 
-let state: AppearanceState = readAppearance();
 let applied = false;
-const listeners = new Set<() => void>();
 
-function root(): HTMLElement | null {
-  return typeof document === "undefined" ? null : document.documentElement;
-}
-
-function flush(): void {
-  const element = root();
-  if (element) applyAppearance(state, element);
+function paint(): void {
+  applyAppearance(appearanceStore.get(), document.documentElement);
 }
 
 /**
@@ -38,37 +30,42 @@ function flush(): void {
  * one back with `null`.
  *
  * Storage is untouched either way and only the width property moves, so this
- * stays one apply path rather than a second one: the next `commit` repaints
- * everything from `state`, which also means a commit made during a drag wins
+ * stays one apply path rather than a second one: the next change repaints
+ * everything from the store, which also means a change made during a drag wins
  * until the next pointermove previews again.
  */
 function previewConversationWidth(value: number | null): void {
-  const element = root();
-  if (element) {
-    applyAppearanceSetting("conversationWidth", value ?? state.conversationWidth, element);
-  }
+  applyAppearanceSetting(
+    "conversationWidth",
+    value ?? appearanceStore.get().conversationWidth,
+    document.documentElement,
+  );
 }
 
 function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
   // The first subscriber marks the app as mounted; paint the saved
   // preferences now rather than waiting for the first edit.
   if (!applied) {
     applied = true;
-    flush();
+    appearanceStore.subscribe(paint);
+    paint();
   }
-  return () => listeners.delete(listener);
+  return appearanceStore.subscribe(listener);
 }
 
-function snapshot(): AppearanceState {
-  return state;
+function update(patch: Partial<AppearanceState>): void {
+  appearanceStore.change((current) => ({ ...current, ...patch }));
 }
 
-function commit(next: AppearanceState): void {
-  state = next;
-  writeAppearance(state);
-  flush();
-  for (const listener of listeners) listener();
+function set<K extends keyof AppearanceState>(
+  key: K,
+  value: AppearanceState[K],
+): void {
+  update({ [key]: value });
+}
+
+function reset(): void {
+  appearanceStore.set({ ...APPEARANCE_DEFAULTS });
 }
 
 export interface AppearanceController {
@@ -83,28 +80,15 @@ export interface AppearanceController {
 }
 
 export function useAppearance(): AppearanceController {
-  const appearance = useSyncExternalStore(subscribe, snapshot, snapshot);
-
-  const set = useCallback(
-    <K extends keyof AppearanceState>(key: K, value: AppearanceState[K]) => {
-      commit({ ...state, [key]: value });
-    },
-    [],
+  const appearance = useSyncExternalStore(
+    subscribe,
+    appearanceStore.get,
+    appearanceStore.get,
   );
-
-  const update = useCallback(
-    (patch: Partial<AppearanceState>) => commit({ ...state, ...patch }),
-    [],
-  );
-
-  const reset = useCallback(() => commit({ ...APPEARANCE_DEFAULTS }), []);
-
   return { appearance, set, update, reset, previewConversationWidth };
 }
 
 /** Reset module state between tests. */
 export function __resetAppearanceStoreForTests(): void {
-  state = readAppearance();
-  applied = false;
-  listeners.clear();
+  appearanceStore.reload();
 }

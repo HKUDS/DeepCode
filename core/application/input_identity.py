@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 
-from core.domain.execution_permission import ExecutionPermissionMode
 from core.domain.execution_security import ExecutionSecurityProfile
 from core.domain.message_provenance import TurnInputDelivery, TurnInputSource
 from core.domain.runtime_coordination import ExecutionClass
@@ -23,7 +22,6 @@ def submission_fingerprint(
     delivery: TurnInputDelivery,
     execution_class: ExecutionClass,
     security_override: ExecutionSecurityProfile | None,
-    permission_override: ExecutionPermissionMode | None,
 ) -> str:
     # Requested fields, not the resolved profile or Goal-inherited skills:
     # a lost response must stay recoverable after those defaults change.
@@ -37,9 +35,8 @@ def submission_fingerprint(
         "delivery": delivery.value,
         "executionClass": execution_class.value,
         "securityOverride": security_override.to_dict() if security_override else None,
-        "permissionOverride": permission_override.value
-        if permission_override
-        else None,
+        # No longer chosen; stored fingerprints were made with it.
+        "permissionOverride": None,
     }
     encoded = json.dumps(
         payload,

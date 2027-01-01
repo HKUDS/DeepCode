@@ -1,0 +1,124 @@
+.sheet,
+.picture {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* One cell of the sheet shows; the picture moves behind it. */
+.sheet {
+  height: auto;
+  overflow: hidden;
+}
+
+.sheet img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+}
+
+.picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* A photo floats in a bubble. */
+.picture[data-bubble] img {
+  border-radius: 50%;
+  aspect-ratio: 1;
+  height: auto;
+  object-fit: cover;
+}
+
+.picture[data-bubble]::after {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 32% 24%, rgb(255 255 255 / 75%) 0 5%, transparent 13%),
+    radial-gradient(circle, transparent 62%, rgb(150 225 255 / 55%) 100%);
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 55%);
+  content: "";
+}
+
+/* A plain picture has one pose: how it moves, and its lamp, say the rest. */
+.picture:not([data-moves]) {
+  transform-origin: 50% 80%;
+  animation: float 3.4s ease-in-out infinite;
+}
+
+.picture[data-state="working"]:not([data-moves]) {
+  animation-duration: 1.1s;
+}
+
+.picture:is([data-state="waiting"], [data-state="happy"]):not([data-moves]) {
+  animation: hop 1.5s ease-in-out infinite;
+}
+
+.picture[data-state="failed"]:not([data-moves]) {
+  transform: rotate(9deg);
+  animation: none;
+}
+
+.picture[data-state="asleep"]:not([data-moves]) {
+  animation-duration: 6s;
+}
+
+.lamp {
+  position: absolute;
+  top: 2%;
+  right: 6%;
+  width: 14%;
+  max-width: 14px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #19c3d8;
+  box-shadow: 0 0 0 3px rgb(25 195 216 / 25%);
+}
+
+.picture:is([data-state="idle"], [data-state="happy"], [data-state="held"]) .lamp {
+  display: none;
+}
+
+.picture[data-state="waiting"] .lamp {
+  background: #ffa620;
+  box-shadow: 0 0 0 3px rgb(255 166 32 / 28%);
+}
+
+.picture[data-state="done"] .lamp {
+  background: #35c667;
+  box-shadow: 0 0 0 3px rgb(53 198 103 / 25%);
+}
+
+.picture[data-state="failed"] .lamp {
+  background: #ff5a48;
+  box-shadow: 0 0 0 3px rgb(255 90 72 / 25%);
+}
+
+.picture[data-state="asleep"] .lamp {
+  background: #8a979f;
+  box-shadow: none;
+}
+
+@keyframes float {
+  50% {
+    transform: translateY(-5%) rotate(-1.5deg);
+  }
+}
+
+@keyframes hop {
+  0%,
+  60%,
+  100% {
+    transform: none;
+  }
+
+  30% {
+    transform: translateY(-9%) rotate(-4deg);
+  }
+}

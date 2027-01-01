@@ -51,6 +51,7 @@ Other commands may show their current setting or require an argument;
 | `/queue <instruction>` | Save an instruction to run after the current task |
 | `/stop` | Interrupt the active Turn (same as `Esc`) |
 | `/retry` | Re-run the last finished Turn with the current model |
+| `/rewind [undo]` | Go back to before a message, with the files changed since — see [Sessions](sessions.md#go-back-to-before-a-message) |
 | `/reconnect` | Reconnect and return to your current conversation |
 | `/clear` | Clear the conversation context |
 | `/compact` | Summarize older Turns to free context — see [Sessions](sessions.md) |
@@ -152,7 +153,7 @@ The bottom line is alive during work — a spinner plus what the agent is on:
 ⠸ Run · 4s · pytest -q
 ⠼ Thinking · 8s · High · comparing the two configs
 ⠋ Working · 2s
-⠙ Queued · 6s · waiting for a free slot (2 running)
+⠙ Queued · 6s · waiting for a free slot (8 running)
 ◆ Waiting for your approval · y allow once · a always allow `ls …` this Session · n deny
 ```
 
@@ -161,7 +162,7 @@ shares reasoning progress; `Working` means DeepCode is waiting for its response
 to begin; `Responding` means the answer is arriving, with its unfinished line
 shown just above. `Queued` says what your message waits for: the current Turn
 in this Session, another Session working in the same folder, or a free slot
-(the service runs two Turns at once). A message queued behind a running Turn
+(the service runs eight Turns at once). A message queued behind a running Turn
 shows as `1 queued next`. While an approval waits, nothing runs and the line
 stands still; if it stays there unexpectedly long, see
 [Troubleshooting](troubleshooting.md). When idle, the line shows your display

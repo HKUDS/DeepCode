@@ -14,6 +14,7 @@ from core.application.errors import (
     ProjectNotTrustedError,
 )
 from core.application.views import mcp_server_view
+from core.config import ConfigError
 from core.domain import TrustState
 from core.mcp.oauth import McpOAuthCredentialStore
 from core.persistence.migrations import LATEST_SCHEMA_VERSION
@@ -204,6 +205,40 @@ def test_mcp_inventory_redacts_secrets_and_mutates_explicit_scope(
         assert "secret-value" not in repr(server)
         assert "Bearer secret" not in repr(server)
 
+        def saved_args(*args: str) -> list[str]:
+            application.mcp.upsert(scope="user", name="demo", patch={"args": args})
+            saved = json.loads(
+                (home / "deepcode_config.json").read_text(encoding="utf-8")
+            )
+            return saved["mcpServers"]["demo"]["args"]
+
+        # The form sends back what it was shown: a hidden value stays as it is.
+        assert saved_args("-v", *server.args) == [
+            "-v",
+            "server.py",
+            "--token",
+            "secret-value",
+        ]
+        assert saved_args("--token", "new", "--api-key=a") == [
+            "--token",
+            "new",
+            "--api-key=a",
+        ]
+        assert saved_args("--api-key=••••••", "--token", "••••••") == [
+            "--api-key=a",
+            "--token",
+            "new",
+        ]
+        for lost in (["--password", "••••••"], ["--token", "••••••x"]):
+            with pytest.raises(InvalidArgumentError, match="Type it again"):
+                saved_args(*lost)
+        with pytest.raises(InvalidArgumentError, match="Type the whole URL"):
+            application.mcp.upsert(
+                scope="user",
+                name="demo",
+                patch={"type": "sse", "url": "https://mcp.example.test/?key=••••••"},
+            )
+
         with pytest.raises(ProjectNotTrustedError):
             application.mcp.upsert(
                 project_id=project.id,
@@ -250,6 +285,30 @@ def test_mcp_inventory_redacts_secrets_and_mutates_explicit_scope(
             name="project-server",
         )
         assert [server.name for server in inherited.servers] == ["demo"]
+    finally:
+        application.close()
+
+
+def test_mcp_upsert_says_plainly_what_is_wrong(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("DEEPCODE_HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    application = DeepCodeApplication.open(tmp_path / "state.sqlite3")
+    try:
+        with pytest.raises(InvalidArgumentError) as refused:
+            application.mcp.upsert(
+                scope="user", name="blank", patch={"type": "stdio", "command": ""}
+            )
+        assert str(refused.value) == (
+            "invalid MCP server configuration: stdio MCP servers require command"
+        )
+        with pytest.raises(InvalidArgumentError) as refused:
+            application.mcp.upsert(
+                scope="user",
+                name="slow",
+                patch={"type": "stdio", "command": "x", "startupTimeoutSeconds": 999},
+            )
+        assert "startupTimeoutSeconds: " in str(refused.value)
+        assert "pydantic.dev" not in str(refused.value)
     finally:
         application.close()
 
@@ -550,6 +609,63 @@ def test_settings_layering_and_scoped_updates_do_not_copy_project_overrides(
         application.close()
 
 
+def test_preset_and_goal_check_are_kept_and_cleared_per_layer(
+    tmp_path: Path, monkeypatch
+) -> None:
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    workspace.mkdir()
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    monkeypatch.setenv("CHECK", "rule")
+    _write_json(
+        home / "deepcode_config.json",
+        {
+            "agents": {"defaults": {"default_preset": "minimal"}},
+            "goal": {"completionVerifier": "${CHECK}"},
+        },
+    )
+    application = DeepCodeApplication.open(tmp_path / "state.sqlite3")
+    project = application.projects.add(str(workspace), trust_state=TrustState.TRUSTED)
+
+    def save(preset, verifier, scope):
+        view = application.settings.update(
+            {
+                "agents": {"defaults": {"defaultPreset": preset}},
+                "goal": {"completionVerifier": verifier},
+            },
+            scope=scope,
+            project_id=project.id,
+        )
+        return (
+            view["userDefaultPreset"],
+            view["projectDefaultPreset"],
+            view["userCompletionVerifier"],
+            view["projectCompletionVerifier"],
+            view["agents"]["defaults"]["defaultPreset"],
+            view["goal"]["completionVerifier"],
+        )
+
+    try:
+        assert save("code-reader", "reviewer", "project") == (
+            *("minimal", "code-reader", "rule", "reviewer"),
+            *("code-reader", "reviewer"),
+        )
+        # "" is no preset for this project; null leaves it to the user again.
+        assert save("", None, "project") == (
+            *("minimal", "", "rule", None),
+            *("", "rule"),
+        )
+        assert save(None, None, "project") == (
+            *("minimal", None, "rule", None),
+            *("minimal", "rule"),
+        )
+        assert json.loads((workspace / "deepcode_config.json").read_text()) == {}
+        assert save(None, None, "user") == (None, None, None, None, None, "off")
+    finally:
+        application.close()
+
+
 def test_project_settings_are_written_to_the_file_they_are_read_from(
     tmp_path: Path,
     monkeypatch,
@@ -560,6 +676,8 @@ def test_project_settings_are_written_to_the_file_they_are_read_from(
     home.mkdir()
     package.mkdir(parents=True)
     monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    repository.chmod(0o755)
+    mode = repository.stat().st_mode
     # The project is a folder inside a repository whose config applies to it.
     _write_json(
         repository / "deepcode_config.json",
@@ -593,6 +711,12 @@ def test_project_settings_are_written_to_the_file_they_are_read_from(
             "agents": {"defaults": {"model": "openai/repository"}},
             "security": {"accessPreset": "read_only", "permissions": rules},
         }
+        # Nothing else is left in the repository, and others can still read it.
+        assert {path.name for path in repository.iterdir()} == {
+            "deepcode_config.json",
+            "package",
+        }
+        assert repository.stat().st_mode == mode
     finally:
         application.close()
 
@@ -1001,6 +1125,36 @@ def test_settings_update_refuses_a_stale_config_revision(tmp_path, monkeypatch):
 
     # Omitting the revision keeps the historical last-write-wins behavior.
     service.update({"agents": {"defaults": {"model": "gpt-5-mini"}}})
+
+    # A file that is broken now says so, not that it changed.
+    store.path.write_text("{oops")
+    with pytest.raises(ConfigError, match="Invalid JSON in .*deepcode_config.json"):
+        service.update({"goal": {"maxRejections": 2}}, expected_revision=revision)
+
+
+def test_settings_keep_the_users_agents_apart_from_the_projects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    application = DeepCodeApplication.open(tmp_path / "state.sqlite3")
+    try:
+        project = application.projects.add(
+            str(workspace), trust_state=TrustState.TRUSTED
+        )
+        settings = application.settings
+        settings.update({"agents": {"defaults": {"model": "user-model"}}})
+        view = settings.update(
+            {"agents": {"defaults": {"model": "project-model"}}},
+            scope="project",
+            project_id=project.id,
+        )
+        assert view["agents"]["defaults"]["model"] == "project-model"
+        assert view["userAgents"]["defaults"]["model"] == "user-model"
+    finally:
+        application.close()
 
 
 def test_settings_update_sets_the_microcompact_switch(tmp_path, monkeypatch):

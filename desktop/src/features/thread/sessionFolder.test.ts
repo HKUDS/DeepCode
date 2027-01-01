@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readableCommand } from "./sessionFolder";
+import { linkedFile, readableCommand } from "./sessionFolder";
 
 const folder = "/Users/me/Test_workbench";
 
@@ -36,5 +36,32 @@ describe("readableCommand", () => {
     const windows = "C:\\Users\\me\\proj";
     expect(readableCommand(`cd "${windows}" && dir`, windows)).toBe("dir");
     expect(readableCommand(`cd ${windows}\\ && dir`, windows)).toBe("dir");
+  });
+});
+
+describe("linkedFile", () => {
+  it.each([
+    ["src/app.py", "src/app.py"],
+    ["./src/app.py:3", "src/app.py"],
+    ["src/app.py:3:5", "src/app.py"],
+    ["src/app.py#L3-L9", "src/app.py"],
+    [`${folder}/src/my%20app.py`, "src/my app.py"],
+    [`file://${folder}/README.md`, "README.md"],
+    ["src/../README.md", "README.md"],
+  ])("finds %s in the Session's folder", (href, path) => {
+    expect(linkedFile(href, folder)).toBe(path);
+  });
+
+  it.each(["/etc/hosts", "../secret", "src/../../secret", `${folder}-old/a.py`, "vscode://file/a.py", "%zz", folder + "/"])(
+    "finds no file of the folder in %s",
+    (href) => {
+      expect(linkedFile(href, folder)).toBeNull();
+    },
+  );
+
+  it("handles Windows folders", () => {
+    expect(linkedFile("file:///C:/proj/src/a.py", "C:\\proj")).toBe("src/a.py");
+    expect(linkedFile("C:\\proj\\src\\a.py:4", "C:\\proj")).toBe("src/a.py");
+    expect(linkedFile("D:\\other\\a.py", "C:\\proj")).toBeNull();
   });
 });

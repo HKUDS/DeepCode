@@ -15,10 +15,13 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from core.agent_runtime.compaction import SUMMARIZATION_PROMPT
 from core.agent_runtime.tools.base import Tool, tool_parameters
 from core.agent_runtime.tools.registry import ToolRegistry
 from core.application import DeepCodeApplication
+from core.application.errors import ConflictError, InvalidArgumentError
 from core.domain import TrustState
 from core.domain.message_provenance import ClientSurface
 from core.domain.turn import TurnStatus
@@ -495,6 +498,9 @@ def test_a_reply_compaction_folded_away_is_saved_when_it_repeats(
             _wait_for(application, started.turn.id, TurnStatus.COMPLETED)
         # `/compact` folds the first turn, and its "Working on it.", away.
         application.turns.run_compaction(thread_id)
+        assert "thread.context_compacted" in [
+            event.type for event in application.events.replay(thread_id)
+        ]
         third = application.turns.start(thread_id, prompt="third")
         _wait_for(application, third.turn.id, TurnStatus.COMPLETED)
 
@@ -506,6 +512,45 @@ def test_a_reply_compaction_folded_away_is_saved_when_it_repeats(
         assert replies == ["Working on it.", "Step three is done."]
     finally:
         application.close()
+
+
+def test_a_session_not_loaded_since_a_restart_can_be_compacted(tmp_path: Path) -> None:
+    application, thread_id, _factory = _application(
+        tmp_path, *(LLMResponse(content=f"answer {n} " + "x" * 400) for n in range(4))
+    )
+    try:
+        for n in range(4):
+            started = application.turns.start(thread_id, prompt=f"question {n}")
+            _wait_for(application, started.turn.id, TurnStatus.COMPLETED)
+        empty = application.threads.start(
+            application.threads.read(thread_id).project_id, title="Empty"
+        )
+    finally:
+        application.close()
+
+    factory = _Factory(_Model([LLMResponse(content="done")], summary="In short."))
+    reopened = DeepCodeApplication.open(
+        tmp_path / "state.sqlite3", session_factory=factory
+    )
+    try:
+        folder = Path(reopened.threads.read(thread_id).workspace_path)
+        moved = folder.rename(folder.with_name("moved"))
+        with pytest.raises(InvalidArgumentError, match="workspace no longer exists"):
+            reopened.turns.run_compaction(thread_id)
+        moved.rename(folder)
+        reopened.turns.run_compaction(thread_id)
+        assert "thread.context_compacted" in [
+            event.type for event in reopened.events.replay(thread_id)
+        ]
+        started = reopened.turns.start(thread_id, prompt="and now?")
+        _wait_for(reopened, started.turn.id, TurnStatus.COMPLETED)
+        said = " ".join(str(m.get("content")) for m in factory.model.requests[0])
+        assert "In short." in said and "answer 0" not in said
+
+        with pytest.raises(ConflictError, match="too short"):
+            reopened.turns.run_compaction(empty.id)
+    finally:
+        reopened.close()
 
 
 def test_a_tool_result_shortened_under_context_pressure_is_not_saved_again(
@@ -534,5 +579,69 @@ def test_a_tool_result_shortened_under_context_pressure_is_not_saved_again(
         ]
         assert len(results) == 1
         assert results[0].endswith("line1999")
+    finally:
+        application.close()
+
+
+def test_a_cleared_context_stays_cleared_after_a_restart(tmp_path: Path) -> None:
+    application, thread_id, factory = _application(
+        tmp_path, LLMResponse(content="noted"), LLMResponse(content="fresh start")
+    )
+    try:
+        # Nothing was said yet: nothing to clear, and nothing to tell.
+        application.turns.clear_live_context(thread_id)
+        assert not application.session_store.get_session(thread_id).messages
+
+        first = application.turns.start(thread_id, prompt="remember 42")
+        _wait_for(application, first.turn.id, TurnStatus.COMPLETED)
+        application.turns.clear_live_context(thread_id)
+
+        def told(session: str) -> list[tuple[str, str | None]]:
+            return [
+                (event.type, event.turn_id)
+                for event in application.events.replay(session)
+                if event.type.startswith("thread.context_")
+            ]
+
+        assert told(thread_id) == [("thread.context_cleared", first.turn.id)]
+        # The agent of a fork knows none of it either, and its reader is told.
+        fork = application.threads.fork(thread_id).id
+        copied = application.turns.list_for_thread(fork)
+        assert [turn.prompt for turn in copied] == ["remember 42"]
+        assert told(fork) == [("thread.context_cleared", copied[0].id)]
+        assert len(told(thread_id)) == 1
+        sessions = application.session_store.root
+    finally:
+        application.close()
+
+    reopened = DeepCodeApplication.open(
+        tmp_path / "state.sqlite3",
+        session_factory=factory,
+        session_store=SessionStore(sessions),
+    )
+    try:
+        second = reopened.turns.start(thread_id, prompt="what number?")
+        _wait_for(reopened, second.turn.id, TurnStatus.COMPLETED)
+        assert "remember 42" not in str(factory.model.requests[-1])
+        # What was said is kept for the reader, and only what was said.
+        assert _projected_prompts(reopened, thread_id) == [
+            "remember 42",
+            "what number?",
+        ]
+        assert not _conflicted(reopened, thread_id)
+    finally:
+        reopened.close()
+
+
+def test_a_failed_turn_says_what_the_model_said(tmp_path: Path) -> None:
+    application, thread_id, _factory = _application(
+        tmp_path,
+        LLMResponse(content="Error: model is loading", finish_reason="error"),
+    )
+    try:
+        started = application.turns.start(thread_id, prompt="first")
+        failed = _wait_for(application, started.turn.id, TurnStatus.FAILED)
+        assert failed.turn.stop_reason == "error"
+        assert failed.turn.error_message == "Error: model is loading"
     finally:
         application.close()

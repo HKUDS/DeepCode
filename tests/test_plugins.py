@@ -108,6 +108,11 @@ def test_resolver_normalizes_agent_plugins_v1_package(tmp_path: Path) -> None:
     assert skills.item_count == 2
 
 
+def test_resolver_says_when_a_folder_is_not_a_plugin(tmp_path: Path) -> None:
+    with pytest.raises(PluginValidationError, match="^This folder has no plugin.json$"):
+        resolve_plugin(tmp_path)
+
+
 def test_resolver_has_no_legacy_manifest_fallback(tmp_path: Path) -> None:
     root = tmp_path / "legacy"
     root.mkdir()

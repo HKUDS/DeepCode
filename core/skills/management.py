@@ -10,7 +10,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from core.skills.catalog import SkillCatalog, validate_skill_directory
+from core.config import lock_file_for
+from core.skills.catalog import (
+    SKILL_FILENAME,
+    SkillCatalog,
+    validate_skill_directory,
+)
 from core.skills.host import SkillCatalogHost
 from core.skills.models import (
     SkillRecord,
@@ -103,6 +108,8 @@ class LocalSkillManager:
         if unresolved_source.is_symlink():
             raise SkillValidationError("Skill source must not be a symlink")
         source_path = unresolved_source.resolve(strict=True)
+        if not (source_path / SKILL_FILENAME).exists():
+            raise SkillValidationError(f"This folder has no {SKILL_FILENAME}")
         _validate_import_tree(source_path)
         candidate = validate_skill_directory(source_path)
         target_root = self.managed_root(target_scope)
@@ -111,7 +118,7 @@ class LocalSkillManager:
             raise SkillValidationError(
                 "Skill source may not contain its managed import destination"
             )
-        lock_path = target_root.parent / "skills.lock"
+        lock_path = lock_file_for(target_root)
         with self._thread_lock, _file_lock(lock_path):
             if destination.exists() or destination.is_symlink():
                 raise FileExistsError(
@@ -157,7 +164,7 @@ class LocalSkillManager:
         directory = Path(record.directory).resolve(strict=False)
         if directory.parent != target_root.resolve(strict=False):
             raise SkillValidationError("Skill is outside the managed root")
-        lock_path = target_root.parent / "skills.lock"
+        lock_path = lock_file_for(target_root)
         with self._thread_lock, _file_lock(lock_path):
             if not directory.exists():
                 raise SkillResolutionError(f"Skill no longer exists: {skill_id}")

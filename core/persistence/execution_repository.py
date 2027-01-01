@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterable
 
 from core.domain.approval import (
     Approval,
@@ -16,6 +17,7 @@ from core.domain.execution_profile import ExecutionProfile
 from core.domain.execution_security import ExecutionSecurityProfile
 from core.domain.item import Item, ItemKind, ItemStatus
 from core.domain.runtime_coordination import ExecutionClass
+from core.domain.thread import Thread
 from core.domain.turn import Turn, TurnExecutor, TurnStatus
 from core.persistence.serde import (
     dump_datetime,
@@ -212,6 +214,18 @@ class TurnRepository:
         ).fetchone()
         return self._from_row(row) if row is not None else None
 
+    def another_works_beside(self, thread: Thread) -> bool:
+        """Whether a Turn of another Thread is at work in this one's folder."""
+
+        row = self.connection.execute(
+            "SELECT 1 FROM turns JOIN threads ON threads.id = turns.thread_id "
+            "WHERE threads.id <> ? AND threads.project_id = ? "
+            "AND threads.worktree_path IS ? "
+            "AND turns.status IN ('running', 'waiting_approval') LIMIT 1",
+            (thread.id, thread.project_id, thread.worktree_path),
+        ).fetchone()
+        return row is not None
+
     def next_queued_for_thread(self, thread_id: str) -> Turn | None:
         row = self.connection.execute(
             "SELECT * FROM turns WHERE thread_id = ? AND status = 'queued' "
@@ -248,7 +262,7 @@ class TurnRepository:
             else "ordinal"
         )
         query = (
-            "SELECT * FROM turns WHERE thread_id = ?"
+            "SELECT * FROM turns WHERE thread_id = ? AND rewound_by IS NULL"
             + filters[state]
             + " ORDER BY "
             + order
@@ -259,6 +273,29 @@ class TurnRepository:
             arguments.extend((limit, offset))
         rows = self.connection.execute(query, arguments).fetchall()
         return [self._from_row(row) for row in rows]
+
+    def set_rewound(self, thread_id: str, from_ordinal: int, rewind_id: str) -> None:
+        """Take a Thread's Turns from this one on out of its conversation."""
+
+        self.connection.execute(
+            "UPDATE turns SET rewound_by = ? "
+            "WHERE thread_id = ? AND ordinal >= ? AND rewound_by IS NULL",
+            (rewind_id, thread_id, from_ordinal),
+        )
+
+    def drop_from_conversation(self, turn_ids: Iterable[str]) -> None:
+        """For Turns the Session file no longer has."""
+
+        self.connection.executemany(
+            "UPDATE turns SET rewound_by = 'session_file' WHERE id = ?",
+            [(turn_id,) for turn_id in turn_ids],
+        )
+
+    def undo_rewound(self, thread_id: str, rewind_id: str) -> None:
+        self.connection.execute(
+            "UPDATE turns SET rewound_by = NULL WHERE thread_id = ? AND rewound_by = ?",
+            (thread_id, rewind_id),
+        )
 
     def list_for_goal(self, thread_id: str, goal_id: str) -> list[Turn]:
         rows = self.connection.execute(
@@ -432,8 +469,9 @@ class ItemRepository:
 
     def conversation_count(self, thread_id: str) -> int:
         row = self.connection.execute(
-            "SELECT COUNT(*) FROM items WHERE thread_id = ? "
-            "AND kind IN ('user_message', 'assistant_message')",
+            "SELECT COUNT(*) FROM items JOIN turns ON turns.id = items.turn_id "
+            "WHERE items.thread_id = ? AND turns.rewound_by IS NULL "
+            "AND items.kind IN ('user_message', 'assistant_message')",
             (thread_id,),
         ).fetchone()
         return int(row[0])
@@ -456,6 +494,7 @@ class ItemRepository:
         rows = self.connection.execute(
             "SELECT items.* FROM items JOIN turns ON turns.id = items.turn_id "
             "WHERE items.thread_id = ? AND turns.ordinal < ? "
+            "AND turns.rewound_by IS NULL "
             "AND items.kind IN ('user_message', 'assistant_message') "
             "AND items.status = 'completed' "
             "ORDER BY turns.ordinal, items.ordinal",
@@ -466,7 +505,7 @@ class ItemRepository:
     def conversation_for_thread(self, thread_id: str) -> list[Item]:
         rows = self.connection.execute(
             "SELECT items.* FROM items JOIN turns ON turns.id = items.turn_id "
-            "WHERE items.thread_id = ? "
+            "WHERE items.thread_id = ? AND turns.rewound_by IS NULL "
             "AND items.kind IN ('user_message', 'assistant_message') "
             "AND items.status = 'completed' "
             "ORDER BY turns.ordinal, items.ordinal",

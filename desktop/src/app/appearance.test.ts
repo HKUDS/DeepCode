@@ -3,10 +3,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   APPEARANCE_DEFAULTS,
   APPEARANCE_SETTINGS,
+  appearanceStore,
   applyAppearance,
-  readAppearance,
   sanitizeAppearance,
-  writeAppearance,
 } from "./appearance";
 import { parseVsCodeTheme } from "./importedTheme";
 
@@ -56,8 +55,8 @@ describe("sanitizeAppearance", () => {
 
 describe("persistence", () => {
   it("round-trips through storage", () => {
-    writeAppearance({ ...APPEARANCE_DEFAULTS, fontSize: 18, theme: "dark" });
-    const restored = readAppearance();
+    appearanceStore.set({ ...APPEARANCE_DEFAULTS, fontSize: 18, theme: "dark" });
+    const restored = appearanceStore.stored();
     expect(restored.fontSize).toBe(18);
     expect(restored.theme).toBe("dark");
   });
@@ -67,12 +66,12 @@ describe("persistence", () => {
       '{"name":"Stored","colors":{"editor.background":"#123456"}}',
       "stored.json",
     );
-    writeAppearance({
+    appearanceStore.set({
       ...APPEARANCE_DEFAULTS,
       theme: "imported",
       importedTheme,
     });
-    const restored = readAppearance();
+    const restored = appearanceStore.stored();
     expect(restored.theme).toBe("imported");
     expect(restored.importedTheme?.name).toBe("Stored");
     expect(restored.importedTheme?.tokens["--surface-canvas"]).toBe("#123456");
@@ -80,7 +79,7 @@ describe("persistence", () => {
 
   it("falls back to defaults when storage holds garbage", () => {
     localStorage.setItem("deepcode.desktop.appearance.v1", "{not json");
-    expect(readAppearance()).toEqual(APPEARANCE_DEFAULTS);
+    expect(appearanceStore.stored()).toEqual(APPEARANCE_DEFAULTS);
   });
 });
 
@@ -139,6 +138,16 @@ describe("applyAppearance", () => {
     );
   });
 
+  it.each([
+    ["更纱黑体 SC、Courier New，Georgia", '"更纱黑体 SC", Courier New, Georgia,'],
+    ['Courier New, "Geo', "Courier New, Geo,"],
+    ["0xProto, Inter,", '"0xProto", Inter,'],
+    ["、", ""],
+  ])("turns the list %s into names CSS accepts", (fontFamily, css) => {
+    applyAppearance({ ...APPEARANCE_DEFAULTS, fontFamily }, root());
+    expect(root().style.getPropertyValue("--font-ui-preferred")).toBe(css);
+  });
+
   it("clears a preference when it returns to its default", () => {
     applyAppearance({ ...APPEARANCE_DEFAULTS, fontSize: 20 }, root());
     expect(root().style.getPropertyValue("--font-size-base")).toBe("20px");
@@ -191,5 +200,12 @@ describe("monospace font preference", () => {
       expect(row.placeholder?.key).toMatch(/^settings\.appearance\.font/);
       expect(row.placeholder?.fallback).toBeTruthy();
     }
+  });
+});
+
+describe("session backdrop", () => {
+  it("brings a strength saved before the limit back to where words are readable", () => {
+    expect(sanitizeAppearance({ backdropStrength: 70 }).backdropStrength).toBe(35);
+    expect(sanitizeAppearance({ backdropStrength: 20 }).backdropStrength).toBe(20);
   });
 });

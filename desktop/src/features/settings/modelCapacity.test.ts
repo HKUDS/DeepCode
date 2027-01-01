@@ -15,6 +15,9 @@ describe("model capacity round-trip", () => {
     expect(parseCapacity("1m")).toBe(1_000_000);
     expect(parseCapacity("0.5M")).toBe(500000);
     expect(parseCapacity("65536")).toBe(65536);
+    expect(parseCapacity("200,000")).toBe(200_000);
+    expect(parseCapacity("200 000")).toBe(200_000);
+    expect(parseCapacity("1，000，000")).toBe(1_000_000);
     expect(parseCapacity("  ")).toBeNull();
   });
 
@@ -22,5 +25,7 @@ describe("model capacity round-trip", () => {
     expect(parseCapacity("lots")).toBeNaN();
     expect(parseCapacity("12KB")).toBeNaN();
     expect(parseCapacity("0")).toBeNaN();
+    expect(parseCapacity("200,00")).toBeNaN();
+    expect(parseCapacity("1,5")).toBeNaN();
   });
 });

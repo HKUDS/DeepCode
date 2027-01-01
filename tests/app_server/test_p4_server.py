@@ -209,6 +209,41 @@ def test_oversized_result_returns_a_protocol_error_without_stopping_server(
     assert by_id[3]["result"]["accepted"] is True
 
 
+@pytest.mark.parametrize("method", ["turn/start", "turn/enqueue"])
+def test_a_prompt_its_reply_could_not_carry_starts_nothing(
+    tmp_path: Path, method: str
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    application = DeepCodeApplication.open(tmp_path / "state.sqlite3")
+    project = application.projects.add(str(workspace), trust_state=TrustState.TRUSTED)
+    thread = application.threads.start(project.id, title="Long")
+    source = io.BytesIO(
+        _request(
+            1,
+            "initialize",
+            {"protocolVersion": "1.0", "clientInfo": {"name": "t", "version": "1"}},
+        )
+        # It fits the request, but not the reply, which repeats it.
+        + _request(
+            2,
+            method,
+            {"threadId": thread.id, "prompt": "a" * 400_000, "messageId": "long"},
+        )
+    )
+    sink = io.BytesIO()
+    try:
+        assert AppServer(application).serve(source, sink) == 0
+        replies = {
+            message.get("id"): message
+            for message in map(json.loads, sink.getvalue().splitlines())
+        }
+        assert replies[2]["error"]["data"]["code"] == "REQUEST_TOO_LARGE"
+        assert application.turns.list_for_thread(thread.id) == ()
+    finally:
+        application.close()
+
+
 def test_event_replay_is_split_into_byte_bounded_cursor_pages(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()

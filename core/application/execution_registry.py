@@ -9,6 +9,8 @@ import threading
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
+from core.application.execution_admission import DEFAULT_MAX_CONCURRENT_TURNS
+
 JobFactory = Callable[[], Awaitable[None]]
 T = TypeVar("T")
 logger = logging.getLogger(__name__)
@@ -21,7 +23,7 @@ class ExecutionRegistryClosed(RuntimeError):
 class ExecutionRegistry:
     """Run background jobs outside request threads with bounded concurrency."""
 
-    def __init__(self, *, max_concurrent: int = 2) -> None:
+    def __init__(self, *, max_concurrent: int = DEFAULT_MAX_CONCURRENT_TURNS) -> None:
         if max_concurrent < 1:
             raise ValueError("max_concurrent must be positive")
         self.max_concurrent = max_concurrent
@@ -72,6 +74,12 @@ class ExecutionRegistry:
             if future is None or future.done():
                 return False
             return future.cancel()
+
+    @property
+    def closing(self) -> bool:
+        """Whether running jobs are being cancelled because the runtime closes."""
+
+        return self._closing
 
     def is_active(self, job_id: str) -> bool:
         with self._lock:

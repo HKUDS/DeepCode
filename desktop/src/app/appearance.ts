@@ -17,16 +17,16 @@ import {
   sanitizeImportedTheme,
   type ImportedTheme,
 } from "./importedTheme";
-
-const STORAGE_KEY = "deepcode.desktop.appearance.v1";
+import { familyNames } from "./fontCandidates";
+import { storedState } from "./storedState";
 
 /**
  * Follow the OS, or pin one palette regardless of it.
  *
  * Each name past "system" is also a `:root[data-theme="…"]` block in
- * tokens.css; adding one is those two edits and nothing else, because the
- * value only ever reaches CSS. Dropping one is safe too — `sanitize` returns
- * a stored name that is no longer listed to the default.
+ * tokens.css; adding one is those two edits, plus `DARK_THEMES` for a dark
+ * one. Dropping one is safe too — `sanitize` returns a stored name that is no
+ * longer listed to the default.
  */
 export type ThemePreference =
   | "system"
@@ -51,6 +51,17 @@ export const THEME_PREFERENCES: readonly ThemePreference[] = [
   "imported",
 ];
 
+/** For the parts CSS cannot colour: code highlighting and the file editor. */
+export const DARK_THEMES: ReadonlySet<ThemePreference> = new Set([
+  "dark",
+  "midnight",
+  "claude-dark",
+] as const);
+
+/** What can lie behind the conversation. */
+export const BACKDROPS = ["none", "sea", "picture"] as const;
+export type Backdrop = (typeof BACKDROPS)[number];
+
 export interface AppearanceState {
   /** Percentage of the available width the conversation column occupies. */
   conversationWidth: number;
@@ -73,6 +84,13 @@ export interface AppearanceState {
   fontFamilyMono: string;
   /** Complete, normalized palette imported from one local VS Code theme. */
   importedTheme: ImportedTheme | null;
+  /** The colour of links, marks and your own messages; "": the theme's. */
+  accent: string;
+  backdrop: Backdrop;
+  /** How much of the backdrop shows through, in percent. */
+  backdropStrength: number;
+  /** What an empty Session says instead of the usual question. */
+  greeting: string;
 }
 
 export const APPEARANCE_DEFAULTS: AppearanceState = {
@@ -82,6 +100,10 @@ export const APPEARANCE_DEFAULTS: AppearanceState = {
   fontFamily: "",
   fontFamilyMono: "",
   importedTheme: null,
+  accent: "",
+  backdrop: "none",
+  backdropStrength: 30,
+  greeting: "",
 };
 
 /**
@@ -144,9 +166,18 @@ function familyList(value: unknown): string {
  * Windows: with the comma the built-in stack follows the preference as
  * intended; without it the element falls back to the inherited interface font —
  * no error, just the wrong font.
+ *
+ * One bad name would drop the declaration too, so any name that is not made of
+ * plain words is quoted. Quotes the user typed, perhaps only one of a pair,
+ * are left out first.
  */
 function familyListCss(value: string): string {
-  return value ? `${value},` : "";
+  return familyNames(value.replace(/["']/g, ""))
+    .map((name) =>
+      /^-?[a-z_][\w-]*( +[a-z_][\w-]*)*$/i.test(name) ? name : JSON.stringify(name),
+    )
+    .map((name) => `${name},`)
+    .join(" ");
 }
 
 const CONVERSATION_WIDTH: AppearanceSetting<"conversationWidth"> = {
@@ -197,9 +228,8 @@ const FONT_FAMILY: AppearanceSetting<"fontFamily"> = {
   key: "fontFamily",
   label: "Preferred fonts",
   description:
-    "Comma-separated families tried before the built-in stack — useful for " +
-    "picking a CJK face so mixed text renders consistently. Anything the " +
-    "system lacks is skipped, so listing several is safe.",
+    "Several names, separated by commas, are tried in order; one this " +
+    "computer lacks is skipped.",
   cssVariable: "--font-ui-preferred",
   noteKey: "settings.appearance.fontDescription",
   placeholder: {
@@ -214,10 +244,8 @@ const FONT_FAMILY_MONO: AppearanceSetting<"fontFamilyMono"> = {
   key: "fontFamilyMono",
   label: "Preferred monospace fonts",
   description:
-    "Comma-separated families tried before the built-in monospace stack: " +
-    "code blocks, diffs and the small monospace labels follow it. A face " +
-    "chosen for prose is rarely the one that reads well in code, so this list " +
-    "is independent of the one above. The terminal pane keeps its own font.",
+    "For code, diffs and commands, written the same way. The terminal keeps " +
+    "its own font.",
   cssVariable: "--font-mono-preferred",
   noteKey: "settings.appearance.fontMonoDescription",
   placeholder: {
@@ -228,10 +256,28 @@ const FONT_FAMILY_MONO: AppearanceSetting<"fontFamilyMono"> = {
   toCss: familyListCss,
 };
 
+/** Whatever the hue, enough of the text's own colour goes in to read well:
+ * at least 4.4:1 on the canvas of every built-in theme. */
+const ACCENT_TOKENS = {
+  "--signal": (accent: string) =>
+    `color-mix(in oklab, ${accent} 60%, var(--text-primary))`,
+  "--signal-strong": (accent: string) =>
+    `color-mix(in oklab, ${accent} 46%, var(--text-primary))`,
+  "--signal-soft": (accent: string) =>
+    `color-mix(in srgb, ${accent} 20%, transparent)`,
+  "--signal-faint": (accent: string) =>
+    `color-mix(in srgb, ${accent} 10%, transparent)`,
+  "--surface-user": (accent: string) =>
+    `color-mix(in oklab, ${accent} 13%, var(--surface-canvas))`,
+};
+
+/** Above 35 %, words over a colourful picture fall below a contrast of 4.5. */
+export const BACKDROP_STRENGTH = { min: 10, max: 35, step: 5 } as const;
+
 export const APPEARANCE_SETTINGS = [
-  CONVERSATION_WIDTH,
   THEME,
   FONT_SIZE,
+  CONVERSATION_WIDTH,
   FONT_FAMILY,
   FONT_FAMILY_MONO,
 ] as const;
@@ -246,29 +292,33 @@ export function sanitizeAppearance(value: unknown): AppearanceState {
       ...state,
       [setting.key]: setting.sanitize(source[setting.key]),
     }),
-    { ...APPEARANCE_DEFAULTS, importedTheme },
+    {
+      ...APPEARANCE_DEFAULTS,
+      importedTheme,
+      accent: /^#[0-9a-f]{6}$/i.test(String(source.accent))
+        ? String(source.accent)
+        : "",
+      backdrop:
+        BACKDROPS.find((backdrop) => backdrop === source.backdrop) ?? "none",
+      backdropStrength: clampNumber(
+        source.backdropStrength,
+        BACKDROP_STRENGTH.min,
+        BACKDROP_STRENGTH.max,
+        APPEARANCE_DEFAULTS.backdropStrength,
+      ),
+      greeting:
+        typeof source.greeting === "string" ? source.greeting.slice(0, 120) : "",
+    },
   );
   return state.theme === "imported" && !importedTheme
     ? { ...state, theme: "system" }
     : state;
 }
 
-export function readAppearance(): AppearanceState {
-  try {
-    return sanitizeAppearance(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}"));
-  } catch {
-    // Appearance is a convenience; unreadable storage must not block startup.
-    return { ...APPEARANCE_DEFAULTS };
-  }
-}
-
-export function writeAppearance(state: AppearanceState): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Quota or a private-mode window: the session still honours the choice.
-  }
-}
+export const appearanceStore = storedState(
+  "deepcode.desktop.appearance.v1",
+  sanitizeAppearance,
+);
 
 /**
  * Push the state onto `root`, clearing anything left at its default so the
@@ -309,7 +359,13 @@ export function applyAppearance(state: AppearanceState, root: HTMLElement): void
     applyAppearanceSetting(setting.key, state[setting.key], root);
   }
 
+  // Clears every token first, so the accent goes on after it.
   applyImportedTheme(state.theme === "imported" ? state.importedTheme : null, root);
+  if (state.accent) {
+    for (const [token, mix] of Object.entries(ACCENT_TOKENS)) {
+      root.style.setProperty(token, mix(state.accent));
+    }
+  }
 
   if (state.theme === "system") {
     root.removeAttribute("data-theme");

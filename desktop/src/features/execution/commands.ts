@@ -7,9 +7,17 @@ export type ComposerCommand =
   | { type: "paper" }
   | { type: "review" }
   | { type: "fork" }
+  | { type: "rewind" }
+  | { type: "clear" }
+  | { type: "compact" }
   | { type: "rename"; title: string }
   | { type: "model"; model: string | null }
   | { type: "permission"; accessPreset: ExecutionAccessPreset | null };
+
+/** What `/goal` does to the Goal card above the message box. */
+export type GoalCommand =
+  | { type: "goal"; action: "write"; objective: string }
+  | { type: "goal"; action: "pause" | "resume" };
 
 export interface CommandDefinition {
   name: string;
@@ -20,9 +28,25 @@ export interface CommandDefinition {
 export const commandDefinitions: CommandDefinition[] = [
   { name: "new", usage: "/new", description: "Create a code Session" },
   { name: "paper", usage: "/paper", description: "Create a Paper2Code Session" },
+  { name: "goal", usage: "/goal ", description: "Set a Goal to work until it is met" },
   { name: "review", usage: "/review", description: "Open the Review workbench" },
   { name: "fork", usage: "/fork", description: "Fork into an isolated worktree" },
+  {
+    name: "compact",
+    usage: "/compact",
+    description: "Sum up the conversation so far, to make room",
+  },
+  {
+    name: "clear",
+    usage: "/clear",
+    description: "Let DeepCode forget the conversation so far",
+  },
   { name: "rename", usage: "/rename ", description: "Rename this Session" },
+  {
+    name: "rewind",
+    usage: "/rewind",
+    description: "Go back to before your last message",
+  },
   { name: "model", usage: "/model ", description: "Set a model or use default" },
   {
     name: "permissions",
@@ -32,7 +56,7 @@ export const commandDefinitions: CommandDefinition[] = [
 ];
 
 export type CommandParseResult =
-  | { ok: true; command: ComposerCommand }
+  | { ok: true; command: ComposerCommand | GoalCommand }
   | { ok: false; message: string };
 
 function requireNoArgument(
@@ -57,7 +81,8 @@ export function parseComposerCommand(
   t: TFunction,
 ): CommandParseResult | null {
   const input = value.trim();
-  if (!input.startsWith("/")) return null;
+  // A path or a comment starts with a slash too, and is an ordinary message.
+  if (!/^\/[a-z-]*(\s|$)/i.test(input)) return null;
   const separator = input.search(/\s/);
   const name = (
     separator === -1 ? input.slice(1) : input.slice(1, separator)
@@ -68,10 +93,21 @@ export function parseComposerCommand(
     case "new":
     case "paper":
     case "review":
-    case "fork": {
+    case "fork":
+    case "rewind":
+    case "clear":
+    case "compact": {
       const error = requireNoArgument(name, argument, t);
       return error ?? { ok: true, command: { type: name } };
     }
+    case "goal":
+      return {
+        ok: true,
+        command:
+          argument === "pause" || argument === "resume"
+            ? { type: "goal", action: argument }
+            : { type: "goal", action: "write", objective: argument },
+      };
     case "rename":
       return argument
         ? { ok: true, command: { type: "rename", title: argument } }

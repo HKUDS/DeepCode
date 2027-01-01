@@ -1,0 +1,4 @@
+interface:
+  display_name: "Pet Maker"
+  short_description: "Draw a companion for DeepCode"
+  default_prompt: "Use $pet-maker to draw me a companion: "

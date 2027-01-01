@@ -116,10 +116,7 @@
 }
 
 .review {
-  padding: 9px 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-inset);
+  padding: 6px 0 10px;
   color: var(--text-secondary);
 }
 

@@ -18,6 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from core.agent_runtime.context import EnvironmentContext  # noqa: E402
+from core.agent_runtime.runner import DEFAULT_ERROR_MESSAGE  # noqa: E402
 from core.agent_runtime.tools.base import Tool, tool_parameters  # noqa: E402
 from core.agent_runtime.tools.registry import ToolRegistry  # noqa: E402
 from core.events import (  # noqa: E402
@@ -29,6 +30,7 @@ from core.events import (  # noqa: E402
     AgentReasoningDelta,
     AgentReasoningStarted,
     AgentSession,
+    ErrorEvent,
     Event,
     Interrupt,
     ModelUsageRecorded,
@@ -369,7 +371,7 @@ async def test_streamed_reasoning_is_ordered_before_visible_answer():
     start_index = event_types.index("agent_reasoning_started")
     completed_index = event_types.index("agent_reasoning_completed")
     answer_delta_index = event_types.index("agent_message_delta")
-    assert start_index < answer_delta_index < completed_index
+    assert start_index < completed_index < answer_delta_index
     deltas = [
         event.msg for event in events if isinstance(event.msg, AgentReasoningDelta)
     ]
@@ -377,6 +379,53 @@ async def test_streamed_reasoning_is_ordered_before_visible_answer():
         (ReasoningChannel.SUMMARY, "Checked inputs."),
         (ReasoningChannel.PROVIDER_TRACE, "provider trace"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_thought_ends_when_the_answer_begins_and_a_later_one_is_its_own():
+    class ThinksAgain(ScriptedProvider):
+        async def chat_stream_with_retry(self, **kwargs: Any) -> LLMResponse:
+            think, say = kwargs["on_reasoning_delta"], kwargs["on_content_delta"]
+            await think("first ", ReasoningChannel.PROVIDER_TRACE)
+            await say("\n")
+            await think("thought", ReasoningChannel.PROVIDER_TRACE)
+            await say("Well, ")
+            await think("second", ReasoningChannel.PROVIDER_TRACE)
+            await say("done.")
+            return self.responses[0]
+
+    response = LLMResponse(
+        content="\nWell, done.", reasoning_content="first thoughtsecond"
+    )
+    session = _session(ThinksAgain([response]), streaming=True)
+
+    await session.submit(UserInput(text="solve"))
+    events = [event.msg for event in session.drain_events()]
+
+    kinds = [
+        event.type
+        for event in events
+        if event.type.startswith("agent_")
+        and not event.type.endswith("delta")
+        or isinstance(event, AgentMessageDelta)
+    ]
+    assert kinds == [
+        "agent_reasoning_started",
+        "agent_message_delta",
+        "agent_reasoning_completed",
+        "agent_message_delta",
+        "agent_reasoning_started",
+        "agent_reasoning_completed",
+        "agent_message_delta",
+        "agent_message_completed",
+        "agent_message",
+    ]
+    completed = [
+        event for event in events if isinstance(event, AgentReasoningCompleted)
+    ]
+    assert [event.trace_text for event in completed] == ["first thought", "second"]
+    assert len({event.reasoning_id for event in completed}) == 2
+    assert session.history[-1]["reasoning_content"] == "first thoughtsecond"
 
 
 @pytest.mark.asyncio
@@ -562,6 +611,84 @@ async def test_streaming_turn_preserves_commentary_and_final_message_items():
         for index, event_type in enumerate(ordered_types)
         if event_type == "agent_message_completed"
     )
+
+
+@pytest.mark.asyncio
+async def test_a_broken_answer_keeps_the_text_it_already_showed():
+    class Breaks(ScriptedProvider):
+        async def chat_stream_with_retry(self, **kwargs: Any) -> LLMResponse:
+            await kwargs["on_content_delta"]("Half an ")
+            await kwargs["on_content_delta"]("answer")
+            return self.responses[0]
+
+    failure = LLMResponse(content="Connection lost.", finish_reason="error")
+    session = _session(Breaks([failure]), streaming=True)
+
+    await session.submit(UserInput(text="hi"))
+    events = [event.msg for event in session.drain_events()]
+
+    shown = next(event for event in events if isinstance(event, AgentMessageDelta))
+    kept = next(event for event in events if isinstance(event, AgentMessageCompleted))
+    error = next(event for event in events if isinstance(event, AgentMessage))
+    assert (kept.message_id, kept.text) == (shown.message_id, "Half an answer")
+    assert kept.phase is AgentMessagePhase.FINAL_ANSWER
+    assert error.text == "Connection lost."
+    assert error.message_id != kept.message_id
+
+
+@pytest.mark.parametrize(
+    ("streamed", "content", "told"),
+    [
+        ("Half an answer", "Connection lost.", "Connection lost."),
+        ("", "Connection lost.", "Connection lost."),
+        # The provider marked the broken answer itself as the error.
+        ("Half an answer", "Half an answer", DEFAULT_ERROR_MESSAGE),
+    ],
+)
+@pytest.mark.parametrize(
+    "goes_on_with", ["a follow-up", "one still being saved", "a shorter request"]
+)
+@pytest.mark.asyncio
+async def test_a_broken_answer_is_told_when_the_turn_goes_on(
+    streamed, content, told, goes_on_with
+):
+    class Breaks(ScriptedProvider):
+        async def chat_stream_with_retry(self, **kwargs: Any) -> LLMResponse:
+            response = await self.chat_with_retry(**kwargs)
+            text = streamed if self.calls == 1 else response.content
+            if text:
+                await kwargs["on_content_delta"](text)
+            return response
+
+    broken = LLMResponse(content=content, finish_reason="error")
+    if goes_on_with == "a shorter request":
+        broken.error_code = "context_length_exceeded"
+    provider = Breaks([broken, LLMResponse(content="Done.", finish_reason="stop")])
+    waiting = [{"role": "user", "content": "also do B"}]
+
+    async def follow_up(close_if_empty: bool = False) -> list[dict[str, Any]]:
+        ready = {
+            "a follow-up": True,
+            "one still being saved": close_if_empty,
+            "a shorter request": False,
+        }[goes_on_with]
+        return [waiting.pop()] if provider.calls and ready and waiting else []
+
+    session = _session(provider, streaming=True, injection_callback=follow_up)
+    await session.submit(UserInput(text="hi"))
+    events = [event.msg for event in session.drain_events()]
+
+    assert [
+        (type(event), getattr(event, "text", None) or event.message)
+        for event in events
+        if isinstance(event, AgentMessageCompleted | ErrorEvent)
+    ] == [
+        *([(AgentMessageCompleted, streamed)] if streamed else []),
+        (ErrorEvent, told),
+        (AgentMessageCompleted, "Done."),
+    ]
+    assert all(event.warning for event in events if isinstance(event, ErrorEvent))
+    assert events[-1].stop_reason == "completed"
 
 
 @pytest.mark.asyncio

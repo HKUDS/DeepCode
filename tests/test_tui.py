@@ -17,6 +17,7 @@ import sys
 import threading
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import pytest
@@ -1509,8 +1510,6 @@ def test_goal_edit_and_steer_remain_available_while_work_runs_in_background(
     from core.domain import ThreadGoalStatus
     from core.sessions import SessionStore, ThreadGoalStore
 
-    from types import SimpleNamespace
-
     provider_started = threading.Event()
     allow_reply = threading.Event()
     reply_timed_out = threading.Event()
@@ -1676,6 +1675,27 @@ def test_goal_continue_command_uses_the_shared_goal_extension():
     assert result.refresh_session is True
 
 
+def test_a_goal_is_paused_while_the_work_that_ended_it_is_taken_back():
+    from cli.tui.goal_controller import TuiGoalController
+    from core.domain import ThreadGoal, ThreadGoalStatus
+
+    goal = ThreadGoal(
+        thread_id="ses_1", objective="ship it", status=ThreadGoalStatus.COMPLETE
+    )
+    outcome = SimpleNamespace(reason="all done", decided_by_turn_id="turn_2")
+    turns = [SimpleNamespace(id="turn_1"), SimpleNamespace(id="turn_2")]
+    client = SimpleNamespace(
+        goals=SimpleNamespace(read_state=lambda _id, limit: (goal, outcome, ())),
+        session_id="ses_1",
+        list_turns=lambda: turns,
+    )
+    controller = TuiGoalController(SimpleNamespace(thread_client=client))
+    assert "Goal complete" in asyncio.run(controller.execute("")).message
+    turns.pop()
+    text = asyncio.run(controller.execute("")).message
+    assert "Goal paused" in text and "all done" not in text
+
+
 def test_new_resets_history_and_model_switch_keeps_it(monkeypatch, tmp_path, capsys):
     rc, _provider = _run_tui(
         monkeypatch,
@@ -1758,7 +1778,8 @@ def test_clear_keeps_the_same_persistent_session(monkeypatch, tmp_path, capsys):
 
     sessions = SessionStore(tmp_path / "sessions").list_sessions()
     assert len(sessions) == 1
-    assert sessions[0].message_count == 4
+    # The two exchanges, and the mark that keeps the first from the model.
+    assert sessions[0].message_count == 5
 
 
 def test_session_persisted_and_resumable(monkeypatch, tmp_path, capsys):
@@ -2048,6 +2069,102 @@ def test_retry_command_reruns_the_last_turn_as_a_new_turn(
         "solve the task",
         "second answer",
     ]
+
+
+def test_rewind_command_goes_back_and_can_be_undone(monkeypatch, tmp_path, capsys):
+    rc, _provider = _run_tui(
+        monkeypatch,
+        tmp_path,
+        "/rewind\none\ntwo\n/rewind\n/rewind\n/rewind undo\n/rewind undo\n"
+        "/rewind undo\n/rewind\nthree\n/exit\n",
+        ["first answer", "second answer", "third answer"],
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "nothing was said yet" in out
+    assert "went back to before “two”, 1 Turn put away" in out
+    assert out.count("the conversation is back") == 2
+    assert out.count("nothing to undo here") == 1
+
+    from core.sessions.store import SessionStore
+
+    store = SessionStore(tmp_path / "sessions")
+    stored = store.get_session(store.list_sessions()[0].session_id)
+    assert [message.content for message in stored.messages] == [
+        "one",
+        "first answer",
+        "three",
+        "third answer",
+    ]
+
+
+def test_rewind_asks_which_message_and_whether_the_files_too(monkeypatch):
+    from cli.tui import commands
+    from cli.tui.picker import PickerChoice
+    from core.sessions import Session, SessionMessage
+
+    said = [
+        ("fix it\nplease", None, "start"),
+        ("Continue the Goal", "goal_1", "goal_continuation"),
+        ("use tabs", "goal_1", "queue"),
+        ("never written", "goal_1", None),
+        ("ok", None, "start"),
+    ]
+    turns = [
+        SimpleNamespace(id=f"t{n}", thread_id="s", prompt=text, goal_id=goal)
+        for n, (text, goal, _source) in enumerate(said)
+    ]
+    session = Session(
+        "s",
+        messages=[
+            SessionMessage("user", text, metadata={"turnId": f"t{n}", "source": source})
+            for n, (text, _goal, source) in enumerate(said)
+            if source
+        ],
+    )
+    calls = []
+    client = SimpleNamespace(
+        session_id="s",
+        list_turns=lambda: turns,
+        rewind_preview=lambda turn_id: {
+            "files": [
+                {
+                    "path": path,
+                    "effect": "revert",
+                    "note": note,
+                    "revision": f"{path} as seen",
+                }
+                for path, note in (("a.py", None), ("mine.py", "changed_since"))
+            ],
+            "unrecordedFiles": [],
+            "incomplete": False,
+            "lastTurnId": "t2",
+        },
+        rewind=lambda *args: (
+            calls.append(args)
+            or {"rewindId": "r1", "turnIds": ["t0", "t1", "t2"], "files": [*args[2]]}
+        ),
+    )
+    drafts = []
+    app = SimpleNamespace(
+        thread_client=client,
+        bridge=SimpleNamespace(store=SimpleNamespace(get_session=lambda _id: session)),
+        reader=SimpleNamespace(interactive=True, keep_draft=drafts.append),
+    )
+    shown = []
+
+    async def choose_last(picker):
+        items = picker._scopes[0].items
+        shown.append([item.title for item in items])
+        return PickerChoice(items[picks.pop(0)].value)
+
+    monkeypatch.setattr(commands.Picker, "run", choose_last)
+    picks = [2, 0]
+    text = asyncio.run(commands.dispatch(app, "/rewind"))
+    assert shown[0] == ["ok", "use tabs", "fix it"]
+    assert calls == [("t0", "t2", {"a.py": "a.py as seen"})]
+    assert drafts == ["fix it\nplease"]
+    assert "3 Turns put away" in text and "stay as they are: mine.py" in text
 
 
 def test_command_argument_completion_comes_from_the_registry(tmp_path):

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type {
   ConfigScope,
   SkillDetail,
 } from "../../generated/app-server";
+import { configScopeLabel } from "../../app/configScope";
 import type { ClientRuntime } from "../../rpc/contracts";
 import { useSkillCatalog } from "../skills/useSkillCatalog";
 
@@ -29,6 +31,7 @@ export function useSkillManagement(
   runtime: ClientRuntime,
   projectId: string | null,
 ) {
+  const { t } = useTranslation();
   const catalog = useSkillCatalog(runtime, projectId);
   const refreshCatalog = catalog.refresh;
   const replaceCatalog = catalog.replace;
@@ -47,7 +50,8 @@ export function useSkillManagement(
     if (!selected || state.projectId !== projectId) return;
     const current = catalog.skills.find((skill) => skill.id === selected.id);
     if (current?.revision === selected.revision) return;
-    generation.current += 1;
+    // The generation stays: a change under way, such as this Skill's own
+    // deletion, still has to end the loading state.
     setState((value) => ({ ...value, selectedSkill: null }));
   }, [catalog.skills, projectId, state.projectId, state.selectedSkill]);
 
@@ -85,6 +89,11 @@ export function useSkillManagement(
     },
     [projectId, runtime],
   );
+
+  const closeSkill = useCallback(() => {
+    generation.current += 1;
+    setState({ ...emptyState, projectId });
+  }, [projectId]);
 
   const mutate = useCallback(
     async (operation: (requestGeneration: number) => Promise<void>) => {
@@ -143,15 +152,31 @@ export function useSkillManagement(
         });
         if (generation.current !== requestGeneration) return;
         replaceCatalog(result);
+        const changed = result.skills.find((skill) => skill.id === skillId);
         setState((current) => ({
           ...current,
           selectedSkill:
             current.selectedSkill?.id === skillId
-              ? null
+              ? changed
+                ? { ...current.selectedSkill, ...changed }
+                : null
               : current.selectedSkill,
         }));
+        // Off in either place is off.
+        if (enabled && changed && !changed.enabled) {
+          throw new Error(
+            t(
+              "skills.offElsewhere",
+              "{{name}} is still off, because it is turned off in “{{scope}}”. Set “Store changes in” to “{{scope}}” and turn it on there.",
+              {
+                name: changed.displayName ?? changed.name,
+                scope: configScopeLabel(scope === "user" ? "project" : "user", t),
+              },
+            ),
+          );
+        }
       }),
-    [mutate, projectId, replaceCatalog, runtime],
+    [mutate, projectId, replaceCatalog, runtime, t],
   );
 
   const deleteSkill = useCallback(
@@ -186,6 +211,7 @@ export function useSkillManagement(
     error: catalog.error ?? visible.error,
     refresh,
     selectSkill,
+    closeSkill,
     importSkill,
     setEnabled,
     deleteSkill,

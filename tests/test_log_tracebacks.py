@@ -75,6 +75,30 @@ def test_the_service_log_keeps_tracebacks_without_blank_lines(tmp_path: Path):
     _assert_traceback(stdlib_part)
 
 
+def test_no_log_file_holds_a_key_from_an_address(tmp_path: Path):
+    path = tmp_path / "service.log"
+    setup_logging(
+        LoggerConfig(transports=["console", "global_file"]),
+        workspace_root=tmp_path,
+        force=True,
+        console_sink=RotatingFileHandler(path, encoding="utf-8"),
+    )
+    url = "https://me:LAB-1@mcp.example/mcp?exaApiKey=LAB-2"
+    logging.getLogger("httpx").info('HTTP Request: POST %s "HTTP/1.1 401"', url)
+    try:
+        raise ValueError(f"Client error '401 Unauthorized' for url '{url}'")
+    except ValueError:
+        logger.exception("MCP server failed")
+    logger.complete()
+
+    written = [path, *(tmp_path / "logs").glob("server-*.jsonl")]
+    assert len(written) == 2
+    for log in written:
+        text = log.read_text(encoding="utf-8")
+        assert "LAB-" not in text
+        assert text.count("https://mcp.example/mcp?…") == 2
+
+
 def test_the_console_keeps_tracebacks(tmp_path: Path):
     sink = io.StringIO()
     setup_logging(LoggerConfig(transports=["console"]), force=True, console_sink=sink)
@@ -101,3 +125,9 @@ def test_the_jsonl_log_keeps_tracebacks(tmp_path: Path, via_stdlib: bool):
     ]
     row = next(row for row in rows if row["message"].endswith("saw it fail"))
     _assert_traceback(row["exception"])
+
+
+def test_a_bad_log_call_does_not_stop_the_work(capsys):
+    setup_logging(LoggerConfig(transports=["console"]), force=True)
+    logging.getLogger("tracebacks.test").warning("two {} {}", 1, 2)
+    assert "--- Logging error ---" in capsys.readouterr().err

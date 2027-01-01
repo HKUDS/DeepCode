@@ -4,76 +4,80 @@
   width: 100%;
   grid-template-columns: minmax(0, 1fr) 28px;
   align-items: center;
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
+  border-radius: var(--radius-xs);
+  color: var(--text-primary);
 }
 
 .row:hover {
   background: var(--surface-hover);
-  color: var(--text-primary);
 }
 
 .row[data-active="true"] {
   background: var(--surface-selected);
-  color: var(--text-primary);
 }
 
 .sessionButton {
   display: grid;
   min-width: 0;
   min-height: 30px;
-  grid-template-columns: 9px minmax(0, 1fr);
+  grid-template-columns: 16px minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   padding: 0 2px 0 9px;
   color: inherit;
   text-align: left;
 }
 
 .copy {
-  display: block;
-  min-width: 0;
-}
-
-.copy strong {
-  display: block;
   overflow: hidden;
+  font-size: var(--text-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .copy strong {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
+}
+
+.copy small {
+  margin-left: 6px;
+  color: var(--text-tertiary);
+  font-size: inherit;
 }
 
 .beacon {
   width: 7px;
   height: 7px;
-  border: 1.5px solid var(--border-strong);
-  border-radius: var(--radius-pill);
-  background: var(--surface-sidebar);
+  border: 1.5px solid var(--border-emphasis);
+  border-radius: 50%;
+  justify-self: center;
 }
 
 .beacon[data-status="running"] {
+  width: 11px;
+  height: 11px;
+  border-color: var(--signal) var(--border-strong) var(--border-strong);
+  animation: beacon-turn 0.9s linear infinite;
+}
+
+.beacon[data-status="queued"] {
+  border-style: dotted;
   border-color: var(--signal);
-  background: var(--signal);
-  box-shadow: 0 0 0 3px var(--signal-soft);
-  animation: beacon-pulse 1.8s ease-in-out infinite;
 }
 
 .beacon[data-status="waiting"] {
-  border-color: var(--attention);
-  background: var(--attention);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--attention) 40%, #f5a524);
+}
+
+.beacon[data-status="done"] {
+  border-color: var(--success);
+  background: var(--success);
 }
 
 .beacon[data-status="failed"] {
   border-color: var(--danger);
   background: var(--danger);
-}
-
-.beacon[data-status="idle"] {
-  border-color: var(--success);
 }
 
 .moreButton {
@@ -88,8 +92,20 @@
 
 .row:hover .moreButton,
 .row[data-active="true"] .moreButton,
-.moreButton[aria-expanded="true"] {
+.moreButton[aria-expanded="true"],
+.moreButton:focus-visible {
   opacity: 1;
+}
+
+/* A finger cannot hover. */
+:global([data-drawer]) .moreButton {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .moreButton {
+    opacity: 1;
+  }
 }
 
 .moreButton:hover:not(:disabled) {
@@ -102,7 +118,7 @@
   min-width: 0;
   min-height: 42px;
   grid-column: 1 / -1;
-  grid-template-columns: 9px minmax(0, 1fr) 24px 24px;
+  grid-template-columns: 16px minmax(0, 1fr) 24px 24px;
   align-items: center;
   gap: 5px;
   padding: 5px 6px 5px 9px;
@@ -139,93 +155,6 @@
   color: var(--text-primary);
 }
 
-.menu,
-.confirmation {
-  position: absolute;
-  z-index: 30;
-  top: calc(100% + 6px);
-  right: 0;
-  width: 178px;
-  padding: 6px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-menu);
-}
-
-.menu button {
-  display: flex;
-  width: 100%;
-  min-height: 37px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  text-align: left;
-}
-
-.menu button:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.menu .deleteAction {
-  color: var(--danger);
-}
-
-.confirmation {
-  width: 248px;
-  padding: 14px;
-}
-
-.confirmation p {
-  display: grid;
-  gap: 3px;
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-bold);
-}
-
-.confirmation p span {
-  color: var(--text-tertiary);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-regular);
-  line-height: 1.4;
-}
-
-.confirmation > div {
-  display: flex;
-  justify-content: flex-end;
-  gap: 7px;
-  margin-top: 13px;
-}
-
-.confirmation button {
-  min-height: 34px;
-  padding: 0 11px;
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-size: var(--text-2xs);
-}
-
-.confirmation button:hover:not(:disabled) {
-  background: var(--surface-hover);
-}
-
-.confirmation .confirmArchive,
-.confirmation .confirmDelete {
-  background: var(--danger);
-  color: var(--text-on-accent);
-}
-
-.confirmation .confirmArchive:hover:not(:disabled),
-.confirmation .confirmDelete:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 86%, black);
-}
-
 .srOnly {
   position: absolute;
   width: 1px;
@@ -237,9 +166,9 @@
   border: 0;
 }
 
-@keyframes beacon-pulse {
-  50% {
-    box-shadow: 0 0 0 5px var(--signal-faint);
+@keyframes beacon-turn {
+  to {
+    transform: rotate(1turn);
   }
 }
 

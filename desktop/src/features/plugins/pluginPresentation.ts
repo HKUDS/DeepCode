@@ -16,9 +16,15 @@ export function pluginStatusLabel(status: PluginInfo["status"], t: TFunction): s
   }
 }
 
-/** One component a plugin provides, in words: its kind and whether it works. */
-export function pluginComponentLabel(component: Component, t: TFunction): string {
-  return `${componentKindLabel(component.kind, t)}: ${componentStatusLabel(component.status, t)}`;
+/** A part of a plugin that DeepCode does not use, in words: what and how many. */
+export function unusedPartLabel(component: Component, t: TFunction): string {
+  const kind = componentKindLabel(component.kind, t);
+  return component.itemCount === null
+    ? kind
+    : t("plugins.unused.part", "{{kind}} ({{total}})", {
+        kind,
+        total: component.itemCount,
+      });
 }
 
 function componentKindLabel(kind: Component["kind"], t: TFunction): string {
@@ -27,18 +33,22 @@ function componentKindLabel(kind: Component["kind"], t: TFunction): string {
       return t("plugins.component.skills", "Skills");
     case "mcp":
       return t("plugins.component.mcp", "MCP servers");
+    case "commands":
+      return t("plugins.component.commands", "Commands");
+    case "agents":
+      return t("plugins.component.agents", "Agents");
+    case "hooks":
+      return t("plugins.component.hooks", "Hooks");
+    case "lsp":
+      return t("plugins.component.lsp", "Language servers");
+    case "apps":
+      return t("plugins.component.apps", "ChatGPT apps");
   }
 }
 
-function componentStatusLabel(status: Component["status"], t: TFunction): string {
-  switch (status) {
-    case "ready":
-      return t("plugins.component.ready", "ready");
-    case "unsupported":
-      return t("plugins.component.unsupported", "not supported");
-    case "invalid":
-      return t("plugins.component.invalid", "invalid");
-  }
+/** The kind of work a catalog files a plugin under; a new kind as it comes. */
+export function pluginCategoryLabel(category: string, t: TFunction): string {
+  return t(`plugins.category.${category}`, category[0].toUpperCase() + category.slice(1));
 }
 
 /** How serious a plugin's diagnostic is, in words. */

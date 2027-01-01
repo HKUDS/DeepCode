@@ -32,6 +32,7 @@ def test_runtime_probe_imports_lazy_desktop_capabilities(monkeypatch):
     assert result["bundledSkills"] == [
         "frontend-design",
         "mcp-builder",
+        "pet-maker",
         "review-agent",
         "security-best-practices",
         "security-ownership-map",

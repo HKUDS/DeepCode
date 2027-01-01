@@ -1,4 +1,4 @@
-import type { TFunction } from "i18next";
+import i18n, { type TFunction } from "i18next";
 
 import type {
   Goal,
@@ -6,6 +6,8 @@ import type {
   GoalReview,
   Turn,
 } from "../../generated/app-server";
+import { serviceText } from "../../app/serviceText";
+import { agentStopText } from "../execution/itemPresentation";
 
 export type GoalPresentationStatus =
   | "working"
@@ -13,6 +15,7 @@ export type GoalPresentationStatus =
   | "finishing"
   | "paused"
   | "blocked"
+  | "stopped"
   | "budget_limited"
   | "complete";
 
@@ -38,6 +41,8 @@ export function goalStatusLabel(
       return t("goal.status.paused", "Paused");
     case "blocked":
       return t("goal.status.blocked", "Needs input");
+    case "stopped":
+      return t("goal.status.stopped", "Stopped");
     case "budget_limited":
       return t("goal.status.budgetLimited", "Budget reached");
     case "complete":
@@ -49,8 +54,9 @@ export function goalStatusLabel(
 export function deriveGoalPresentation(
   goal: Goal,
   turns: readonly Turn[],
-  decidingTurnId: string | null = null,
+  outcome: GoalOutcome | null = null,
 ): GoalPresentation {
+  const decidingTurnId = outcome?.decidedByTurnId;
   const linkedTurns = turns.filter((turn) => turn.goalId === goal.id);
   const liveTurn =
     linkedTurns
@@ -66,6 +72,9 @@ export function deriveGoalPresentation(
       decidingTurn && !isTerminal(decidingTurn.status)
         ? "finishing"
         : "complete";
+  } else if (goal.status === "blocked" && outcome?.source === "runtime") {
+    // The agent asks for nothing: DeepCode stopped the work.
+    status = "stopped";
   } else {
     status = goal.status;
   }
@@ -102,10 +111,33 @@ export function outcomeDecider(
   }
 }
 
+/** Why a Goal ended: DeepCode's own stops in the user's language. */
+export function outcomeReason(outcome: GoalOutcome, t: TFunction): string {
+  switch (outcome.reasonCode) {
+    case "no_work":
+      return t("goal.stopped.noWork", "The last automatic Turns did no work.");
+    case "no_step_succeeded":
+      return t(
+        "goal.stopped.noStepSucceeded",
+        "No step of the last automatic Turns succeeded.",
+      );
+    case "no_decision":
+      return t(
+        "goal.stopped.noDecision",
+        "DeepCode went on by itself many times, and the agent never said whether the Goal is met.",
+      );
+    case "error":
+      // What went wrong says more than that something did.
+      return serviceText(outcome.reason);
+    default:
+      return agentStopText(outcome.reasonCode, t) ?? serviceText(outcome.reason);
+  }
+}
+
 export function formatOutcomeTime(value: string): string {
   const timestamp = new Date(value);
   if (Number.isNaN(timestamp.getTime())) return value;
-  return timestamp.toLocaleString(undefined, {
+  return timestamp.toLocaleString(i18n.language, {
     dateStyle: "medium",
     timeStyle: "short",
   });

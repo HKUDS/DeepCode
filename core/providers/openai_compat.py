@@ -18,6 +18,7 @@ from loguru import logger
 from openai import Omit
 
 from core.observability import log_llm_call
+from core.observability.records import hide_url_secrets
 
 if os.environ.get("LANGFUSE_SECRET_KEY") and importlib.util.find_spec("langfuse"):
     from langfuse.openai import AsyncOpenAI
@@ -1188,7 +1189,7 @@ class OpenAICompatProvider(LLMProvider):
             body if isinstance(body, str) else str(body) if body is not None else ""
         )
         msg = (
-            f"Error: {body_text.strip()[:500]}"
+            f"Error: {LLMProvider._error_body_text(body)[:500]}"
             if body_text.strip()
             else f"Error calling LLM: {e}"
         )
@@ -1201,7 +1202,7 @@ class OpenAICompatProvider(LLMProvider):
         ):
             msg += (
                 "\nHint: this is a local model endpoint. Check that the local server is reachable at "
-                f"{api_base or spec.default_api_base}, and if you are using a proxy/tunnel, make sure it "
+                f"{hide_url_secrets(api_base or spec.default_api_base, keep_path=True)}, and if you are using a proxy/tunnel, make sure it "
                 "can reach your local Ollama/vLLM service instead of routing localhost through the remote host."
             )
 
@@ -1210,7 +1211,7 @@ class OpenAICompatProvider(LLMProvider):
             getattr(response, "headers", None)
         )
         if retry_after is None:
-            retry_after = LLMProvider._extract_retry_after(msg)
+            retry_after = LLMProvider._extract_retry_after(body_text or msg)
         return LLMResponse(
             content=msg,
             finish_reason="error",
@@ -1388,15 +1389,17 @@ class OpenAICompatProvider(LLMProvider):
                 stream, timeout_s=idle_timeout_s
             ):
                 chunks.append(chunk)
-                if on_content_delta and chunk.choices:
-                    text = getattr(chunk.choices[0].delta, "content", None)
-                    if text:
-                        await on_content_delta(text)
+                # One chunk can hold the end of the thinking and the first
+                # words of the answer.
                 if chunk.choices:
                     await self._emit_stream_reasoning(
                         chunk.choices[0].delta,
                         on_reasoning_delta,
                     )
+                if on_content_delta and chunk.choices:
+                    text = getattr(chunk.choices[0].delta, "content", None)
+                    if text:
+                        await on_content_delta(text)
             if not any(
                 choice.finish_reason is not None
                 for chunk in chunks

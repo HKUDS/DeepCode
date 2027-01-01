@@ -5,8 +5,73 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
-## 2026-12-29 · Test signup emails with Atomic Mail
+## 2026-12-31 · Go back to before a message, side-by-side Sessions and a companion
 
+- **Go back to before a message, with the files.** In Desktop and the browser,
+  choose **↶** beside a message you sent, or enter `/rewind` for the last one.
+  The message and everything after it are put away, the files changed since then
+  change back, whether DeepCode edited them or a command did, and the text
+  returns to the message box. You see the files first and choose. Those that you
+  or another program changed later are marked and are not chosen for you. Until
+  you send anything else, **Undo** reverses this. The TUI has `/rewind` and
+  `/rewind undo`. See
+  [Sessions](docs/guide/sessions.md#go-back-to-before-a-message) for what cannot
+  come back.
+- **Several Sessions at once.** Each Session has its own address. In the
+  browser, drag one to the right half of the page to see it beside the open one,
+  or open it in a new window. A dot marks a Session that finished while you were
+  elsewhere, and in the browser a system notice can tell you when one needs you.
+  The service runs eight Turns at once instead of two. Sessions in the same
+  folder still take turns.
+- **A companion.** A lanternfish shows whether your Sessions are busy, waiting,
+  finished or stopped on an error, and lets you answer an approval from the page
+  you are on. The new `pet-maker` Skill draws one of your own, and pets made for
+  Codex work too. Choose **None** in **Settings → Companion** to hide it. See
+  [Companion and windows](docs/guide/make-it-yours.md).
+- **Every page and button gone over.** In a project that is a folder inside a
+  larger repository, the review panel now shows, opens and discards the right
+  files. A large change no longer empties the whole list. With its default
+  options, Paper2Code starts without a `tools` section in the settings file. When
+  the browser loses the connection and cannot confirm a message you sent, the
+  page says that it may have arrived.
+- **Before you update.** The database moves to version 20, and an older DeepCode
+  can no longer open it. Automations, also the ones you already have, now follow
+  the access of their own Session or your default. With **Full access** they no
+  longer ask, so choose **Ask** in the automation's Session if you want it to.
+
+## 2026-12-30 · Plugins made for Claude Code and Codex
+
+- **Install plugins from GitHub.** In **Extensions → Plugins**, search the
+  catalogs of Claude Code and Codex, or paste a GitHub address. The command line
+  has `deepcode plugin search`, `install` and `update`. A plugin never updates by
+  itself.
+- **See what is inside first.** Before anything is installed, DeepCode lists the
+  Skills, the command or address of each MCP server, the keys it needs, and the
+  repository and commit it came from.
+- **What DeepCode uses.** Skills and MCP servers work. Commands, agents, hooks,
+  language servers and ChatGPT apps are never run, and the plugin's page lists
+  them. See [Plugins](docs/LOCAL_PLUGINS.md).
+- **Type MCP keys on the page.** DeepCode keeps a key in a private file, gives it
+  only to that server and never shows it again. In Desktop and the browser, a
+  server is tested as soon as you add it, or once you have typed its key or signed
+  in, and turned on if the test passes.
+
+## 2026-12-29 · A new look for Desktop and Web
+
+- **A quieter page.** Light and dark themes are neutral, with one blue taken from
+  the logo. Each step, result and answered approval takes one line. Code colours
+  follow the theme you chose, not the one of the system.
+- **Approvals you can read.** The card asks a plain question and shows the change
+  or the command itself, which used to be folded away under the arguments.
+- **Less to look for.** Skills, plugins and MCP share the **Extensions** page.
+  Sessions that wait for an answer come first in the sidebar. Files, Skills and a
+  Goal are behind **+** in the message box, and you can type `/goal` there.
+- **Narrow windows.** The header takes one line and the message box fits the
+  window.
+- **Forks keep a tighter access.** A fork of a Session set to **Ask** or **Read
+  only** stays that way when your default is looser.
+- **No more Sign out button.** The browser stays connected while a page is open,
+  and for up to 12 hours after the last one is closed.
 - Add Atomic Mail from MCP Servers to check email delivery in a dedicated
   inbox. Sign in through your browser, test the connection, then enable it.
 

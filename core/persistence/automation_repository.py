@@ -560,6 +560,11 @@ class AutomationRunRepository:
         self,
         automation_id: str,
     ) -> AutomationRun | None:
+        # The one still open comes first: the occurrences skipped because of it
+        # are newer, and say nothing about what it waits for.
+        open_run = self.open_for_automation(automation_id)
+        if open_run is not None:
+            return open_run
         row = self.connection.execute(
             "SELECT * FROM automation_runs WHERE automation_id = ? "
             "ORDER BY scheduled_for DESC, id DESC LIMIT 1",

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -12,12 +15,18 @@ from core.application.errors import (
     ProjectNotFoundError,
     ProjectNotTrustedError,
 )
+from core.domain.automation import AutomationScheduleKind, AutomationStatus
 from core.domain.common import JsonObject, utc_now
 from core.domain.project import Project, TrustState
+from core.domain.thread import ThreadStatus
 from core.harness.hooks.trust import ProjectHookApproval, declaration_digest
+from core.persistence.automation_repository import AutomationRepository
 from core.persistence.database import Database
 from core.persistence.errors import PersistenceConflictError
 from core.persistence.project_repository import ProjectRepository
+from core.persistence.thread_repository import ThreadRepository
+
+logger = logging.getLogger(__name__)
 
 # A folder with more subfolders than this is listed only in part.
 DIRECTORY_LIST_LIMIT = 1000
@@ -47,6 +56,23 @@ class DirectoryListing:
 class ProjectService:
     def __init__(self, database: Database) -> None:
         self.database = database
+        self._listeners: dict[str, Callable[[], None]] = {}
+
+    def subscribe_changes(self, listener: Callable[[], None]) -> str:
+        """Hear about every Project added, updated or removed through here."""
+        token = uuid.uuid4().hex
+        self._listeners[token] = listener
+        return token
+
+    def unsubscribe_changes(self, token: str) -> None:
+        self._listeners.pop(token, None)
+
+    def publish_change(self) -> None:
+        for listener in tuple(self._listeners.values()):
+            try:
+                listener()
+            except Exception:  # noqa: BLE001 - event listener boundary
+                logger.exception("Project change listener failed")
 
     def add(
         self,
@@ -80,10 +106,13 @@ class ProjectService:
                 if existing is not None:
                     opened = replace(existing, last_opened_at=now, updated_at=now)
                     repository.update(opened)
-                    return opened
-                repository.add(project)
+                    repository.set_hidden(existing.id, False)
+                    project = opened
+                else:
+                    repository.add(project)
         except PersistenceConflictError as exc:
             raise InvalidArgumentError("project could not be added") from exc
+        self.publish_change()
         return project
 
     def read(self, project_id: str) -> Project:
@@ -96,7 +125,9 @@ class ProjectService:
     def list(self, *, limit: int = 100, offset: int = 0) -> list[Project]:
         self._validate_page(limit, offset)
         with self.database.read() as connection:
-            return ProjectRepository(connection).list(limit=limit, offset=offset)
+            return ProjectRepository(connection).list_visible(
+                limit=limit, offset=offset
+            )
 
     def update(
         self,
@@ -138,6 +169,7 @@ class ProjectService:
                 updated_at=utc_now(),
             )
             repository.update(updated)
+        self.publish_change()
         return updated
 
     def approve_hooks(self, project_id: str, digest: str) -> Project:
@@ -217,10 +249,48 @@ class ProjectService:
         return ProjectHookApproval(stored)
 
     def remove(self, project_id: str) -> bool:
+        """Take a project off the list until its folder is opened again.
+
+        Nothing is deleted: its Sessions, trust and automations stay stored.
+        Work nobody can see any more must not go on, so a project with a
+        running Session or a scheduled automation is refused.
+        """
         with self.database.transaction() as connection:
-            removed = ProjectRepository(connection).remove(project_id)
-        if not removed:
-            raise ProjectNotFoundError(f"project not found: {project_id}")
+            repository = ProjectRepository(connection)
+            if repository.get(project_id) is None:
+                raise ProjectNotFoundError(f"project not found: {project_id}")
+            if any(
+                thread.status in (ThreadStatus.RUNNING, ThreadStatus.WAITING)
+                for thread in ThreadRepository(connection).list_for_project(
+                    project_id, limit=100_000
+                )
+            ):
+                raise ConflictError(
+                    "project has a running Session",
+                    user_message=(
+                        "A Session in this project is still at work. Stop it "
+                        "first, then remove the project from the list."
+                    ),
+                    details={"projectId": project_id},
+                )
+            if any(
+                automation.status is AutomationStatus.ENABLED
+                and automation.schedule_kind is AutomationScheduleKind.INTERVAL
+                for automation in AutomationRepository(connection).list(
+                    project_id=project_id, limit=100_000
+                )
+            ):
+                raise ConflictError(
+                    "project has a scheduled automation",
+                    user_message=(
+                        "An automation in this project still runs on a "
+                        "schedule. Pause it first, then remove the project "
+                        "from the list."
+                    ),
+                    details={"projectId": project_id},
+                )
+            repository.set_hidden(project_id, True)
+        self.publish_change()
         return True
 
     @staticmethod

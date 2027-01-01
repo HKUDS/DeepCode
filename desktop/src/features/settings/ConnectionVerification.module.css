@@ -69,16 +69,12 @@
   text-overflow: ellipsis;
 }
 
-.verification[data-compact="true"] {
-  padding: 8px 9px;
-}
-
-.verification[data-compact="true"] > header {
-  display: none;
-}
-
-.verification[data-compact="true"] .stages small {
-  display: none;
+.reason {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 720px) {

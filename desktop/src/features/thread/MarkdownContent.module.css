@@ -83,15 +83,27 @@
   color: var(--text-secondary);
 }
 
-.markdown a {
+.markdown blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown a,
+.fileLink {
   color: var(--signal);
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--signal) 35%, transparent);
   text-underline-offset: 3px;
 }
 
-.markdown a:hover {
+.markdown a:hover,
+.fileLink:hover {
   text-decoration-color: currentColor;
+}
+
+.fileLink {
+  padding: 0;
+  font: inherit;
+  text-align: inherit;
 }
 
 .markdown :not(pre) > code {
@@ -103,8 +115,16 @@
   letter-spacing: -0.01em;
 }
 
+/* A link to nowhere reads as code, also when its text was code already. */
+.markdown code code {
+  padding: 0;
+  background: none;
+  font-size: 1em;
+}
+
 .markdown table {
   display: block;
+  width: fit-content;
   max-width: 100%;
   overflow-x: auto;
   border-spacing: 0;
@@ -141,6 +161,11 @@
   height: 1px;
   border: 0;
   background: var(--border-subtle);
+}
+
+.markdown li:has(> input[type="checkbox"]) {
+  margin-left: -20px;
+  list-style: none;
 }
 
 .markdown input[type="checkbox"] {
