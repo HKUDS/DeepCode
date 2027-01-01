@@ -463,6 +463,7 @@
     flex: 1 0 100%;
   }
 
+  .modelsField .actions,
   .modelFetchRow {
     flex-wrap: wrap;
   }
