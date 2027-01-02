@@ -111,6 +111,8 @@ Released versions are named in the entry title; the version on PyPI is
   only** stays that way when your default is looser.
 - **No more Sign out button.** The browser stays connected while a page is open,
   and for up to 12 hours after the last one is closed.
+- **Monitors detect changes past the saved snapshot.** A schedule watching a
+  large log now picks up new lines even when the first 512 KiB stay the same.
 
 ## 2026-12-28 · Scripted Goals no longer wait forever
 
