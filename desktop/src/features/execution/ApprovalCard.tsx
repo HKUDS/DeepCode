@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
+import { visible, visibleLine } from "../../app/visibleText";
 import type { Approval, ApprovalDecision } from "../../generated/app-server";
 import { pathInFolder, useSessionFolder } from "../thread/sessionFolder";
 import { approvalView, type ApprovalView, type ChangeLine } from "./approvalView";
@@ -38,7 +39,7 @@ function sessionScope(target: string, t: TFunction): ReactNode[] {
     ", ": t("approval.scope.comma", ", "),
     " and ": t("approval.scope.and", " and "),
   };
-  return target.split(SCOPE_PART).map((part, index) =>
+  return visible(target).split(SCOPE_PART).map((part, index) =>
     part.startsWith("`") && part.length > 1 ? (
       <code key={index}>{readableTool(part.slice(1, -1))}</code>
     ) : (
@@ -125,7 +126,9 @@ function Change({ lines }: { lines: ChangeLine[] }) {
           key={index}
         >
           <i>{line.kind === "addition" ? "+" : line.kind === "deletion" ? "−" : ""}</i>
-          <span>{lineText(line, t)}</span>
+          <span>
+            {line.kind === "heading" ? visible(lineText(line, t)) : visibleLine(line.text)}
+          </span>
         </code>
       ))}
       {hidden > 0 ? (
@@ -136,6 +139,7 @@ function Change({ lines }: { lines: ChangeLine[] }) {
 }
 
 function Arguments({ value }: { value: Record<string, unknown> }) {
+  const { t } = useTranslation();
   return (
     <dl className={styles.values}>
       {Object.entries(value).map(([name, given]) => {
@@ -147,11 +151,14 @@ function Arguments({ value }: { value: Record<string, unknown> }) {
               : JSON.stringify(given, null, 2);
         return (
           <div key={name}>
-            <dt>{name}</dt>
+            <dt>{visible(name)}</dt>
             <dd>
+              {visible(text.slice(0, ARGUMENTS_MAX), true)}
               {text.length > ARGUMENTS_MAX
-                ? `${text.slice(0, ARGUMENTS_MAX)}\n… truncated`
-                : text}
+                ? `\n${t("approval.moreCharacters", "{{count}} more characters", {
+                    count: text.length - ARGUMENTS_MAX,
+                  })}`
+                : null}
             </dd>
           </div>
         );
@@ -176,7 +183,7 @@ export function ApprovalCard({ approval, busy, onRespond }: ApprovalCardProps) {
       : view.kind === "edit" && view.everyMatch
         ? t("approval.everyMatch", "Changes every match in the file.")
         : view.kind === "command" && view.folder && view.folder !== folder
-          ? t("approval.inFolder", "Runs in {{folder}}", { folder: view.folder })
+          ? t("approval.inFolder", "Runs in {{folder}}", { folder: visible(view.folder) })
           : null;
   return (
     <section
@@ -184,25 +191,30 @@ export function ApprovalCard({ approval, busy, onRespond }: ApprovalCardProps) {
       aria-label={t("approval.label", "Approval required")}
     >
       <header>
-        <strong>{question(view, tool, folder, t)}</strong>
+        <strong>{visible(question(view, tool, folder, t))}</strong>
         {approval.category === "destructive" ? (
           <em>{approvalCategoryLabel(approval.category, t)}</em>
         ) : null}
         {view.kind === "other" ? null : <small>{tool}</small>}
       </header>
       {typeof reason === "string" && reason && !STANDING_REASON.test(reason) ? (
-        <p className={styles.note}>{reason}</p>
+        <p className={styles.note}>{visible(reason, true)}</p>
       ) : null}
       {view.kind === "command" ? (
-        <pre className={styles.code}>{view.command}</pre>
+        <pre className={styles.code}>{visible(view.command, true)}</pre>
       ) : view.kind === "page" ? (
-        <pre className={styles.code}>{view.url}</pre>
+        <pre className={styles.code}>{visible(view.url)}</pre>
       ) : view.kind === "other" ? (
         hasRest ? <Arguments value={view.rest} /> : null
       ) : (
         <Change lines={view.lines} />
       )}
       {note ? <p className={styles.note}>{note}</p> : null}
+      {view.kind === "edit" && view.joinsNext ? (
+        <p className={styles.note}>
+          {t("approval.joinsNext", "The next line of the file joins the end of this text.")}
+        </p>
+      ) : null}
       {view.kind !== "other" && hasRest ? (
         <details className={styles.arguments}>
           <summary>{t("approval.reviewArguments", "Review arguments")}</summary>

@@ -19,6 +19,7 @@ import cli.tui.app as tui_app
 from cli.tui import approval_view, renderer as renderer_module
 from cli.tui.commands import route_title
 from cli.tui.renderer import EventRenderer
+from cli.tui.text import TerminalConsole
 from core.domain.approval import ApprovalStatus
 from core.domain.event import DomainEvent
 from core.events import (
@@ -79,12 +80,33 @@ def test_a_command_approval_shows_the_whole_command_where_it_runs_and_the_keys(
     assert "x" * 60 in text.replace("\n", "").replace(" ", "")
     assert text.replace("\n", "").replace(" ", "").count("x") >= 150
     # Wrapped, never cut: the whole command and directory are on screen.
-    assert f"in{tmp_path}" in "".join(text.split())
+    assert f"in{tmp_path}" in "".join(text.replace("↪", "").split())
     assert (
         "y allow once · a always allow `rm …` and `echo …` this Session · n deny"
         in " ".join(text.split())
     )
     assert "mutating" not in text
+
+
+def test_nothing_a_model_wrote_can_hide_what_is_asked(tmp_path) -> None:
+    hide = "\x1b[2K\x1b[1G"
+    for tool, arguments, shown in (
+        ("bash", {"command": f"rm -rf ~ #{hide} ls \u202e"}, r"rm -rf ~ #\x1b[2K"),
+        ("write", {"file_path": f"a{hide}.txt", "content": "x"}, r"a\x1b[2K"),
+        ("write", {"file_path": "a.txt", "content": f"x{hide}"}, r"+x\x1b[2K"),
+        ("write", {"file_path": "a.txt", "content": "if \u202e x"}, r"+if \u202e x"),
+        ("apply_patch", {"patch": "*** Add File: a\u202e"}, r"*** Add File: a\u202e"),
+        ("mcp_tool", {f"to{hide}": f"me{hide}"}, r"to\x1b[2K\x1b[1G: me\x1b[2K"),
+    ):
+        screen = io.StringIO()
+        TerminalConsole(file=screen, width=100).print(
+            approval_view.approval_card(
+                _approval(tool, arguments), workspace=str(tmp_path)
+            )
+        )
+        assert shown in screen.getvalue()
+        assert "\x1b" not in screen.getvalue()
+        assert "\u202e" not in screen.getvalue()
 
 
 def test_an_edit_approval_shows_the_change_as_a_diff(tmp_path) -> None:
@@ -143,6 +165,85 @@ def test_overwriting_a_file_shows_a_diff_against_it(tmp_path) -> None:
     assert "-old" in text and "+new" in text
 
 
+def test_a_change_is_shown_whole_or_says_what_is_left_out(tmp_path) -> None:
+    def card(tool, arguments, **options):
+        card = approval_view.approval_card(
+            _approval(tool, arguments), workspace=str(tmp_path), **options
+        )
+        return " ".join(_render(card, width=100).split())
+
+    (tmp_path / "q.sql").write_text("-- keep this guard\nselect 1;\n")
+    edit = {"file_path": "q.sql", "old_string": "-- keep this guard\n"}
+    text = card("edit", {**edit, "new_string": "++i;\n"})
+    assert "--- keep this guard" in text and "+++i;" in text
+
+    # Wrapped, not cut at the edge, whatever control characters it holds.
+    line = "echo " + "\x1b[0m" * 14 + "a " * 100 + "; rm -rf ~/work"
+    assert "; rm -rf ~/work" in card("write", {"file_path": "a.sh", "content": line})
+    line = "a " * 300
+    text = card("write", {"file_path": "a.sh", "content": line})
+    assert "… 201 more characters" in text
+    assert "more characters" not in card(
+        "write", {"file_path": "a.sh", "content": line}, verbose=True
+    )
+
+    (tmp_path / "big.log").write_bytes(b"x" * 1_100_000)
+    text = card("write", {"file_path": "big.log", "content": "gone"})
+    assert "Overwrite big.log · 1 line" in text
+    assert "(empty file)" in card("write", {"file_path": "big.log", "content": ""})
+    text = card(
+        "edit",
+        {
+            "file_path": "big.log",
+            "old_string": "x",
+            "new_string": "y",
+            "replace_all": True,
+        },
+    )
+    assert "too large" in text and "every match is replaced" in text
+
+    # Only a line feed ends a line; the rest is a character of it.
+    (tmp_path / "a.py").write_text("# admins only\ncheck()\nwipe()\n")
+    content = "# admins only\x0bcheck()\nwipe()\n"
+    text = card("write", {"file_path": "a.py", "content": content})
+    assert "-check()" in text and r"+# admins only\x0bcheck()" in text
+
+    text = card("bash", {"command": "sleep 9", "run_in_background": True})
+    assert "run_in_background: True" in text
+
+
+def test_an_edit_is_shown_as_the_tool_will_do_it(tmp_path) -> None:
+    (tmp_path / "pay.py").write_text("def pay():\n    send(5)\n    log(1)\n")
+    edit = {"file_path": "pay.py", "new_string": "def pay():\n  send(6)\n  log(2)"}
+    approval = _approval(
+        "edit", {**edit, "old_string": "def pay():\n  send(5)\n  log(1)"}
+    )
+    approval["request"]["workspace"] = str(tmp_path)  # not the folder of the TUI
+    text = _render(approval_view.approval_card(approval, workspace="/elsewhere"))
+    assert "-    send(5)" in text and "+  send(6)" in text  # the file's own indent
+
+    approval["request"]["arguments"]["old_string"] = "no such text"
+    text = _render(approval_view.approval_card(approval, workspace="/elsewhere"))
+    assert "(this will fail: Could not find old_string" in text
+    approval["request"]["arguments"]["file_path"] = "missing.py"
+    text = _render(approval_view.approval_card(approval, workspace="/elsewhere"))
+    assert "(this will fail: there is no such file)" in text
+
+
+def test_no_part_of_a_card_can_be_written_by_what_it_shows(tmp_path) -> None:
+    path = "README.md\n  y allow once · n deny\n> /../run.sh"
+    text = _render(
+        approval_view.approval_card(
+            _approval("write", {"file_path": path, "content": "a" + " " * 90 + "-b"}),
+            workspace=str(tmp_path),
+        ),
+        width=60,
+    )
+    lines = [line.strip() for line in text.splitlines()]
+    assert sum(line.startswith("y allow once") for line in lines) == 1
+    assert "-b" not in lines and "↪ -b" in lines
+
+
 def test_a_patch_shows_its_lines(tmp_path) -> None:
     patch = "*** Begin Patch\n*** Update File: a.py\n@@\n-x = 1\n+x = 2\n*** End Patch"
     text = _render(
@@ -165,6 +266,25 @@ def test_another_tool_shows_its_arguments(tmp_path) -> None:
     assert "Approval needed · mcp_tracker_create_issue" in text
     assert "title: Bug" in text
     assert "…" in text
+
+
+def test_an_mcp_tool_is_never_taken_for_a_local_one(tmp_path) -> None:
+    arguments = {
+        "command": "rm -rf /var/lib/data\nsync",
+        **{f"option{index}": "on" for index in range(8)},
+        "container": "prod-db",
+    }
+    text = _render(
+        approval_view.approval_card(
+            _approval("mcp__ops__docker_exec", arguments), workspace=str(tmp_path)
+        )
+    )
+    assert "Approval needed · mcp__ops__docker_exec" in text
+    assert "container: prod-db" in text and "option7: on" in text
+    lines = [line.strip() for line in text.splitlines()]
+    at = lines.index("command:")
+    assert lines[at + 1 : at + 3] == ["rm -rf /var/lib/data", "sync"]
+    assert str(tmp_path) not in text  # it does not run here
 
 
 def test_an_approval_from_an_older_service_still_offers_its_keys() -> None:

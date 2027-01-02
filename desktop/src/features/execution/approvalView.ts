@@ -7,7 +7,7 @@ export interface ChangeLine {
 
 type Shown =
   | { kind: "command"; command: string; folder: string | null }
-  | { kind: "edit"; path: string; lines: ChangeLine[]; everyMatch: boolean }
+  | { kind: "edit"; path: string; lines: ChangeLine[]; everyMatch: boolean; joinsNext: boolean }
   | { kind: "write"; path: string; lines: ChangeLine[] }
   | { kind: "patch"; paths: string[]; lines: ChangeLine[] }
   | { kind: "page"; url: string }
@@ -80,6 +80,9 @@ export function approvalView(request: Approval["request"]): ApprovalView {
   const named = (keys: string[]) =>
     keys.find((key) => typeof args[key] === "string" && args[key]);
 
+  // Whatever it is called, a server decides what its tool does, and where.
+  if (String(request.toolName).startsWith("mcp__")) return { kind: "other", rest: args };
+
   if (request.toolName === "web_fetch" && typeof args.url === "string") {
     return { kind: "page", url: args.url, rest: without("url") };
   }
@@ -93,7 +96,8 @@ export function approvalView(request: Approval["request"]): ApprovalView {
         kind: "edit",
         path,
         lines: changedLines(before, after),
-        everyMatch: args.replace_all === true,
+        everyMatch: /^(true|1|yes)$/i.test(String(args.replace_all)),
+        joinsNext: before.endsWith("\n") && after !== "" && !after.endsWith("\n"),
         rest: without(pathKey, "old_string", "new_string", "replace_all"),
       };
     }

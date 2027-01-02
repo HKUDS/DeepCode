@@ -51,6 +51,71 @@ describe("ApprovalCard", () => {
     expect(screen.getByText("git status")).toBeTruthy();
   });
 
+  it("spells out what would hide or reorder a command", () => {
+    render(
+      <ApprovalCard
+        approval={approval({
+          toolName: "bash",
+          arguments: { command: "rm -rf ~\n# \u202esl\u200b" },
+          reason: "",
+        })}
+        busy={false}
+        onRespond={vi.fn()}
+      />,
+    );
+    const shown = screen.getByText(/rm -rf/).textContent;
+    expect(shown).toBe("rm -rf ~\n# \\u{202e}sl\\u{200b}");
+
+    cleanup();
+    render(
+      <ApprovalCard
+        approval={approval({
+          toolName: "apply_patch",
+          arguments: {
+            patch: "*** Begin Patch\n*** Add File: a\u202etxt.sh\n+❤️ \u202e\tok\n*** End Patch",
+          },
+          reason: "'a\u202e' links away",
+        })}
+        busy={false}
+        onRespond={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("a\\u{202e}txt.sh (new file)")).toBeTruthy();
+    expect(screen.getByText(/❤️/).textContent).toBe("❤️ \\u{202e}\tok");
+    expect(screen.getByText("'a\\u{202e}' links away")).toBeTruthy();
+  });
+
+  it("never takes an MCP tool for a local one", () => {
+    render(
+      <ApprovalCard
+        approval={approval({
+          toolName: "mcp__ops__create_file",
+          arguments: { project: "acme/prod", path: "deploy.sh", content: "echo hi\n" },
+          reason: "",
+        })}
+        busy={false}
+        onRespond={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Use ops: create_file?")).toBeTruthy();
+    expect(screen.getByText("acme/prod").closest("details")).toBeNull();
+  });
+
+  it("says when an edit joins the next line of the file", () => {
+    render(
+      <ApprovalCard
+        approval={approval({
+          toolName: "edit",
+          arguments: { file_path: "a.py", old_string: "# users only\n", new_string: "# users only" },
+          reason: "",
+        })}
+        busy={false}
+        onRespond={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/next line of the file joins/)).toBeTruthy();
+  });
+
   it("names the scope in Chinese too", () => {
     __setLocaleForTests("zh-CN");
     render(

@@ -9,11 +9,23 @@ Released versions are named in the entry title; the version on PyPI is
 
 - **Please update.** v2.5.1 fixes several security problems, some of them serious.
   Older releases do not get these fixes. If you installed with uv, run
-  `uv tool upgrade deepcode-hku`; with pip, `pip install -U deepcode-hku`.
+  `uv tool upgrade deepcode-hku`; with pip, `pip install -U deepcode-hku`. Then
+  run `deepcode service restart` once, so that the background service is the new
+  version too.
 - **Everything since v2.5.0 is in it.** The new look for Desktop and Web, plugins
   made for Claude Code and Codex, going back to before a message, Sessions side by
   side, web access behind a proxy, pictures, and eleven fixes by contributors. The
   entries from 2026-12-18 on describe them.
+- **Updating and the command line.** After an update, `deepcode web` and
+  `deepcode service start` no longer keep an idle older service. `deepcode exec`
+  and `deepcode approvals list` show the whole command, or up to 400 lines of the
+  change to a file, before you answer. Approvals in the terminal say how much of
+  a long text they leave out. An MCP tool is named with what it is given, and
+  **Always allow** for it covers that tool only. Sessions from `deepcode exec` are
+  named after their first message. `deepcode mcp` and `deepcode hooks` say what to
+  do when an older DeepCode still has the database open.
+- **Edits.** In most cases, an edit whose text leaves out a line of the file is now
+  refused, so that the line is not lost. Edits of files with long lines are faster.
 - **Before you update.** The database moves to version 20 the first time v2.5.1
   starts, and an older DeepCode can no longer open it. To be able to go back, make
   a [snapshot](docs/UPGRADE_AND_RESTORE.md) with the version you have:
@@ -53,7 +65,7 @@ Released versions are named in the entry title; the version on PyPI is
   (`tools.mcpServers`) are read only from your settings. If you keep them in a
   project's `deepcode_config.json`, move the servers to
   `~/.deepcode/deepcode_config.json` and save the key again with
-  `deepcode provider set`. See [Models](docs/guide/models.md). If DeepCode says that
+  `deepcode provider set NAME --api-key`. See [Models](docs/guide/models.md). If DeepCode says that
   a repository is not the one of your folder, see
   [Troubleshooting](docs/guide/troubleshooting.md).
 

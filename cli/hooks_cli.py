@@ -46,10 +46,14 @@ def _parser() -> argparse.ArgumentParser:
 
 def run(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    application = DeepCodeApplication.open(
-        host_surface="hooks-cli",
-        run_automation_scheduler=False,
-    )
+    try:
+        application = DeepCodeApplication.open(
+            host_surface="hooks-cli",
+            run_automation_scheduler=False,
+        )
+    except ApplicationError as exc:
+        print(f"error: {exc.user_message}", file=sys.stderr)
+        return 2
     try:
         workspace = Path(args.workspace or ".").expanduser().resolve(strict=True)
         project = application.projects.add(str(workspace))

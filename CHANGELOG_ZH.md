@@ -7,10 +7,19 @@ English: [CHANGELOG.md](CHANGELOG.md).
 ## 2027-01-02 · DeepCode v2.5.1：安全修复、新界面、插件和看图片
 
 - **请尽快更新。** v2.5.1 修好了多个安全问题，其中有几个比较严重，旧版本不会再单独修。用 uv 安装的
-  运行 `uv tool upgrade deepcode-hku`，用 pip 安装的运行 `pip install -U deepcode-hku`。
+  运行 `uv tool upgrade deepcode-hku`，用 pip 安装的运行 `pip install -U deepcode-hku`。然后执行一次
+  `deepcode service restart`，让后台服务也换成新版。
 - **v2.5.0 之后的改动都在这一版里。** 桌面端和网页端的新界面、能装 Claude Code 和 Codex 的插件、
   退回到某句话之前、会话并排、开着代理也能上网、能看图片，以及贡献者的 11 个修复。具体见
   2026-12-18 起的各条记录。
+- **升级和命令行。** 升级后，`deepcode web` 和 `deepcode service start` 不会再沿用空闲的旧版服务。
+  `deepcode exec` 和 `deepcode approvals list` 会先列出整条命令，或最多 400 行文件改动，再让你决定。
+  终端里的审批内容太长时，会写明省略了多少。MCP 工具会写明名称和收到的参数，对它选
+  “始终允许”只对这一个工具有效。
+  `deepcode exec` 建的会话用第一句话当标题。旧版 DeepCode 还开着数据库时，`deepcode mcp` 和
+  `deepcode hooks` 会说明该怎么办。
+- **修改文件。** 模型给出的原文漏掉了文件里的某一行时，多数情况下会拒绝这次修改，那一行不会丢。
+  修改带有很长的行的文件时更快。
 - **更新前请注意。** 第一次启动 v2.5.1 时，数据库会升到第 20 版，旧版 DeepCode 就打不开了。想留条
   退路，先用现在的版本做一份[快照](docs/UPGRADE_AND_RESTORE.md)：
   `deepcode service prepare-upgrade --output 路径`。需要留意的设置见 2026-12-31 和 2027-01-01 两条。
@@ -36,7 +45,7 @@ English: [CHANGELOG.md](CHANGELOG.md).
   也不会再影响别的工作。见[安全说明](docs/guide/security.md)。
 - **更新前请注意。** 模型密钥（`providers`）和 Paper2Code 用的服务器（`tools.mcpServers`）现在只认
   你自己的设置。如果你写在项目的 `deepcode_config.json` 里，请把服务器挪到
-  `~/.deepcode/deepcode_config.json`，密钥用 `deepcode provider set` 重新保存一次，见
+  `~/.deepcode/deepcode_config.json`，密钥用 `deepcode provider set 名称 --api-key` 重新保存一次，见
   [模型](docs/guide/models.md)。如果 DeepCode 提示仓库不属于你的文件夹，见
   [故障排查](docs/guide/troubleshooting.md)。
 

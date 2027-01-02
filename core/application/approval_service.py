@@ -120,6 +120,7 @@ class ApprovalService:
                     "toolName": tool_name,
                     "arguments": arguments,
                     "reason": reason,
+                    "workspace": thread.workspace_path,
                     # What "always allow" covers, so every client can say so
                     # and the grant is exactly what was shown.
                     "sessionScope": scope.to_payload(),

@@ -33,8 +33,9 @@ class UpgradeRequiresExclusiveAccessError(ApplicationError):
             "database schema upgrade requires exclusive application access "
             f"(installed v{installed_version}, required v{required_version})",
             user_message=(
-                "DeepCode needs to upgrade its local database. Close other "
-                "DeepCode CLI/Desktop processes, then try again."
+                "DeepCode needs to upgrade its local database, which an older "
+                "DeepCode still has open. Close other DeepCode windows, run "
+                "`deepcode service restart`, then try again."
             ),
             details={
                 "installedSchemaVersion": installed_version,

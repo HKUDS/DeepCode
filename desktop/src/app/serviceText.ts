@@ -258,8 +258,10 @@ export const SERVICE_TEXT: Record<string, string> = {
   "No model configured for phase '{phase}'": "还没有选模型。请到“设置 > 模型”里选一个。",
   "Unknown LLM connection '{name}'": "提供方“{name}”已经不在了。请换一个。",
   "LLM connection '{name}' is disabled": "提供方“{name}”已关闭。请打开它，或换一个。",
-  "LLM connection '{name}' is disabled or has no credential":
-    "提供方“{name}”已关闭，或者还没有密钥。",
+  "LLM connection '{name}' has no credential. Sign in with `deepcode provider login {id}`.":
+    "提供方“{name}”还没有登录。请到“设置 > 模型”里登录。",
+  "LLM connection '{name}' has no key or no address. Save a key with `deepcode provider set {id} --api-key`, and the address with `--api-base` if it is your own. Those in a project's deepcode_config.json are not used.":
+    "提供方“{name}”还没有填密钥或地址。请到“设置 > 模型”里填上；写在项目 deepcode_config.json 里的不会被使用。",
   "LLM connection '{name}' changed after this Turn was accepted. Retry with the current Session selection.":
     "这一轮开始之后，提供方“{name}”的设置变了。请重试。",
   "connection id must use 1-64 lowercase letters, numbers, '.', '_' or '-'":
@@ -436,8 +438,8 @@ export const SERVICE_TEXT: Record<string, string> = {
   "This pack holds no pet picture": "这个宠物包里没有宠物图片。",
 
   // The connection to the service
-  "DeepCode needs to upgrade its local database. Close other DeepCode CLI/Desktop processes, then try again.":
-    "DeepCode 要升级本地数据库。请先关掉其他 DeepCode 命令行和桌面窗口，再试一次。",
+  "DeepCode needs to upgrade its local database, which an older DeepCode still has open. Close other DeepCode windows, run `deepcode service restart`, then try again.":
+    "DeepCode 要升级本地数据库，但旧版 DeepCode 还开着它。请先关掉其他 DeepCode 窗口，运行 `deepcode service restart`，再试一次。",
   "The DeepCode service did not answer within {seconds}s; it may be busy. Try again in a moment.":
     "DeepCode 服务 {seconds} 秒内没有回答，可能正忙。请稍后再试。",
   "The DeepCode service did not confirm this request within {seconds}s; it may still complete. Check the current state before retrying.":

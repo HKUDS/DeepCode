@@ -20,6 +20,7 @@ from core.harness.tools.replace import (  # noqa: E402
     DisproportionateMatchError,
     MultipleMatchesError,
     NotFoundError,
+    _levenshtein,
     block_anchor_replacer,
     context_aware_replacer,
     replace,
@@ -173,3 +174,34 @@ def test_exact_duplicate_is_not_resolved_by_a_looser_match():
     content = "x = 1\nx = 1\nx  =  1\n"
     with pytest.raises(MultipleMatchesError):
         replace(content, "x = 1", "x = 2")
+
+
+def test_an_edit_that_leaves_out_a_line_is_refused_and_lands_nowhere_else():
+    def block(name, before="", after=""):
+        return (
+            f"def {name}():\n    try:\n{before}        push_{name}(b)\n"
+            f"        mark(b)\n{after}        except ApiError:\n"
+        )
+
+    users = block("users", after="        commit()\n")
+    old = "    try:\n        push_users(b)\n        mark(b)\n        except ApiError:"
+    for content, given in (
+        (users + block("groups"), old),
+        (block("users", before="        lock()\n") + block("groups"), old),
+        (block("groups") + block("users", after="        a()\n        c()\n"), old),
+        (users, old.replace("mark(b)\n", "mark(b)\n\n")),  # a blank in its place
+    ):
+        with pytest.raises(NotFoundError, match="leaves out a line"):
+            replace(content, given, given.replace("(b)", "(b, 2)"))
+
+
+def test_the_edit_distance():
+    for a, b, distance in (
+        ("", "abc", 3),
+        ("kitten", "sitting", 3),
+        ("flaw", "lawn", 2),
+        ("中文字", "中字", 1),
+        ("a" * 300, "b" + "a" * 299, 1),
+        ("abc" * 100, "cab" * 100, 2),
+    ):
+        assert _levenshtein(a, b) == _levenshtein(b, a) == distance

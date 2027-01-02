@@ -11,6 +11,7 @@ import sys
 import time
 from pathlib import Path
 
+from app_server.errors import RpcError
 from app_server.service_client import (
     ServiceClient,
     ServiceOperationError,
@@ -396,7 +397,10 @@ def run(argv: list[str] | None = None) -> int:
     if hasattr(args, "timeout") and not 0 <= args.timeout <= 300:
         parser.error("timeout must be between 0 and 300 seconds")
     files = ServiceFiles(args.database or default_database_path())
+    waits = getattr(args, "cancel_running", None) is False and not args.json
     try:
+        if waits and args.command != "uninstall":
+            _print_what_it_waits_for(files, args.timeout)
         if args.command in {"snapshot", "prepare-upgrade", "restore"}:
             from app_server.state_backup import (
                 StatePaths,
@@ -437,6 +441,8 @@ def run(argv: list[str] | None = None) -> int:
                     )
                 elif args.command == "uninstall":
                     if agent.job()["loaded"]:
+                        if waits:
+                            _print_what_it_waits_for(files, args.timeout)
                         _stop_service(
                             files,
                             timeout=args.timeout,
@@ -499,11 +505,14 @@ def run(argv: list[str] | None = None) -> int:
                 cancel_running=args.cancel_running,
             )
         else:
-            result = start_service(files, port=args.port, timeout=30)
+            from app_server.native_client import start_current_service
+
+            result = start_current_service(files, port=args.port)
         if args.json:
             print(json.dumps(result, ensure_ascii=False))
         else:
-            print(f"DeepCode service: {result['phase']}")
+            version = f" · {result['version']}" if "version" in result else ""
+            print(f"DeepCode service: {result['phase']}{version}")
             if "url" in result:
                 print(f"Management endpoint: {result['url']} · PID {result['pid']}")
                 print(
@@ -512,9 +521,32 @@ def run(argv: list[str] | None = None) -> int:
         return 0
     except KeyboardInterrupt:
         return 130
-    except (ServiceUnavailable, ServiceOperationError, OSError, ValueError) as exc:
+    except (
+        RpcError,
+        ServiceUnavailable,
+        ServiceOperationError,
+        OSError,
+        ValueError,
+    ) as exc:
         if args.json:
             print(json.dumps({"error": str(exc)}))
         else:
             print(f"error: {exc}", file=sys.stderr)
         return 1
+
+
+def _print_what_it_waits_for(files: ServiceFiles, timeout: float) -> None:
+    """Before a stop: what is still open, and the way past it."""
+    try:
+        status = ServiceClient(files).call("status", timeout=2)
+    except (ServiceUnavailable, ServiceOperationError, OSError):
+        return
+    turns = status["activeTurns"] + status["queuedTurns"]
+    if turns or status["terminals"]:
+        print(
+            f"Waiting up to {timeout:g} s for {turns} task(s) and "
+            f"{status['terminals']} terminal(s) to end. A task may be waiting for "
+            "your approval. To end them now, use --cancel-running.",
+            file=sys.stderr,
+            flush=True,
+        )

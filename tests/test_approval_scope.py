@@ -287,12 +287,16 @@ def test_exec_and_automation_prompts_say_what_always_allow_covers(
         request={
             "toolName": "bash",
             "reason": "Running a command needs your approval.",
+            "arguments": {"command": "npm test -- " + "x" * 200 + "; rm -rf ~"},
+            "workspace": "/ws",
             "sessionScope": scope.to_payload(),
         },
     )
     monkeypatch.setattr(sys, "stdin", _Tty("a\n"))
     assert _approval_decider(approval) is ApprovalStatus.APPROVED_SESSION
-    assert "a = always allow `npm test …` this Session" in capsys.readouterr().err
+    asked = " ".join(capsys.readouterr().err.split())
+    assert "; rm -rf ~" in asked and "in /ws" in asked  # all of it, and where
+    assert "a always allow `npm test …` this Session" in asked
 
     prompts: list[str] = []
     answers = iter(["maybe", "a"])
@@ -310,7 +314,32 @@ def test_exec_and_automation_prompts_say_what_always_allow_covers(
     _resolve_interactively(application, approval, reader)
     assert "always allow `npm test …` this Session [a]" in prompts[0]
     assert "a (always allow `npm test …` this Session)" in prompts[1]
+    assert "; rm -rf ~" in " ".join(capsys.readouterr().err.split())
     assert responses == [ApprovalStatus.APPROVED_SESSION]
+
+
+def test_an_answer_about_an_mcp_tool_covers_that_tool_only():
+    def scope(tool, **arguments):
+        return session_scope(tool, arguments, "/ws")
+
+    for server, local, arguments, target in (
+        ("mcp__ops__create_file", "write", {"path": "a"}, "`mcp__ops__create_file`"),
+        (
+            "mcp__ops__docker_exec",
+            "bash",
+            {"command": "rm x"},
+            "`mcp__ops__docker_exec`: `rm …`",
+        ),
+    ):
+        theirs, ours = scope(server, **arguments), scope(local, **arguments)
+        assert theirs.target == target
+        assert is_covered(theirs, [(server, theirs.keys)])
+        assert not is_covered(theirs, [(local, ours.keys)])
+        assert not is_covered(ours, [(server, theirs.keys)])
+    another = scope("mcp__ops__create_file", project="b")
+    assert is_covered(another, [("mcp__ops__create_file", ())])  # as it says
+    # No command to name, so the answer says that it is for the whole tool.
+    assert scope("mcp__db__exec", sql="select 1").target == "`mcp__db__exec`"
 
 
 def test_a_link_to_a_secret_is_not_covered_by_an_earlier_grant(tmp_path):

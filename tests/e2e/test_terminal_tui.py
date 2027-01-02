@@ -469,5 +469,5 @@ def test_going_back_to_before_a_message_and_forth_again(deepcode):
     tui.send(CTRL_C)
 
     tui.submit("/rewind undo")
-    tui.wait_for_screen(r"the conversation is back, and so are notes\.txt")
+    tui.wait_for_screen(r"the conversation is back\. Files changed again: notes\.txt")
     assert notes.read_text() == "theirs\n"

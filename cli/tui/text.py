@@ -27,6 +27,8 @@ import re
 from pathlib import Path
 
 from rich.cells import cell_len, get_character_cell_size, set_cell_size
+from rich.console import Console
+from rich.segment import Segment
 from rich.text import Text
 
 _ELLIPSIS = "…"
@@ -56,6 +58,29 @@ def terminal_text(text: str) -> str:
     return "\n".join(
         line.rstrip("\r").rsplit("\r", 1)[-1].expandtabs(4) for line in lines
     )
+
+
+# All but tabs and line ends.
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)")
+
+
+def spell_controls(text: str) -> str:
+    """``text`` with each control character written as its escape."""
+    return _CONTROL.sub(lambda control: f"\\x{ord(control[0]):02x}", text)
+
+
+class TerminalConsole(Console):
+    """A console whose text cannot act on the terminal.
+
+    Commands, files and answers come from a model or a project. An escape
+    sequence in one could move the cursor and wipe what an approval shows.
+    """
+
+    def render(self, renderable, options=None):
+        for segment in super().render(renderable, options):
+            if not segment.control and _CONTROL.search(segment.text):
+                segment = Segment(spell_controls(segment.text), segment.style)
+            yield segment
 
 
 # Spaces separate words. At a line break they stay at the end of the line,

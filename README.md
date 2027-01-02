@@ -43,7 +43,7 @@ An open-source coding agent that edits code, runs tests and resumes interrupted 
 ## 📰 News
 
 - **2027-01-02** 🛡️ **DeepCode v2.5.1 — security fixes, a new look, plugins and pictures**
-  - **Please update.** This version fixes several security problems, some of them serious. Run `uv tool upgrade deepcode-hku`, or `pip install -U deepcode-hku` if you use pip.
+  - **Please update.** This version fixes several security problems, some of them serious. Run `uv tool upgrade deepcode-hku`, or `pip install -U deepcode-hku` if you use pip, then `deepcode service restart`.
   - **Everything since v2.5.0.** The new look, plugins made for Claude Code and Codex, going back to before a message, web access behind a proxy, pictures, and eleven fixes by contributors.
   - **No way back without a snapshot.** An older DeepCode cannot open the updated database. [Make a snapshot first](docs/UPGRADE_AND_RESTORE.md) if you may want to return.
 

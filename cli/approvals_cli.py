@@ -8,10 +8,12 @@ import sqlite3
 import sys
 from contextlib import closing
 
+from cli.exec_cli import print_approval
 from core.application import DeepCodeApplication
 from core.application.errors import ApplicationError
 from core.application.views import approval_view
 from core.domain.approval import ApprovalStatus
+from core.mcp.tool_baseline import one_line
 
 
 def _open_application() -> DeepCodeApplication:
@@ -59,16 +61,13 @@ def _list(args: argparse.Namespace, application: DeepCodeApplication) -> int:
         print("No pending approvals.")
         return 0
     for approval in approvals:
-        request = approval.request
-        tool = str(request.get("toolName") or "tool")
-        reason = str(request.get("reason") or "").strip()
+        tool = one_line(str(approval.request.get("toolName") or "tool"))
         print(
             f"{approval.id}  {tool}  {approval.category.value}  "
             f"thread={approval.thread_id}  turn={approval.turn_id}  "
             f"requested={approval.requested_at.strftime('%Y-%m-%d %H:%M')}"
         )
-        if reason:
-            print(f"    {reason}")
+        print_approval(approval, file=sys.stdout, keys=False)
     return 0
 
 

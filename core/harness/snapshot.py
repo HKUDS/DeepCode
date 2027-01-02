@@ -609,6 +609,11 @@ class FileHistory:
         return [os.fsdecode(name) for name in listed.split(b"\0") if name]
 
     def _too_large(self) -> FolderTooLargeError:
+        # What was copied before the time was up is of no use on its own.
+        with suppress(FileHistoryError, subprocess.SubprocessError):
+            if not self._git("for-each-ref", "--count=1"):
+                shutil.rmtree(self._store, ignore_errors=True)
+                ensure_private_directory(self._store)
         (self._store / "off").touch()
         return FolderTooLargeError(f"{self.workspace} is too large to record")
 

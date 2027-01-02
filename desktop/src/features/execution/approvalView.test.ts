@@ -18,6 +18,7 @@ describe("approvalView", () => {
       kind: "edit",
       path: "/ws/a.py",
       everyMatch: true,
+      joinsNext: false,
       lines: [
         { kind: "context", text: "two" },
         { kind: "context", text: "three" },

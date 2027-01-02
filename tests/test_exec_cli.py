@@ -240,6 +240,7 @@ def test_exec_resume_reuses_the_canonical_session_and_history(
     summaries = store.list_sessions()
     assert len(summaries) == 1
     session_id = summaries[0].session_id
+    assert summaries[0].title == "remember the first turn"
 
     assert exec_cli.main(["--resume", session_id, "continue the same task"]) == 0
 

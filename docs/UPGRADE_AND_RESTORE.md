@@ -5,12 +5,13 @@ service by default. An incompatible native client does not kill an existing
 service or silently open another application/database. Complete the platform
 and stability checks before publishing an installation.
 
-A client and the service must run the same DeepCode release. When a TUI or
-Desktop that starts the service finds an older release running, for example
-after an update, it restarts that service from its own installation, but only
-while the service has no active or queued tasks and no open terminals; the
-restart drains as `service restart --drain` does. A service with work in
-progress, a newer service, or one started by a development build is left
+A client and the service must run the same DeepCode release. After an update,
+run `deepcode service restart` once. Otherwise the TUI, Desktop, `deepcode exec`,
+`deepcode web` or `deepcode service start` restarts an older service it finds
+from its own installation, but only while that service has no active or queued
+tasks and no open terminals; the restart drains as `service restart --drain`
+does. `deepcode service status` shows the version that is running. A service with
+work in progress, a newer service, or one started by a development build is left
 running, and the client names both versions and what to do: wait and
 reconnect, or update the older client. A login item keeps starting the
 executable it was installed with, so reinstall it after an update as shown
@@ -40,7 +41,7 @@ without layout metadata, use the original `DEEPCODE_HOME` and, if needed,
 `--sessions PATH`.
 
 Snapshots contain the SQLite database, canonical Sessions, home configuration,
-Provider credentials, MCP credentials and private Provider revisions. Locks
+Provider credentials, MCP sign-in tokens and private Provider revisions. Locks
 exclude live database owners, active Session resources and concurrent canonical/
 configuration/credential mutations. Pending Turns must be settled. SQLite's
 backup API, per-file checksums and an atomic manifest protect the snapshot.
@@ -48,8 +49,10 @@ Symlinks are rejected. Snapshots retain private permissions and contain secrets;
 they are local recovery artifacts, not diagnostic exports.
 
 Session indexes and lock files are disposable or retain their existing inodes.
-Project working trees, installed Plugins/tools, environment-variable values,
-application installers and old executables are not copied into this snapshot.
+Project working trees, the copies of their files in `file-history/`, MCP keys
+typed into DeepCode (`auth/mcp-keys.json`), installed Plugins/tools,
+environment-variable values, application installers and old executables are not
+copied into this snapshot.
 Use the project's normal version control/backup for source-code recovery.
 
 Frozen Desktop backends pin a complete bundle in a private versioned directory.

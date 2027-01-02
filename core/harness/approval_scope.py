@@ -24,6 +24,9 @@ was granted earlier in the Session:
   one key for the workspace, whichever edit tool asks. A path outside the
   workspace is keyed by that exact path.
 * **Any other tool** — no keys: the grant covers that one tool, as before.
+  So it is for an MCP tool named like a file edit (``…_create_file``): its
+  server decides what it changes, and where. One named like a shell keeps its
+  commands' keys, for that tool alone.
 
 Mechanism only: :class:`~core.application.approval_service.ApprovalService`
 stores and checks the keys.
@@ -288,7 +291,21 @@ def session_scope(
 ) -> SessionScope:
     """The scope an "always allow" answer to this call grants."""
 
-    arguments = arguments or {}
+    scope = _scope_by_name(tool_name, arguments or {}, workspace)
+    if not tool_name.startswith("mcp__"):
+        return scope
+    if not is_shell_tool(tool_name) or not _command_text(arguments or {}).strip():
+        return SessionScope(tool_name, (), f"`{tool_name}`")
+    return SessionScope(
+        tool_name,
+        tuple(f"{tool_name} {key}" for key in scope.keys),
+        f"`{tool_name}`: {scope.target}",
+    )
+
+
+def _scope_by_name(
+    tool_name: str, arguments: Mapping[str, object], workspace: str | None
+) -> SessionScope:
     if is_shell_tool(tool_name):
         text = _command_text(arguments)
         whole: tuple[str, ...] = (_EXACT + text.strip(),)

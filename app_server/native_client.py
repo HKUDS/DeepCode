@@ -47,6 +47,35 @@ def _version_mismatch(service_version: str, advice: str) -> RpcError:
     )
 
 
+_STILL_STARTED = (
+    "Its service manager still starts that version; run "
+    "`deepcode service install --at-login` from this installation."
+)
+
+
+def start_current_service(files: ServiceFiles, *, port: int | None = None) -> dict:
+    """Start the service and return its status. One of an older release is
+    first restarted from this installation, as for a client that connects."""
+    from cli.service_cli import start_service
+
+    status = start_service(files, port=port)
+    for restarted in (False, True):
+        found = files.read()
+        ours = _release(__version__)
+        theirs = _release(found[0].version) if found is not None else None
+        if ours is None or theirs is None or theirs >= ours:
+            break
+        if restarted:
+            raise _version_mismatch(found[0].version, _STILL_STARTED)
+        asyncio.run(
+            NativeRpcClient(files)._restart_older_service(
+                found[0], status, allowed=True
+            )
+        )
+        status = start_service(files, port=port)
+    return status
+
+
 class NativeRpcClient:
     """One connection on one event loop; no implicit mutation replay or fallback."""
 
@@ -91,11 +120,7 @@ class NativeRpcClient:
             await self._restart_older_service(record, status, allowed=start)
             record, token, _ = await self._discover()
             if record.version != __version__:
-                raise _version_mismatch(
-                    record.version,
-                    "Its service manager still starts that version; run "
-                    "`deepcode service install --at-login` from this installation.",
-                )
+                raise _version_mismatch(record.version, _STILL_STARTED)
         self._session = aiohttp.ClientSession(
             trust_env=False,
             timeout=aiohttp.ClientTimeout(total=None, sock_connect=5),

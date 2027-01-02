@@ -35,7 +35,6 @@ sys.path.insert(
 
 from pathlib import Path
 
-from rich.console import Console
 from rich.markup import escape
 
 from cli.config_errors import format_config_error
@@ -57,7 +56,7 @@ from cli.tui.goal_controller import TuiGoalController
 from cli.tui.input import InputInterrupted, InputReader, expand_file_refs
 from cli.tui.renderer import EventRenderer
 from cli.tui.session_bridge import SessionBridge
-from cli.tui.text import effort_label
+from cli.tui.text import TerminalConsole, effort_label
 from core.application.errors import ApplicationError
 from core.application.views import mcp_server_view
 from core.config import ConfigError
@@ -119,7 +118,7 @@ class TuiApp:
         self.max_iterations = max_iterations
         # emoji=False: rich would turn ":x:" in "root:x:0" into an emoji.
         # Everything this console prints is content, never emoji shortcodes.
-        self.console = Console(emoji=False)
+        self.console = TerminalConsole(emoji=False)
         self.renderer = EventRenderer(self.console, workspace=self.workspace)
         self.reader = InputReader(
             self.workspace,

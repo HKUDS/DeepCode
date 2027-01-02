@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 
 import { configScopeLabel } from "../../app/configScope";
+import { visible } from "../../app/visibleText";
 import type { McpServerInfo } from "../../generated/app-server";
 
 /** Where a server is configured, in words. */
@@ -28,14 +29,6 @@ export function mcpTransportLabel(transport: string, t: TFunction): string {
 /** An address as it can be shown: a key in it is named, not spelled out. */
 export function withoutKeys(url: string | null): string | null {
   return url?.replace(/([?&][^=&#]*=)[^&#]*/g, "$1••••••").replace(/\/\/[^/?#@]*@/, "//••••••@") ?? null;
-}
-
-/**
- * Text of a project with the characters that hide, reorder or look like nothing
- * spelled out: the same as `_INVISIBLE` in core/mcp/tool_baseline.py.
- */
-function visible(text: string): string {
-  return text.replace(/(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{1d159}]|\u{16fe4}/gu, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
 }
 
 /** What a project's server would run, and what it is given: names, not values. */

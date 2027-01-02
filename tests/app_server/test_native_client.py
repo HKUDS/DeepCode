@@ -209,6 +209,43 @@ def test_a_newer_client_restarts_an_idle_older_service(running_service):
     assert record.port == older.port
 
 
+@pytest.mark.parametrize("command", ["web", "service start"])
+def test_web_and_start_replace_an_idle_older_service(running_service, capsys, command):
+    # `deepcode web` opened the old version's page after an update, or an
+    # error where its files were gone, and the old version went on running.
+    from cli import service_cli, web_cli
+
+    older = _claim_version(running_service, "0.0.1")
+    database = ["--database", str(running_service.database), "--json"]
+    if command == "web":
+        assert web_cli.run([*database, "--no-open"]) == 0
+    else:
+        assert service_cli.run(["start", *database]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    record, _ = running_service.read()
+    assert record.version == __version__ and record.port == older.port
+    assert shown["instanceId"] == record.instance_id != older.instance_id
+
+    # A newer one is left alone, and its own page is opened.
+    newer = _claim_version(running_service, "999.0.0")
+    assert web_cli.run([*database, "--no-open"]) == 0
+    assert json.loads(capsys.readouterr().out)["instanceId"] == newer.instance_id
+
+
+def test_web_says_why_an_older_service_was_kept(running_service, capsys, monkeypatch):
+    from app_server import native_client
+    from cli import web_cli
+
+    async def busy(*args, **kwargs):
+        raise native_client._version_mismatch("0.0.1", "The service has active work")
+
+    monkeypatch.setattr(native_client.NativeRpcClient, "_restart_older_service", busy)
+    _claim_version(running_service, "0.0.1")
+    database = ["--database", str(running_service.database), "--no-open"]
+    assert web_cli.run(database) == 1
+    assert "has active work" in capsys.readouterr().err
+
+
 def test_reconnect_starts_a_stopped_service_on_the_port_it_had(running_service):
     """The TUI's /reconnect started it on the default port instead, away from
     the address its other clients (a browser tab, --port) were using."""

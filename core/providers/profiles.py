@@ -360,9 +360,19 @@ class ConnectionResolver:
         connection = self.resolve_connection(
             profile.connection_id, model=profile.model_id
         )
+        if not connection.enabled:
+            raise ConfigError(f"LLM connection '{connection.id}' is disabled")
+        if not connection.is_usable and connection.auth == "oauth":
+            raise ConfigError(
+                f"LLM connection '{connection.id}' has no credential. "
+                f"Sign in with `deepcode provider login {connection.id}`."
+            )
         if not connection.is_usable:
             raise ConfigError(
-                f"LLM connection '{connection.id}' is disabled or has no credential"
+                f"LLM connection '{connection.id}' has no key or no address. "
+                f"Save a key with `deepcode provider set {connection.id} --api-key`, "
+                "and the address with `--api-base` if it is your own. Those in a "
+                "project's deepcode_config.json are not used."
             )
         if profile.provider_revision is None:
             if self.connection_revision(connection) != profile.config_revision:

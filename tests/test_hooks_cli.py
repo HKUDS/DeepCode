@@ -129,3 +129,18 @@ def test_approve_refuses_an_untrusted_project(workspace: Path, capsys) -> None:
     status = _status(workspace, capsys)["projectHooks"]
     assert status["status"] == "unapproved"
     assert status["approvedDigest"] is None
+
+
+@pytest.mark.parametrize("command", ["hooks", "mcp"])
+def test_a_database_an_older_service_holds_is_explained(
+    workspace: Path, capsys, monkeypatch, command
+) -> None:
+    from cli import mcp_cli
+    from core.application.errors import UpgradeRequiresExclusiveAccessError
+
+    def held(**kwargs):
+        raise UpgradeRequiresExclusiveAccessError(17, 20)
+
+    monkeypatch.setattr(DeepCodeApplication, "open", held)
+    assert (run(["status"]) if command == "hooks" else mcp_cli.run(["list"])) == 2
+    assert "run `deepcode service restart`" in capsys.readouterr().err

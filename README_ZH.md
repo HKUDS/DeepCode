@@ -43,7 +43,7 @@
 ## 📰 新闻
 
 - **2027-01-02** 🛡️ **DeepCode v2.5.1 发布 · 安全修复、新界面、插件和看图片**
-  - **请尽快更新。** 这一版修好了多个安全问题，其中有几个比较严重。运行 `uv tool upgrade deepcode-hku`；用 pip 安装的运行 `pip install -U deepcode-hku`。
+  - **请尽快更新。** 这一版修好了多个安全问题，其中有几个比较严重。运行 `uv tool upgrade deepcode-hku`；用 pip 安装的运行 `pip install -U deepcode-hku`。然后执行一次 `deepcode service restart`。
   - **v2.5.0 之后的改动都在里面。** 新界面、能装 Claude Code 和 Codex 的插件、退回到某句话之前、开着代理也能上网、能看图片，还有贡献者的 11 个修复。
   - **想留退路请先做快照。** 更新后的数据库，旧版 DeepCode 打不开。可能想退回旧版的话，[先做一份快照](docs/UPGRADE_AND_RESTORE.md)。
 

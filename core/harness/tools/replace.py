@@ -45,16 +45,29 @@ class DisproportionateMatchError(ReplaceError):
 
 
 def _levenshtein(a: str, b: str) -> int:
+    """The edit distance, a whole row of the usual table at a time: bit ``i`` of
+    ``up`` and ``down`` says whether it rises or falls at ``a[i]`` (Myers 1999,
+    Hyyrö 2003). A letter at a time took seconds on long lines."""
     if a == "" or b == "":
         return max(len(a), len(b))
-    prev = list(range(len(b) + 1))
-    for i in range(1, len(a) + 1):
-        cur = [i] + [0] * len(b)
-        for j in range(1, len(b) + 1):
-            cost = 0 if a[i - 1] == b[j - 1] else 1
-            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
-        prev = cur
-    return prev[len(b)]
+    if len(a) > len(b):
+        a, b = b, a  # the same distance, with rows as short as possible
+    row = (1 << len(a)) - 1
+    last = 1 << (len(a) - 1)
+    places: dict[str, int] = {}
+    for index, letter in enumerate(a):
+        places[letter] = places.get(letter, 0) | 1 << index
+    up, down, distance = row, 0, len(a)
+    for letter in b:
+        same = places.get(letter, 0) | down
+        diagonal = (((same & up) + up) ^ up) | same
+        rises = down | (row & ~(diagonal | up))
+        falls = up & diagonal
+        distance += bool(rises & last) - bool(falls & last)
+        rises = rises << 1 | 1
+        up = (falls << 1 | (row & ~(diagonal | rises))) & row
+        down = rises & diagonal & row
+    return distance
 
 
 def _span(lines: list[str], start: int, end: int) -> str:
@@ -66,6 +79,21 @@ def _span(lines: list[str], start: int, end: int) -> str:
         if k < end:
             end_index += 1
     return start_index, end_index
+
+
+def _filled(lines: list[str]) -> int:
+    return sum(1 for line in lines if line.strip())
+
+
+def _refuse_a_left_out_line(block: list[str], given: list[str]) -> None:
+    """Stop at the block an edit means if it has more lines than were given: one
+    of them would go without anyone having named it. Looking further instead
+    could find another block that only resembles this one."""
+    if _filled(block) > _filled(given):
+        raise NotFoundError(
+            "old_string leaves out a line that is in the file. Re-read the file "
+            "and provide the exact text."
+        )
 
 
 # --- the nine replacers ----------------------------------------------------
@@ -102,14 +130,20 @@ def block_anchor_replacer(content: str, find: str) -> Iterator[str]:
     max_delta = max(1, block_size // 4)
 
     candidates: list[tuple[int, int]] = []
+    meant: list[list[str]] = []  # blocks that have every line given, in order
     for i in range(len(original)):
         if original[i].strip() != first:
             continue
         for j in range(i + 2, len(original)):
             if original[j].strip() == last:
+                rest = (line.strip() for line in original[i : j + 1])
+                if all(line.strip() in rest for line in search if line.strip()):
+                    meant.append(original[i : j + 1])
                 if abs((j - i + 1) - block_size) <= max_delta:
                     candidates.append((i, j))
                 break
+    if meant:
+        _refuse_a_left_out_line(min(meant, key=_filled), search)
     if not candidates:
         return
 
@@ -131,6 +165,7 @@ def block_anchor_replacer(content: str, find: str) -> Iterator[str]:
     if len(candidates) == 1:
         start, end = candidates[0]
         if _similarity(start, end) >= _SINGLE_CANDIDATE_SIMILARITY_THRESHOLD:
+            _refuse_a_left_out_line(original[start : end + 1], search)
             s, e = _span(original, start, end)
             yield content[s:e]
         return
@@ -157,6 +192,7 @@ def block_anchor_replacer(content: str, find: str) -> Iterator[str]:
             best_sim = sim
             best = (start, end)
     if best is not None and best_sim >= _MULTIPLE_CANDIDATES_SIMILARITY_THRESHOLD:
+        _refuse_a_left_out_line(original[best[0] : best[1] + 1], search)
         s, e = _span(original, best[0], best[1])
         yield content[s:e]
 
@@ -285,6 +321,7 @@ def context_aware_replacer(content: str, find: str) -> Iterator[str]:
                             if bl == fl:
                                 matching += 1
                     if total == 0 or matching / total >= 0.5:
+                        _refuse_a_left_out_line(block_lines, find_lines)
                         yield "\n".join(block_lines)
                         break
                 break

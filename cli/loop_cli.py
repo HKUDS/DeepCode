@@ -21,8 +21,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from rich.console import Console
-
 from cli.tui import theme
 
 from cli.exec_cli import deny_unanswerable_approval
@@ -39,6 +37,7 @@ from cli.goal_runner import (
     run_goal,
 )
 from cli.tui.renderer import EventRenderer
+from cli.tui.text import TerminalConsole
 from core.application.errors import ApplicationError
 from core.config import ConfigError
 from core.domain.thread_goal import ThreadGoalStatus
@@ -53,7 +52,7 @@ _STATUS_STYLE = {
 
 
 def _run(args: argparse.Namespace) -> int:
-    console = Console()
+    console = TerminalConsole()
     resuming = args.resume is not None
     workspace = (
         os.path.abspath(args.workspace or os.getcwd())

@@ -394,7 +394,7 @@ class WriteTool(Tool):
         return f"{result}\n\n{report}" if report else result
 
 
-def _replace_keeping_line_endings(
+def replace_keeping_line_endings(
     content: str, old_string: str, new_string: str, replace_all: bool
 ) -> str:
     """``replace`` on ``content`` as read with ``newline=""``.
@@ -495,7 +495,7 @@ class EditTool(Tool):
             )
             with opened:
                 content = opened.read()
-                updated = _replace_keeping_line_endings(
+                updated = replace_keeping_line_endings(
                     content, old_string, new_string, replace_all
                 )
                 opened.seek(0)

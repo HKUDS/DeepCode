@@ -818,7 +818,7 @@ async def _undo_rewind(app) -> str:
     back = await asyncio.to_thread(app.thread_client.undo_rewind, session.rewound)
     line = "the conversation is back"
     if back["files"]:
-        line += f", and so are {_some(back['files'])}"
+        line += f". Files changed again: {_some(back['files'])}"
     if back["keptFiles"]:
         line += f". Changed since, so they stay: {_some(back['keptFiles'])}"
     return line

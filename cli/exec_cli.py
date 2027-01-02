@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from typing import TextIO
 
 from cli.config_errors import format_config_error
 from cli.execution_options import (
@@ -17,11 +18,11 @@ from cli.execution_options import (
 from cli.thread_client import HeadlessTurnOptions
 from core.domain.turn import TurnStatus
 from cli.transcript import TranscriptMode
-from cli.tui.text import effort_label
+from cli.tui.approval_view import approval_card
+from cli.tui.text import TerminalConsole, effort_label, spell_controls
 from core.application.errors import ApplicationError
 from core.config import ConfigError
 from core.domain.approval import Approval, ApprovalStatus
-from core.harness.approval_scope import requested_session_target
 from core.events import serialize_event
 from core.skills.models import MAX_SELECTED_SKILLS
 
@@ -31,53 +32,54 @@ def _reasoning_preview(text: str, limit: int = 240) -> str:
     return first[:limit] + ("…" if len(first) > limit else "")
 
 
+def _show(text: str, *, file: TextIO | None = None) -> None:
+    print(spell_controls(text), file=file, flush=True)
+
+
 def _emit_human(event, transcript_mode: TranscriptMode) -> None:
     msg = event.msg
     event_type = msg.type
     if event_type == "turn_started":
-        print("· Turn started", flush=True)
+        _show("· Turn started")
     elif event_type == "tool_started":
         if transcript_mode is not TranscriptMode.SUMMARY:
-            print(f"  → {msg.name}", flush=True)
+            _show(f"  → {msg.name}")
     elif event_type == "tool_completed":
         if transcript_mode is not TranscriptMode.SUMMARY:
             mark = "⊘" if msg.denied else "✗" if msg.is_error else "✓"
-            print(f"  {mark} {msg.name}", flush=True)
+            _show(f"  {mark} {msg.name}")
     elif event_type == "skill_loaded":
         if transcript_mode is not TranscriptMode.SUMMARY:
-            print(
-                f"  ◇ skill {msg.invocation.name} ({msg.invocation.kind.value})",
-                flush=True,
-            )
+            _show(f"  ◇ skill {msg.invocation.name} ({msg.invocation.kind.value})")
     elif event_type == "skill_load_failed":
-        print(f"! skill error: {msg.message}", file=sys.stderr, flush=True)
+        _show(f"! skill error: {msg.message}", file=sys.stderr)
     elif event_type == "agent_message":
-        print(f"\n{msg.text}\n", flush=True)
+        _show(f"\n{msg.text}\n")
     elif event_type == "agent_reasoning_started":
         if transcript_mode is not TranscriptMode.SUMMARY:
-            print(f"  ◇ thinking · {effort_label(msg.effort)}", flush=True)
+            _show(f"  ◇ thinking · {effort_label(msg.effort)}")
     elif event_type == "agent_reasoning_completed":
         if transcript_mode is TranscriptMode.SUMMARY:
             return
         if msg.availability.value == "opaque":
-            print("    details unavailable from this model", flush=True)
+            _show("    details unavailable from this model")
             return
         if transcript_mode is TranscriptMode.NORMAL:
             text = _reasoning_preview(msg.summary_text or msg.trace_text)
             if text:
-                print(f"    {text}", flush=True)
+                _show(f"    {text}")
             return
         if msg.summary_text:
-            print(f"    {msg.summary_text}", flush=True)
+            _show(f"    {msg.summary_text}")
         if msg.trace_text and msg.trace_text != msg.summary_text:
             if msg.summary_text:
-                print("    provider reasoning details", flush=True)
-            print(f"    {msg.trace_text}", flush=True)
+                _show("    provider reasoning details")
+            _show(f"    {msg.trace_text}")
     elif event_type == "error":
         label = "warning" if msg.warning else "error"
-        print(f"! {label}: {msg.message}", file=sys.stderr, flush=True)
+        _show(f"! {label}: {msg.message}", file=sys.stderr)
     elif event_type == "task_complete":
-        print(f"· done ({msg.stop_reason})", flush=True)
+        _show(f"· done ({msg.stop_reason})")
 
 
 def deny_unanswerable_approval(approval: Approval) -> ApprovalStatus:
@@ -91,21 +93,25 @@ def deny_unanswerable_approval(approval: Approval) -> ApprovalStatus:
     return ApprovalStatus.DENIED
 
 
+def print_approval(approval: Approval, *, file: TextIO, keys: bool = True) -> None:
+    """What the call would do, as the TUI shows it: the whole command, or the
+    change to the file."""
+    TerminalConsole(file=file, emoji=False).print(
+        approval_card(
+            {"request": approval.request},
+            workspace=approval.request.get("workspace") or os.getcwd(),
+            verbose=True,
+            keys=keys,
+        ),
+        highlight=False,
+    )
+
+
 def _approval_decider(approval: Approval) -> ApprovalStatus:
     if not sys.stdin.isatty():
         return deny_unanswerable_approval(approval)
-    request = approval.request
-    tool = str(request.get("toolName") or "tool")
-    reason = str(request.get("reason") or "sensitive operation")
-    target = requested_session_target(request)
-    print(
-        f"\nApproval required for {tool}: {reason}\n"
-        f"  y = allow once · a = always allow {target} this Session · "
-        "anything else = deny\n> ",
-        end="",
-        file=sys.stderr,
-        flush=True,
-    )
+    print_approval(approval, file=sys.stderr)
+    print("> ", end="", file=sys.stderr, flush=True)
     answer = sys.stdin.readline().strip().casefold()
     if answer in {"y", "yes"}:
         return ApprovalStatus.APPROVED_ONCE

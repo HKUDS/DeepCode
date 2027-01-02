@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import builtins
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from cli.exec_cli import print_approval
+from cli.tui.approval_view import session_target
 from core.application.application import DeepCodeApplication
 from core.application.errors import (
     ApplicationError,
@@ -14,7 +17,6 @@ from core.application.errors import (
 )
 from core.application.views import automation_run_view, turn_view
 from core.domain.approval import Approval, ApprovalStatus
-from core.harness.approval_scope import requested_session_target
 from core.domain.automation import AutomationRunStatus
 from core.domain.event import DomainEvent
 
@@ -159,14 +161,9 @@ def _resolve_interactively(
     approval: Approval,
     reader: Callable[[str], str],
 ) -> None:
-    request = approval.request
-    tool_name = str(request.get("toolName") or "tool")
-    reason = str(request.get("reason") or "sensitive operation")
-    target = requested_session_target(request)
-    prompt = (
-        f"Approval required · {tool_name}: {reason}\n"
-        f"Allow once [y], always allow {target} this Session [a], or deny [n]? "
-    )
+    target = session_target({"request": approval.request})
+    print_approval(approval, file=sys.stderr, keys=False)
+    prompt = f"Allow once [y], always allow {target} this Session [a], or deny [n]? "
     choices = {
         "y": ApprovalStatus.APPROVED_ONCE,
         "yes": ApprovalStatus.APPROVED_ONCE,

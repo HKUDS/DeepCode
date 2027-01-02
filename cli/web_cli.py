@@ -8,6 +8,8 @@ import sys
 import webbrowser
 from pathlib import Path
 
+from app_server.errors import RpcError
+from app_server.native_client import start_current_service
 from app_server.service_client import (
     ServiceClient,
     ServiceOperationError,
@@ -15,7 +17,6 @@ from app_server.service_client import (
 )
 from app_server.service_state import ServiceFiles
 from app_server.web_surface import read_web_build
-from cli.service_cli import start_service
 from core.persistence.database import default_database_path
 
 
@@ -37,11 +38,11 @@ def run(argv=None) -> int:
             "or run npm run build:web in desktop/."
         )
     try:
-        status = start_service(files, port=args.port)
+        status = start_current_service(files, port=args.port)
         ticket = ServiceClient(files).call(
             "auth/issue", instance_id=status["instanceId"]
         )
-    except (ServiceUnavailable, ServiceOperationError, OSError) as exc:
+    except (RpcError, ServiceUnavailable, ServiceOperationError, OSError) as exc:
         if args.json:
             print(json.dumps({"error": str(exc)}))
         else:

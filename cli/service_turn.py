@@ -55,6 +55,7 @@ def run_service_turn(
             model=options.model,
             reasoning_effort=options.reasoning_effort,
         )
+        client._title_from_first_prompt(prompt)
         if not detach:
             handled = set()
             while not snapshot.turn.status.is_terminal:

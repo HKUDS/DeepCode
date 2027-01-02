@@ -136,10 +136,11 @@ def test_foreground_run_waits_for_interactive_approval(
         == 0
     )
 
-    assert "completed" in capsys.readouterr().out
+    shown = capsys.readouterr()
+    assert "completed" in shown.out
     assert prompts
-    assert "write_file" in prompts[0]
-    assert "write the verified result" in prompts[0]
+    assert "result.txt" in shown.err and "+verified" in shown.err
+    assert "write the verified result" in shown.err
     assert factory.decisions == [True]
     audit, run, snapshot = _audit(
         database_path,

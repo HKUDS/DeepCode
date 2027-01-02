@@ -217,7 +217,7 @@ def main():
                         ),
                         row(
                             "deepcode plugin <command>",
-                            "Register and manage local Agent Plugins",
+                            "Install and manage Plugins",
                         ),
                         row(
                             "deepcode hooks status|approve",

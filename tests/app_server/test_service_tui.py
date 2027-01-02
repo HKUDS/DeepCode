@@ -530,6 +530,9 @@ def test_exec_interrupt_keeps_keyboard_exit_when_service_is_lost(monkeypatch, ca
         def __init__(self, **_kwargs):
             pass
 
+        def _title_from_first_prompt(self, _prompt):
+            pass
+
         def drain_events(self):
             raise KeyboardInterrupt()
 

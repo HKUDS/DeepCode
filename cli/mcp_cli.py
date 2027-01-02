@@ -181,10 +181,14 @@ def run(argv: list[str] | None = None) -> int:
 
         return int(serve(args.server_args) or 0)
 
-    application = DeepCodeApplication.open(
-        host_surface="mcp-cli",
-        run_automation_scheduler=False,
-    )
+    try:
+        application = DeepCodeApplication.open(
+            host_surface="mcp-cli",
+            run_automation_scheduler=False,
+        )
+    except ApplicationError as exc:
+        print(f"error: {exc.user_message}", file=sys.stderr)
+        return 2
     try:
         exit_code = 0
         project_id = _project_id(

@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from contextlib import closing
 
 from core.application import DeepCodeApplication
 from core.application.errors import ApplicationError
@@ -32,12 +33,14 @@ def _delete(args: argparse.Namespace) -> int:
             print("Deletion cancelled.")
         return 2
 
-    application = DeepCodeApplication.open(
-        host_surface="session_cli",
-        run_automation_scheduler=False,
-    )
     try:
-        result = application.deletions.delete(args.session_id)
+        with closing(
+            DeepCodeApplication.open(
+                host_surface="session_cli",
+                run_automation_scheduler=False,
+            )
+        ) as application:
+            result = application.deletions.delete(args.session_id)
     except ApplicationError as exc:
         if args.json:
             print(
@@ -57,8 +60,6 @@ def _delete(args: argparse.Namespace) -> int:
         else:
             print(f"error [{exc.code}]: {exc.user_message}", file=sys.stderr)
         return 1
-    finally:
-        application.close()
 
     payload = {
         "deleted": True,

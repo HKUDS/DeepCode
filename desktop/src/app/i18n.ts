@@ -246,6 +246,8 @@ const ZH_CN: Record<string, string> = {
   "approval.replacesFile": "如果文件已经存在，会被整个替换。",
   "approval.inFolder": "在 {{folder}} 里运行",
   "approval.moreLines": "还有 {{count}} 行",
+  "approval.moreCharacters": "还有 {{count}} 个字符",
+  "approval.joinsNext": "文件里的下一行会接到这段文字的末尾。",
   "approval.scope.editsTo": "改 ",
   "approval.scope.exactChange": "这一处改动",
   "approval.scope.exactly": "完整命令 ",

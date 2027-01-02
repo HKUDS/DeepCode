@@ -189,6 +189,23 @@ def test_large_folders_and_files_are_left_alone(folder, monkeypatch):
     FileHistory(folder).begin("session", "second")  # not tried again today
 
 
+def test_a_folder_that_takes_too_long_leaves_no_copies(folder, monkeypatch):
+    (folder / "a.py").write_text("0\n")
+    real = FileHistory._git_bytes
+
+    def slow(self, *args, **options):
+        answer = real(self, *args, **options)
+        if args[0] == "update-index":  # the files are copied by now
+            raise subprocess.TimeoutExpired(args, 20)
+        return answer
+
+    monkeypatch.setattr(FileHistory, "_git_bytes", slow)
+    with pytest.raises(snapshot.FolderTooLargeError):
+        FileHistory(folder).begin("session", "first")
+    assert not list(snapshot._root().glob("*/objects"))
+    FileHistory(folder).begin("session", "first")  # not tried again today
+
+
 def test_a_deleted_session_and_old_records_leave_nothing(folder):
     def kept(text):
         [store] = snapshot._stores()
