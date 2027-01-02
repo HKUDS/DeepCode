@@ -48,3 +48,5 @@ document.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach(button => {
     timer = window.setTimeout(() => feedback.textContent = "", 2400);
   });
 });
+
+html.classList.add("home-ready");

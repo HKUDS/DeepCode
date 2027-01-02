@@ -138,6 +138,10 @@ Released versions are named in the entry title; the version on PyPI is
 - **The Windows permission check recognizes the mark it has just written.** The
   file's time could be a few milliseconds ahead of the clock, so the mark was
   ignored. This made DeepCode's own Windows tests fail now and then.
+- **Website navigation works without JavaScript.** When a browser blocks the
+  homepage script, the English and Chinese pages show navigation links directly,
+  even on narrow screens. Copy and theme buttons appear after the script
+  initializes. (#408)
 
 ## 2026-12-25 · No guessing which line to edit
 

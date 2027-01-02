@@ -128,12 +128,11 @@ footer a:first-child { margin-right: auto; }
   footer .wrap { gap: .8rem 1.5rem; }
   footer a:first-child { width: 100%; }
 }
-@media (scripting: none) {
-  .tools button, .console button { display: none !important; }
-  nav { display: flex; position: static; padding: 0; flex-wrap: wrap; }
-  .top { height: auto; padding-block: .7rem; flex-wrap: wrap; gap: 1rem; }
-  header { position: static; }
-}
+/* Keep navigation usable until the homepage controls have handlers. */
+html:not(.home-ready) :is(#menu, #scheme, .console button) { display: none; }
+html:not(.home-ready) nav { display: flex; position: static; padding: 0; flex-wrap: wrap; }
+html:not(.home-ready) .top { height: auto; padding-block: .7rem; flex-wrap: wrap; gap: 1rem; }
+html:not(.home-ready) header { position: static; }
 
 @media (min-width: 761px) and (max-width: 940px) {
   nav { gap: 1.1rem; font-size: .86rem; }
