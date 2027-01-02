@@ -8,7 +8,8 @@ and switch between them in the same conversation.
 
 DeepCode includes templates for OpenRouter, Requesty, Opper, Forge, Amazon
 Bedrock, Anthropic, OpenAI, DeepSeek, Gemini, Zhipu AI, DashScope, MiniMax,
-Ollama and vLLM. Run `deepcode provider list` to see which are ready.
+Ollama, vLLM and AI API (aiapi.network). Run `deepcode provider list` to see
+which are ready.
 
 For a different provider, choose **Custom** and select the API your endpoint
 supports (OpenAI Chat Completions, OpenAI Responses or Anthropic Messages).

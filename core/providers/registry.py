@@ -354,6 +354,25 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         detect_by_base_keyword="11434",
         default_api_base="http://localhost:11434/v1",
     ),
+    # Last on purpose: with several keys configured, a model no template claims
+    # goes to the first one in this tuple, which should stay a provider the
+    # user already had.
+    ProviderSpec(
+        name="aiapi_network",
+        keywords=("aiapi-network",),
+        env_key="AIAPI_NETWORK_API_KEY",
+        display_name="AI API (aiapi.network)",
+        backend="openai_compat",
+        is_gateway=True,
+        endpoint_class="gateway",
+        detect_by_base_keyword="aiapi.network",
+        default_api_base="https://api.aiapi.network/v1",
+        # Ids are bare, such as ``deepseek-v4.1-flash``. A vendor or template
+        # prefix would name a model the endpoint does not have.
+        strip_model_prefix=True,
+        # Claude models price cached input separately.
+        supports_prompt_caching=True,
+    ),
 )
 
 

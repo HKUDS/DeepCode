@@ -64,7 +64,8 @@ deepcode provider test my-openrouter --model MODEL_ID --agent
 ```
 
 内置模板包括 OpenRouter、Requesty、Opper、Forge、Amazon Bedrock、Anthropic、
-OpenAI、DeepSeek、Gemini、智谱 AI（Zhipu AI）、DashScope、MiniMax、Ollama 和 vLLM。
+OpenAI、DeepSeek、Gemini、智谱 AI（Zhipu AI）、DashScope、MiniMax、Ollama、vLLM 和
+AI API (aiapi.network)。
 运行 `deepcode provider list` 查看连接状态。自定义连接支持 OpenAI Chat Completions、
 OpenAI Responses 和 Anthropic Messages。更多示例见[模型与服务商](models.md)。
 
