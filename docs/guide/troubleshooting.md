@@ -32,6 +32,25 @@ deepcode --version
 
 If the command is still missing, follow the [installation steps](../../README.md#quick-start).
 
+## Backspace or Ctrl+U appears to do nothing in the TUI
+
+From a [development checkout](../../CONTRIBUTING.md#set-up-a-development-checkout)
+with Python dependencies installed, run `python -m scripts.probe_tui_input` in
+the affected terminal. The probe opens one local prompt without loading or
+saving prompt history or contacting a model. Use only sample text.
+
+1. Commit `中文` with your input method, then type `z`. Both `chars` and
+   `cursor` should read 3. They count characters, not screen columns.
+2. Press Backspace twice. The prompt should show `中` and the counters should
+   read `chars=1 cursor=1 backspace=2`. Press Ctrl+U to reach
+   `chars=0 cursor=0` and `ctrl-u=1`.
+3. Press Enter to finish. Run again with pasted text for comparison.
+
+If an edit counter stays at zero, the prompt did not receive that key as an
+edit. If `chars` falls but the text stays visible, report a display issue.
+Share only the final counters and which step differed. `paste` counts
+bracketed pastes and `controls` counts control characters left in the buffer.
+
 ## DeepCode asks me to trust my project
 
 For a project you trust, start the TUI with its folder path:
