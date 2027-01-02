@@ -445,39 +445,51 @@ class SessionStore:
                     return summaries
             return self._list_sessions_scan(limit=limit, order=order)
 
+    def _scan_summary(self, sid: str) -> SessionSummary | None:
+        """Stream ordinary sessions and replay only those with rewinds."""
+        metadata = None
+        message_count = 0
+        last_message = ""
+        try:
+            for row in self._jsonl_records(self._session_jsonl(sid)):
+                if row.get("_type") == "metadata":
+                    metadata = row
+                elif row.get("_type") == "message":
+                    message_count += 1
+                    last_message = str(row.get("timestamp") or "")
+                elif row.get("_type") == "rewind":
+                    # Replay keeps and undos exactly as reopening does.
+                    session = self.read_file(sid)
+                    return self._summary_of(session) if session else None
+        except OSError:
+            return None
+        if metadata is None:
+            return None
+        try:
+            task_count = sum(
+                1
+                for row in self._jsonl_records(self._tasks_jsonl(sid))
+                if row.get("_type") == "task"
+            )
+        except OSError:
+            task_count = 0
+        return SessionSummary(
+            session_id=str(metadata.get("session_id") or sid),
+            title=metadata.get("title", ""),
+            created_at=metadata.get("created_at", ""),
+            updated_at=max(str(metadata.get("updated_at", "")), last_message),
+            message_count=message_count,
+            task_count=task_count,
+        )
+
     def _list_sessions_scan(self, *, limit: int, order: str) -> list[SessionSummary]:
-        """The pure-JSONL listing (fallback + index-rebuild source)."""
+        """List complete records directly from the session files."""
         with self._lock:
-            if not self.root.exists():
-                return []
             summaries: list[SessionSummary] = []
-            for entry in self.root.iterdir():
-                if not entry.is_dir():
-                    continue
-                jsonl = entry / "session.jsonl"
-                if not jsonl.exists():
-                    continue
-                metadata = self._read_metadata(entry.name)
-                if metadata is None:
-                    continue
-                # Cheap line-count for messages/tasks; avoids re-parsing
-                # full bodies just to populate the listing card.
-                message_count = self._count_jsonl(jsonl) - 1  # minus metadata header
-                task_count = self._count_jsonl(self._tasks_jsonl(entry.name))
-                updated_at = max(
-                    str(metadata.get("updated_at", "")),
-                    self._last_message_time(jsonl),
-                )
-                summaries.append(
-                    SessionSummary(
-                        session_id=metadata["session_id"],
-                        title=metadata.get("title", ""),
-                        created_at=metadata.get("created_at", ""),
-                        updated_at=updated_at,
-                        message_count=max(0, message_count),
-                        task_count=task_count,
-                    )
-                )
+            for sid in self._disk_session_ids():
+                summary = self._scan_summary(sid)
+                if summary is not None:
+                    summaries.append(summary)
             if order == "recent":
                 summaries.sort(key=lambda s: s.updated_at, reverse=True)
             elif order == "oldest":
@@ -994,21 +1006,21 @@ class SessionStore:
             if descriptor is not None:
                 os.close(descriptor)
 
-    def _read_metadata(self, session_id: str) -> dict | None:
-        path = self._session_jsonl(session_id)
-        if not path.exists():
-            return None
-        try:
-            with path.open("r", encoding="utf-8") as fh:
-                first = fh.readline()
-                if not first:
-                    return None
-                data = json.loads(first)
-                if data.get("_type") != "metadata":
-                    return None
-                return data
-        except (OSError, json.JSONDecodeError):
-            return None
+    @staticmethod
+    def _jsonl_records(path: Path) -> Iterator[dict]:
+        # A crash can cut a line inside a character. Later appends preserve
+        # that line, so both listing and loading must skip it and keep reading.
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                line = raw.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(row, dict):
+                    yield row
 
     def _rewrite_metadata(self, session: Session) -> None:
         """Rewrite the metadata header without touching the message tail.
@@ -1097,37 +1109,6 @@ class SessionStore:
             os.fsync(fh.fileno())
         os.replace(tmp, path)
 
-    def _last_message_time(self, path: Path) -> str:
-        """The timestamp of the file's last message line, or ``""``."""
-        last = ""
-        try:
-            with path.open("r", encoding="utf-8", errors="replace") as fh:
-                for line in fh:
-                    if line.strip():
-                        last = line
-        except OSError:
-            return ""
-        try:
-            parsed = json.loads(last)
-        except json.JSONDecodeError:
-            return ""
-        if not isinstance(parsed, dict) or parsed.get("_type") != "message":
-            return ""
-        return str(parsed.get("timestamp") or "")
-
-    def _count_jsonl(self, path: Path) -> int:
-        if not path.exists():
-            return 0
-        count = 0
-        try:
-            with path.open("r", encoding="utf-8", errors="replace") as fh:
-                for line in fh:
-                    if line.strip():
-                        count += 1
-        except OSError:
-            return 0
-        return count
-
     def read_file(self, session_id: str) -> Session | None:
         """The Session as its file is now. Takes no lock, so a caller inside a
         database transaction may use it: the store's locks come before that."""
@@ -1144,31 +1125,19 @@ class SessionStore:
         taken_back: list[tuple[str, list[SessionMessage]]] = []
         rewound_at = ""
         try:
-            # A line a crash cut short may end inside a character; reading
-            # must not fail on it, it is skipped like any unreadable line.
-            with sess_path.open("r", encoding="utf-8", errors="replace") as fh:
-                for raw in fh:
-                    line = raw.strip()
-                    if not line:
-                        continue
-                    try:
-                        parsed = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if not isinstance(parsed, dict):
-                        continue
-                    if parsed.get("_type") == "metadata":
-                        metadata = parsed
-                    elif parsed.get("_type") == "message":
-                        messages.append(SessionMessage.from_dict(parsed))
-                        taken_back.clear()
-                    elif parsed.get("_type") == "rewind":
-                        rewound_at = str(parsed.get("timestamp") or "")
-                        if isinstance(keep := parsed.get("keep"), int):
-                            taken_back.append((str(parsed.get("id")), messages[keep:]))
-                            del messages[keep:]
-                        elif taken_back and taken_back[-1][0] == parsed.get("undo"):
-                            messages.extend(taken_back.pop()[1])
+            for parsed in self._jsonl_records(sess_path):
+                if parsed.get("_type") == "metadata":
+                    metadata = parsed
+                elif parsed.get("_type") == "message":
+                    messages.append(SessionMessage.from_dict(parsed))
+                    taken_back.clear()
+                elif parsed.get("_type") == "rewind":
+                    rewound_at = str(parsed.get("timestamp") or "")
+                    if isinstance(keep := parsed.get("keep"), int):
+                        taken_back.append((str(parsed.get("id")), messages[keep:]))
+                        del messages[keep:]
+                    elif taken_back and taken_back[-1][0] == parsed.get("undo"):
+                        messages.extend(taken_back.pop()[1])
         except OSError:
             return None
         if metadata is None:
@@ -1183,17 +1152,9 @@ class SessionStore:
         tasks_path = self._tasks_jsonl(session_id)
         if tasks_path.exists():
             try:
-                with tasks_path.open("r", encoding="utf-8", errors="replace") as fh:
-                    for raw in fh:
-                        line = raw.strip()
-                        if not line:
-                            continue
-                        try:
-                            parsed = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        if isinstance(parsed, dict) and parsed.get("_type") == "task":
-                            tasks.append(SessionTask.from_dict(parsed))
+                for parsed in self._jsonl_records(tasks_path):
+                    if parsed.get("_type") == "task":
+                        tasks.append(SessionTask.from_dict(parsed))
             except OSError:
                 pass
 

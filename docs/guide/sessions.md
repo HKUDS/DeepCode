@@ -174,6 +174,10 @@ Large tool outputs may also be stored in your project's `.deepcode/tool-results/
 directory. Keep these files when backing up work you want to resume. An output
 that no Session has used for 90 days is removed.
 
+If DeepCode stops while saving a message, check the last saved reply when
+you resume. The Session list skips incomplete messages and tasks even when
+the local search index is unavailable.
+
 For a consistent backup or to recover an earlier installation, follow the
 [backup and restore guide](../UPGRADE_AND_RESTORE.md). Back up your project files
 separately. Keep the database during troubleshooting: conversation files alone

@@ -59,6 +59,59 @@ def test_the_session_with_the_newest_message_lists_first(
     ]
 
 
+@pytest.mark.parametrize("use_index", [True, False])
+@pytest.mark.parametrize(
+    "tail", [_TORN, b'{"_type": "message",'], ids=["utf8", "ascii"]
+)
+def test_listing_uses_the_last_complete_message_after_a_crash(
+    tmp_path: Path, use_index: bool, tail: bytes
+) -> None:
+    store = SessionStore(tmp_path, use_index=use_index)
+    session_id = store.create_session(title="active").session_id
+    store.create_session(title="other")
+    last = store.append_message(session_id, "user", "back to this one")
+    store.close()
+    with (tmp_path / session_id / "session.jsonl").open("ab") as handle:
+        handle.write(tail)
+
+    reopened = SessionStore(tmp_path, use_index=use_index)
+    try:
+        latest, other = reopened.list_sessions()
+        assert latest.session_id == session_id
+        assert latest.updated_at == last.timestamp
+        assert latest.message_count == 1
+        assert other.title == "other"
+    finally:
+        reopened.close()
+
+
+def test_listing_without_an_index_follows_rewind_and_undo(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path, use_index=False)
+    sid = store.create_session().session_id
+    store.append_message(sid, "user", "first")
+    store.append_message(sid, "assistant", "second")
+    with (tmp_path / sid / "session.jsonl").open("ab") as handle:
+        handle.write(_TORN)
+
+    with store.session_guard(sid):
+        assert store.rewind_session(sid, "r1", keep=1)
+    session = store.read_file(sid)
+    assert session is not None
+    assert [m.content for m in session.messages] == ["first"]
+    (summary,) = store.list_sessions()
+    assert summary.message_count == 1
+    assert summary.updated_at == session.updated_at
+
+    with store.session_guard(sid):
+        assert store.undo_rewind(sid, "r1")
+    restored = store.read_file(sid)
+    assert restored is not None
+    assert [m.content for m in restored.messages] == ["first", "second"]
+    (summary,) = store.list_sessions()
+    assert summary.message_count == 2
+    assert summary.updated_at == restored.updated_at
+
+
 def test_a_line_cut_short_by_a_crash_survives_later_writes(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "sessions")
     session = store.create_session(title="")
@@ -79,6 +132,8 @@ def test_a_line_cut_short_by_a_crash_survives_later_writes(tmp_path: Path) -> No
         "first",
         "after the crash",
     ]
+    fallback = SessionStore(store.root, use_index=False)
+    assert fallback.list_sessions()[0].message_count == 2
 
 
 def test_a_saved_message_or_task_is_on_disk_when_saving_returns(
@@ -128,6 +183,8 @@ def test_a_task_line_cut_short_by_a_crash_survives_later_writes(
         ("t1", "completed", "a"),
         ("t2", "pending", "c"),
     ]
+    fallback = SessionStore(store.root, use_index=False)
+    assert fallback.list_sessions()[0].task_count == 2
 
 
 def test_an_updated_task_list_is_on_disk_when_saving_returns(

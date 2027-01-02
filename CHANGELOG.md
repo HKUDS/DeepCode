@@ -77,6 +77,9 @@ Released versions are named in the entry title; the version on PyPI is
   can no longer open it. Automations, also the ones you already have, now follow
   the access of their own Session or your default. With **Full access** they no
   longer ask, so choose **Ask** in the automation's Session if you want it to.
+- **The Session list skips incomplete records.** When the local index was
+  unavailable, a partial message could hide the whole list or move the
+  latest conversation down. Only complete messages and tasks count now.
 
 ## 2026-12-30 · Plugins made for Claude Code and Codex
 
