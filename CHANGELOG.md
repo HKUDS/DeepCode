@@ -111,6 +111,8 @@ Released versions are named in the entry title; the version on PyPI is
   only** stays that way when your default is looser.
 - **No more Sign out button.** The browser stays connected while a page is open,
   and for up to 12 hours after the last one is closed.
+- Add Atomic Mail from MCP Servers to check email delivery in a dedicated
+  inbox. Sign in through your browser, test the connection, then enable it.
 
 ## 2026-12-28 · Scripted Goals no longer wait forever
 

@@ -11,7 +11,8 @@ The distribution contains a validated catalog based on the MCP templates in
 HKUDS Nanobot at the source revision recorded in `core/mcp/presets.json`. The
 catalog currently includes Browserbase, Playwright, Context7, Firecrawl,
 Parallel Search, Exa, Microsoft Learn, AWS Documentation, Brave Search,
-Postman, Figma, Xmind, Notion, Linear, GitHub, and Supabase.
+Postman, Figma, Xmind, Notion, Linear, GitHub, and Supabase. DeepCode also
+includes the Atomic Mail preset for testing email delivery.
 
 "Bundled" means the configuration templates are available locally. Nothing
 runs until you add one.
@@ -71,6 +72,27 @@ Desktop exposes **Authenticate** and **Logout** on the server card. OAuth
 tokens and dynamic client metadata are stored separately from
 `deepcode_config.json` in a private `~/.deepcode/auth/mcp.json` file. The Agent
 runtime may reuse stored credentials, but it never opens a browser implicitly.
+
+### Test signup email with Atomic Mail
+
+[Atomic Mail](https://docs.atomicmail.ai/mcp-remote) gives your agent a
+dedicated email inbox. Use a test address when you want to check what a
+new user receives without connecting a personal mailbox.
+
+```console
+deepcode mcp add atomicmail
+deepcode mcp login atomicmail
+deepcode mcp test atomicmail
+deepcode mcp enable atomicmail
+```
+
+Sign in with a separate test account. OAuth can reach every inbox on that account. Read access is enough
+for this check. Review the tools reported by the test before enabling them.
+Trigger one signup in your staging app, then ask DeepCode:
+
+> Search the test inbox for welcome emails from our staging app in the last
+> ten minutes. Did exactly one arrive? Report the subject and delivery time.
+> Do not open links or send a reply.
 
 ## Custom servers
 

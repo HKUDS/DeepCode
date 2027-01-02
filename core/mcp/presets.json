@@ -217,6 +217,21 @@
       }
     },
     {
+      "id": "atomicmail",
+      "displayName": "Atomic Mail",
+      "category": "productivity",
+      "description": "Search a test inbox for signup emails, read threads, and reply from a dedicated agent address.",
+      "docsUrl": "https://docs.atomicmail.ai/mcp-remote",
+      "requires": "Atomic Mail account",
+      "server": {
+        "type": "streamableHttp",
+        "auth": "oauth",
+        "url": "https://mcp.atomicmail.ai/mcp",
+        "toolTimeoutSeconds": 60,
+        "approvalMode": "writes"
+      }
+    },
+    {
       "id": "github",
       "displayName": "GitHub",
       "category": "code",
