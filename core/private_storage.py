@@ -383,7 +383,7 @@ def harden_private_tree(root: Path | str, *, force: bool = False) -> Path:
     """
 
     base = ensure_private_directory(root)
-    if _is_directory_link(base):
+    if is_directory_link(base):
         raise UnsafePrivateFileError("private storage root must not be a link")
     previous_backoff = _sweep_retry_after
     if os.name == "nt" and not force and time.monotonic() < previous_backoff:
@@ -414,7 +414,7 @@ def harden_private_tree(root: Path | str, *, force: bool = False) -> Path:
         if _sweep_retry_after > previous_backoff:
             return base
         directories[:] = [
-            name for name in directories if not _is_directory_link(current_path / name)
+            name for name in directories if not is_directory_link(current_path / name)
         ]
         for name in files:
             if not _repair_private_file(current_path / name):
@@ -426,7 +426,7 @@ def harden_private_tree(root: Path | str, *, force: bool = False) -> Path:
     return base
 
 
-def _is_directory_link(path: Path) -> bool:
+def is_directory_link(path: Path) -> bool:
     """Treat symlinks and Windows junctions as traversal boundaries."""
 
     try:

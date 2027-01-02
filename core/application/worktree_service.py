@@ -576,7 +576,7 @@ class WorktreeService:
     ) -> subprocess.CompletedProcess[str]:
         try:
             completed = subprocess.run(
-                ["git", *safe_git_options(cwd), *arguments],
+                ["git", *safe_git_options(cwd, writes=True), *arguments],
                 cwd=cwd,
                 capture_output=True,
                 text=True,

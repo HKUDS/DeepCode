@@ -13,7 +13,9 @@ between-worker isolation. Pure git plumbing; no agent, no LLM.
 
 from __future__ import annotations
 
+import os
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -32,13 +34,13 @@ _BRANCH_PREFIX = "team/"
 # run leaves in its worktree. Committing either pollutes the user's history AND
 # breaks merges — git aborts a merge whose incoming (committed) artifact would
 # overwrite an untracked artifact of the same path in the base, a failure with
-# no content conflict at all. We install these into the base repo's
-# `.git/info/exclude`, which is:
-#   • local (never committed or pushed),
-#   • additive — it supplements, never overrides, the user's own .gitignore,
-#   • effective only on UNTRACKED files, so it can never hide anything the
-#     user's repo already tracks,
-#   • shared by every linked worktree (it lives in the common git dir).
+# no content conflict at all. They are handed to the one call that stages files
+# (:meth:`WorktreeManager._add_all`), not written into the repository's
+# `info/exclude`: the agent can turn that into a link to any file of the user.
+# As ignore rules they are:
+#   • additive — the repository's own .gitignore wins over them,
+#   • effective only on UNTRACKED files, so they can never hide anything the
+#     user's repo already tracks.
 # The list is the footprint the team's own runs create plus universal noise —
 # not project source, so nothing a worker legitimately authors is caught.
 _TEAM_EXCLUDE = (
@@ -52,8 +54,6 @@ _TEAM_EXCLUDE = (
     "node_modules/",
     ".DS_Store",
 )
-_EXCLUDE_BEGIN = "# >>> deepcode team (auto, local-only) >>>"
-_EXCLUDE_END = "# <<< deepcode team (auto, local-only) <<<"
 
 
 @dataclass
@@ -87,7 +87,7 @@ class WorktreeManager:
     def _git(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
         # Outside the sandbox, on repositories the agents write to.
         try:
-            options = safe_git_options(cwd or self.base)
+            options = safe_git_options(cwd or self.base, writes=True)
         except MovedWorkTreeError as exc:
             raise WorktreeError(str(exc)) from exc
         return subprocess.run(
@@ -109,9 +109,9 @@ class WorktreeManager:
         return proc
 
     def _add_all(self, cwd: Path) -> None:
-        """Stage everything (honoring info/exclude) except gitlinks: git checks
-        a gitlink's work tree by running git inside it, under that nested
-        repository's own config, which the agent wrote."""
+        """Stage everything (but new files :data:`_TEAM_EXCLUDE` names) except
+        gitlinks: git checks a gitlink's work tree by running git inside it,
+        under that nested repository's own config, which the agent wrote."""
         listed = self._git_ok("ls-files", "--stage", "-z", cwd=cwd).stdout
         gitlinks = [
             entry.split("\t", 1)[1]
@@ -119,7 +119,29 @@ class WorktreeManager:
             if entry.startswith("160000 ")
         ]
         excluded = [f":(exclude,literal){path}" for path in gitlinks]
-        self._git_ok(*_GIT_IDENTITY, "add", "-A", "--", ".", *excluded, cwd=cwd)
+        with tempfile.TemporaryDirectory() as folder:
+            rules = Path(folder, "exclude")
+            team = "\n".join(_TEAM_EXCLUDE).encode()
+            rules.write_bytes(self._global_excludes(cwd) + b"\n" + team + b"\n")
+            self._git_ok(
+                *("-c", f"core.excludesFile={rules}"),
+                *("add", "-A", "--", ".", *excluded),
+                cwd=cwd,
+            )
+
+    def _global_excludes(self, cwd: Path) -> bytes:
+        """The user's global ignore rules, which ``core.excludesFile`` names."""
+        config = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
+        found = self._git(
+            *("config", "--type=path", "--default", f"{config}/git/ignore"),
+            *("--get", "core.excludesFile"),
+            cwd=cwd,
+        )
+        file = cwd / found.stdout.removesuffix("\n")
+        try:
+            return file.read_bytes() if file.is_file() else b""
+        except OSError:
+            return b""
 
     # -- lifecycle -------------------------------------------------------------
 
@@ -127,36 +149,15 @@ class WorktreeManager:
         """Make the base a git repo with at least one commit (worktrees need a
         HEAD to branch from). Idempotent."""
         self.base.mkdir(parents=True, exist_ok=True)
-        if not (self.base / ".git").exists():
+        # Not where ``.git`` is a link to nothing: git would create that.
+        if not os.path.lexists(self.base / ".git"):
             self._git_ok("init", "-q")
-        self._install_team_exclude()
         # A worktree needs a commit to branch from; create one if HEAD is unborn.
         if self._git("rev-parse", "--verify", "HEAD").returncode != 0:
             self._add_all(self.base)
             self._git_ok(
                 *_GIT_IDENTITY, "commit", "--allow-empty", "-q", "-m", "team base"
             )
-
-    def _install_team_exclude(self) -> None:
-        """Add the team's build-artifact ignore block to the repo's local
-        ``.git/info/exclude`` (idempotent). See :data:`_TEAM_EXCLUDE`."""
-        # Resolve the common git dir (works for both a normal repo and one we
-        # just init'd); `.git` is a dir here since worktrees don't exist yet.
-        proc = self._git("rev-parse", "--git-common-dir")
-        if proc.returncode != 0:
-            return
-        common = Path(proc.stdout.strip())
-        if not common.is_absolute():
-            common = self.base / common
-        info = common / "info"
-        info.mkdir(parents=True, exist_ok=True)
-        exclude = info / "exclude"
-        existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
-        if _EXCLUDE_BEGIN in existing:
-            return  # already installed
-        block = "\n".join((_EXCLUDE_BEGIN, *_TEAM_EXCLUDE, _EXCLUDE_END))
-        sep = "" if not existing or existing.endswith("\n") else "\n"
-        exclude.write_text(f"{existing}{sep}{block}\n", encoding="utf-8")
 
     def create(self, worker_id: str) -> str:
         """Create an isolated worktree on a fresh branch for ``worker_id``."""
@@ -246,25 +247,3 @@ class WorktreeManager:
         for worker_id in list(self._branches):
             self.cleanup(worker_id)
         self._git("worktree", "prune")
-        self._remove_team_exclude()  # leave the repo's config as we found it
-
-    def _remove_team_exclude(self) -> None:
-        """Remove the ignore block installed by :meth:`_install_team_exclude`,
-        so the team leaves the user's repo exactly as it found it (only the
-        intended merge commits remain). Idempotent / best-effort."""
-        proc = self._git("rev-parse", "--git-common-dir")
-        if proc.returncode != 0:
-            return
-        common = Path(proc.stdout.strip())
-        if not common.is_absolute():
-            common = self.base / common
-        exclude = common / "info" / "exclude"
-        if not exclude.exists():
-            return
-        text = exclude.read_text(encoding="utf-8")
-        if _EXCLUDE_BEGIN not in text:
-            return
-        before, _, rest = text.partition(_EXCLUDE_BEGIN)
-        _, _, after = rest.partition(_EXCLUDE_END)
-        cleaned = (before.rstrip("\n") + "\n" + after.lstrip("\n")).strip("\n")
-        exclude.write_text(cleaned + "\n" if cleaned else "", encoding="utf-8")

@@ -264,7 +264,7 @@ class GitService:
         for name in paths:
             _require_free(context.root, name, reviewed)
         if not self._has_head(context.root):
-            self._run_bytes(context.root, "rm", "--cached", "--", *paths)
+            self._run_bytes(context.root, "rm", "--cached", "--", *paths, writes=True)
             if selected.is_symlink() or selected.is_file():
                 selected.unlink()
             return file_diff.path
@@ -276,6 +276,7 @@ class GitService:
             "--worktree",
             "--",
             *paths,
+            writes=True,
         )
         return file_diff.path
 
@@ -371,7 +372,7 @@ class GitService:
 
     @staticmethod
     def _run_bytes(
-        workspace: Path, *arguments: str, check: bool = True
+        workspace: Path, *arguments: str, check: bool = True, writes: bool = False
     ) -> subprocess.CompletedProcess[bytes]:
         environment = {
             **os.environ,
@@ -382,7 +383,7 @@ class GitService:
         }
         try:
             process = subprocess.Popen(
-                ["git", *safe_git_options(workspace), *arguments],
+                ["git", *safe_git_options(workspace, writes=writes), *arguments],
                 cwd=workspace,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

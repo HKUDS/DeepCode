@@ -151,3 +151,39 @@ async def test_a_spill_the_history_still_references_is_kept(tmp_path: Path) -> N
     assert (bucket / "now.txt").exists()
     assert referenced.read_text(encoding="utf-8") == "x" * 5000
     assert not forgotten.exists()
+
+
+@pytest.mark.parametrize(
+    "link", [".deepcode", ".deepcode/tool-results", ".deepcode/tool-results/default"]
+)
+def test_a_project_cannot_lead_it_to_another_folder(tmp_path, link):
+    # A clone brings such a link along.
+    project, documents = tmp_path / "project", tmp_path / "documents"
+    old = _spill(documents / "tool-results" / "default", "thesis.txt", mtime=_OLD)
+    before = sorted(documents.rglob("*"))
+    (project / link).parent.mkdir(parents=True)
+    levels = 3 - len(Path(link).parts)
+    target = old.parents[levels]
+    try:
+        (project / link).symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("links need a privilege")
+
+    with pytest.raises(OSError, match="another folder"):
+        maybe_persist_tool_result(project, None, "new", "y" * 50, max_chars=10)
+
+    assert sorted(documents.rglob("*")) == before
+
+
+def test_the_sweep_does_not_follow_a_linked_bucket(tmp_path):
+    old = _spill(tmp_path / "documents", "thesis.txt", mtime=_OLD)
+    root = tmp_path / "project" / ".deepcode" / "tool-results"
+    root.mkdir(parents=True)
+    try:
+        (root / "more").symlink_to(old.parent, target_is_directory=True)
+    except OSError:
+        pytest.skip("links need a privilege")
+
+    maybe_persist_tool_result(tmp_path / "project", None, "a", "y" * 50, max_chars=10)
+
+    assert old.exists()

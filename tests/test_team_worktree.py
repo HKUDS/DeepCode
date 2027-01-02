@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from core.team.worktree import _EXCLUDE_BEGIN, WorktreeManager  # noqa: E402
+from core.team.worktree import WorktreeError, WorktreeManager  # noqa: E402
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git required")
 
@@ -87,7 +87,7 @@ def test_build_artifacts_do_not_break_merge_or_pollute(tmp_path):
     content conflict — silently failing the task. Artifacts must be ignored, so
     the merge is clean and history stays free of them."""
     m = _mgr(tmp_path)
-    m.ensure_base()  # installs the local artifact-ignore
+    m.ensure_base()
     # Base already has an untracked artifact (as if the user ran the tests).
     (m.base / "__pycache__").mkdir()
     (m.base / "__pycache__" / "mod.cpython-313.pyc").write_bytes(b"BASE")
@@ -107,36 +107,121 @@ def test_build_artifacts_do_not_break_merge_or_pollute(tmp_path):
     m.cleanup_all()
 
 
-def test_team_exclude_is_local_idempotent_and_reverted(tmp_path):
+def test_the_users_own_ignore_rules_still_decide(tmp_path, monkeypatch):
+    # The artifact rules are for the staging call alone: they replace neither
+    # the user's global ignore file nor a .gitignore that lets one through.
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    (tmp_path / "config" / "git").mkdir(parents=True)
+    (tmp_path / "config" / "git" / "ignore").write_text("*.私\n", encoding="utf-8")
     m = _mgr(tmp_path)
-    m.ensure_base()  # installs our exclude block into .git/info/exclude
-    exclude = m.base / ".git" / "info" / "exclude"
-    # A user's own rule sits alongside and must survive our install/remove.
-    exclude.write_text("user-secret.txt\n" + exclude.read_text())
-    m._install_team_exclude()  # noqa: SLF001 - re-install is a no-op
-    assert exclude.read_text().count(_EXCLUDE_BEGIN) == 1  # idempotent, no dup
-
-    m.cleanup_all()  # leaves the repo's config as we found it
-    text = exclude.read_text()
-    assert _EXCLUDE_BEGIN not in text  # our block gone
-    assert "user-secret.txt" in text  # the user's rule preserved
-
-
-def test_team_exclude_keeps_non_ascii_user_rules(tmp_path):
-    m = _mgr(tmp_path)
+    (m.base / ".gitignore").write_text("!node_modules/\n")
     m.ensure_base()
     exclude = m.base / ".git" / "info" / "exclude"
-    m.cleanup_all()
-    # Users write their own exclude rules as UTF-8. Such a rule must survive
-    # install/remove whatever the locale encoding is: cp1252, the Windows
-    # default, cannot even decode these bytes.
-    original = "数据/\n".encode() + exclude.read_bytes()
-    exclude.write_bytes(original)
+    before = exclude.read_bytes()
 
-    m.ensure_base()
-    assert "数据/" in exclude.read_text(encoding="utf-8")
+    wt = Path(m.create("w1"))
+    for name in ("a.py", "note.私", "node_modules/own.js", ".deepcode/state"):
+        (wt / name).parent.mkdir(exist_ok=True)
+        (wt / name).write_text("1\n")
+    assert m.merge("w1").clean
     m.cleanup_all()
-    assert exclude.read_bytes().splitlines() == original.splitlines()
+
+    tracked = m._git("ls-files").stdout.split()  # noqa: SLF001
+    assert tracked == [".gitignore", "README.md", "a.py", "node_modules/own.js"]
+    assert exclude.read_bytes() == before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need a privilege")
+@pytest.mark.parametrize(
+    "name",
+    [
+        "info/exclude",
+        "MERGE_MSG",
+        "index",
+        "logs/HEAD",
+        "logs/refs/heads/team",
+        "refs/heads/team",
+    ],
+)
+def test_isolated_agents_write_through_no_link_in_the_repository(tmp_path, name):
+    # The agent can write most of .git, and DeepCode commits and merges outside
+    # the sandbox: a link there must not lead it to a file of the user.
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "w1").write_text("the user's\n")
+    m = _mgr(tmp_path)
+    m.ensure_base()
+    link = m.base / ".git" / name
+    link.unlink(missing_ok=True)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside if name.endswith("team") else outside / "w1")
+
+    try:
+        (Path(m.create("w1")) / "a.py").write_text("A = 1\n")
+        assert m.merge("w1").clean
+        m.cleanup("w1")
+    except WorktreeError as refused:
+        assert "is a link" in str(refused)
+
+    assert [(f.name, f.read_text()) for f in outside.iterdir()] == [
+        ("w1", "the user's\n")
+    ]
+
+
+def test_a_git_link_to_nothing_is_not_filled_in(tmp_path):
+    m = _mgr(tmp_path)
+    try:
+        (m.base / ".git").symlink_to(tmp_path / "elsewhere")
+    except OSError:
+        pytest.skip("links need a privilege")
+    with pytest.raises(WorktreeError):
+        m.create("w1")
+    assert not (tmp_path / "elsewhere").exists()
+
+
+@pytest.mark.parametrize(
+    "layout",
+    ["linked worktree", "submodule", "separate git dir", "git link", "no info", "sub"],
+)
+def test_isolated_agents_work_where_the_git_dir_is_elsewhere(tmp_path, layout):
+    m = _mgr(tmp_path)
+    m.ensure_base()
+    base, git_dir = tmp_path / "session", m.base / ".git"
+    if layout == "linked worktree":
+        _plain_git(m.base, "worktree", "add", "-q", "-b", "session", str(base))
+    elif layout == "submodule":
+        parent = tmp_path / "parent"
+        parent.mkdir()
+        _plain_git(parent, "init", "-q")
+        allow = ("-c", "protocol.file.allow=always")
+        _plain_git(parent, *allow, "submodule", "add", "-q", str(m.base), "part")
+        base = parent / "part"
+    elif layout == "sub":
+        base = m.base / "folder"
+        base.mkdir()
+    else:
+        base = m.base
+        if layout == "no info":
+            shutil.rmtree(git_dir / "info")
+        else:
+            _plain_git(base, "init", "-q", f"--separate-git-dir={tmp_path / 'apart'}")
+            assert git_dir.is_file()
+            with pytest.raises(WorktreeError, match="git config core.worktree"):
+                m.create("w1")
+            _plain_git(base, "config", "core.worktree", str(base))
+            if layout == "git link":
+                git_dir.unlink()
+                try:
+                    git_dir.symlink_to(tmp_path / "apart", target_is_directory=True)
+                except OSError:
+                    pytest.skip("links need a privilege")
+
+    session = WorktreeManager(str(base), worktrees_root=str(tmp_path / "of-session"))
+    (Path(session.create("w1")) / "a.py").write_text("A = 1\n")
+    assert session.merge("w1").clean
+    session.cleanup("w1")
+
+    assert (base / "a.py").read_text() == "A = 1\n"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="hooks are shell scripts")

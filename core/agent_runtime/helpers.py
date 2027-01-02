@@ -18,6 +18,8 @@ from typing import Any
 
 from loguru import logger
 
+from core.private_storage import is_directory_link
+
 try:  # tiktoken is optional; we degrade to a length-based estimate when missing.
     import tiktoken  # type: ignore[import-not-found]
 except Exception:  # pragma: no cover - import guarded
@@ -148,7 +150,7 @@ def _cleanup_tool_result_buckets(root: Path, current_bucket: Path) -> None:
     _SWEPT_TOOL_RESULT_ROOTS[key] = now
     cutoff = now - _TOOL_RESULT_RETENTION_SECS
     for bucket in root.iterdir():
-        if not bucket.is_dir():
+        if is_directory_link(bucket) or not bucket.is_dir():
             continue
         # File by file: every interactive session spills into the one
         # "default" bucket, which is always current and so never ages out.
@@ -223,8 +225,13 @@ def maybe_persist_tool_result(
     if len(text_payload) <= max_chars:
         return content
 
-    root = ensure_dir(workspace / _TOOL_RESULTS_DIR)
-    bucket = ensure_dir(root / safe_filename(session_key or "default"))
+    root = workspace / _TOOL_RESULTS_DIR
+    bucket = root / safe_filename(session_key or "default")
+    # A repository can ship any of these as a link: old files would then be
+    # deleted, and the result written, in some other folder of the user.
+    if bucket.resolve() != workspace.resolve() / bucket.relative_to(workspace):
+        raise OSError(f"{bucket} leads to another folder")
+    ensure_dir(bucket)
     try:
         _cleanup_tool_result_buckets(root, bucket)
     except Exception as exc:

@@ -166,6 +166,17 @@ reopen with `deepcode desktop --setup` to refresh its bundled resources too.
 If the restart times out, finish or stop the reported tasks and close any active
 terminals, then try again.
 
+## DeepCode will not discard changes or create a worktree
+
+If `.git` in your project is a file that points to a folder elsewhere, as after
+`git clone --separate-git-dir`, nothing in that folder says that it belongs to your
+project. DeepCode then shows your changes but writes nothing there. Record it once,
+in the project folder:
+
+```console
+git config core.worktree "$(git rev-parse --show-toplevel)"
+```
+
 ## I need to recover saved conversations or settings
 
 Follow the [backup and restore guide](../UPGRADE_AND_RESTORE.md). Back up your
