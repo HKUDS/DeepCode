@@ -4,6 +4,32 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2027-01-01 · 开着代理也能上网、能看图片、插件命令能用
+
+- **开着代理软件也能搜索和打开网页。** 很多代理软件会给每个网址一个临时的假地址，DeepCode
+  把它当成你内网的地址拒绝了，所以 `web_search`、`web_fetch` 和论文下载全部失败。现在会先查出
+  真实地址，检查后再连接。搜索不用密钥：依次用 Exa、DuckDuckGo 和 Bing；设置了 DeepSeek
+  密钥时，先用 DeepSeek。网页打不开时会说明原因。
+- **会使用你的代理。** 上网工具使用 `HTTP_PROXY`、`HTTPS_PROXY` 中的代理，没有设置时使用 macOS
+  或 Windows 的系统代理，不支持 SOCKS。哪些内容会发到哪里，见[安全说明](docs/guide/security.md)。
+- **模型能看图片了。** `read` 可以把不超过 3.75 MB 的 PNG、JPEG、GIF、WebP 图片给模型看，你附加的
+  图片和 MCP 工具返回的第一张图片也可以。图片会发给模型服务商，不会存进会话。模型看不了图片时
+  会直说，不会乱猜；在同一个会话里换个模型再问就行，新模型会知道前面是另一个模型在回答。
+  服务商的模型列表里写明时（例如 OpenRouter），模型选单会给能看图的标上**看图**。
+- **插件里的命令能用了。** 给 Claude Code 和 Codex 做的插件里的命令，用 `/插件名:命令名` 启动，
+  桌面端、网页端和终端都可以；在插件页面点**使用**会替你填好。命令只能由你启动，里面写的终端命令
+  不会自动执行，权限设置照常生效。插件里的子智能体和钩子仍然用不了。见[插件](docs/LOCAL_PLUGINS.md)。
+- **项目里的 MCP 服务器变了，会先等你点头。** 信任文件夹时，只允许它当时声明的服务器。之后更新
+  代码带来的新服务器或改动，会先关着；在**扩展 → MCP** 里能看到它要运行什么，由你打开。在“先问我”和
+  “只读”下，文件工具和沙箱里的命令打不开 DeepCode 自己的登录凭证、密钥和它们的备份。坏掉的插件
+  也不会再影响别的工作。见[安全说明](docs/guide/security.md)。
+- **安全修复。** 这次更新修好了多个安全问题，其中有几个比较严重，请尽快更新。
+- **更新前请注意。** 模型密钥（`providers`）和 Paper2Code 用的服务器（`tools.mcpServers`）现在只认
+  你自己的设置。如果你写在项目的 `deepcode_config.json` 里，请把服务器挪到
+  `~/.deepcode/deepcode_config.json`，密钥用 `deepcode provider set` 重新保存一次，见
+  [模型](docs/guide/models.md)。如果 DeepCode 提示仓库不属于你的文件夹，见
+  [故障排查](docs/guide/troubleshooting.md)。
+
 ## 2026-12-31 · 退回到这句话之前、会话并排和宠物
 
 - **退回到这句话之前，文件一起退。** 在桌面端和网页端，点你发过的话旁边的 **↶**，或输入

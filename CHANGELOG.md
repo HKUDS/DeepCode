@@ -5,6 +5,45 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2027-01-01 · Web access behind a proxy, pictures and plugin commands
+
+- **Web search and pages work behind a proxy app.** Many proxy apps answer every
+  name with a stand-in address. DeepCode took it for an address of your own
+  network and refused it, so `web_search`, `web_fetch` and paper downloads all
+  failed. It now looks up the real address, checks it and connects. Search needs
+  no key: it asks Exa, then DuckDuckGo, then Bing. If you have set a DeepSeek key,
+  it asks DeepSeek before them. A page that cannot be opened now says why.
+- **Your proxy is used.** Web tools follow `HTTP_PROXY` and `HTTPS_PROXY`, or else
+  the system settings of macOS and Windows. SOCKS is not supported. See
+  [Security](docs/guide/security.md) for what is sent where.
+- **The model can look at pictures.** `read` shows it a PNG, JPEG, GIF or WebP file
+  of up to 3.75 MB, and so do files you attach and the first picture in an MCP
+  tool's answer. The picture goes to the model provider and is not saved in the
+  Session. With a model that takes no pictures, the answer says so instead of
+  guessing. Choose another model and ask again in the same Session: it is told that
+  a different model answered before. Where the provider's list tells, as
+  OpenRouter's does, the model picker marks those that do with **Images**.
+- **Commands of plugins.** Commands in plugins made for Claude Code and Codex start
+  with `/plugin:command`, in Desktop, the browser and the TUI, and **Use** on the
+  plugin's page writes one for you. Only you can start one. Shell lines inside it
+  are not run by themselves, and your access setting applies as always. Agents and
+  hooks of a plugin are still not used. See [Plugins](docs/LOCAL_PLUGINS.md).
+- **A project's MCP servers wait for you when they change.** Trusting a folder
+  allows the servers it declares at that moment. One that a later update adds or
+  changes stays off until you turn it on in **Extensions → MCP**, which shows what
+  it would run. Under Ask and Read only, file tools and sandboxed commands cannot
+  open DeepCode's own sign-in tokens, saved keys or their backups, and a broken
+  plugin no longer stops other work. See [Security](docs/guide/security.md).
+- **Security fixes.** This update fixes several security problems, some of them
+  serious. Please update when you can.
+- **Before you update.** Provider keys (`providers`) and Paper2Code's own servers
+  (`tools.mcpServers`) are read only from your settings. If you keep them in a
+  project's `deepcode_config.json`, move the servers to
+  `~/.deepcode/deepcode_config.json` and save the key again with
+  `deepcode provider set`. See [Models](docs/guide/models.md). If DeepCode says that
+  a repository is not the one of your folder, see
+  [Troubleshooting](docs/guide/troubleshooting.md).
+
 ## 2026-12-31 · Go back to before a message, side-by-side Sessions and a companion
 
 - **Go back to before a message, with the files.** In Desktop and the browser,

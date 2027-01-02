@@ -42,6 +42,12 @@ An open-source coding agent that edits code, runs tests and resumes interrupted 
 
 ## 📰 News
 
+- **2027-01-01** 🌐 **Web access behind a proxy, pictures and plugin commands**
+  - **Search and pages work behind a proxy app.** DeepCode refused the stand-in addresses that many proxy apps give out, so web search and every page failed. It now finds the real address, and follows your proxy settings. Search needs no key.
+  - **The model can look at pictures.** Ask about a PNG, JPEG, GIF or WebP file in the project, or attach one. A model that takes no pictures says so instead of guessing, and on OpenRouter the model picker marks those that do.
+  - **Plugin commands.** Start a command of a Claude Code or Codex plugin with `/plugin:command`. Your access setting applies to what it does. ([Plugins](docs/LOCAL_PLUGINS.md))
+  - **Changed MCP servers wait for you.** When an update of a trusted project adds or changes an MCP server, it stays off until you have seen what it runs and turned it on. ([Security](docs/guide/security.md))
+
 - **2026-12-31** ⏪ **Go back, work side by side, and a companion**
   - **Go back to before a message.** Choose **↶** beside a message you sent, or enter `/rewind`. The conversation and the files changed since then go back, and your text returns to the message box. You pick the files first, and until you send anything else, **Undo** reverses it. ([How it works](docs/guide/sessions.md#go-back-to-before-a-message))
   - **Two Sessions side by side.** In the browser, drag a Session to the right half of the page, or open it in its own window. A dot marks the ones that finished while you were elsewhere.
@@ -49,10 +55,10 @@ An open-source coding agent that edits code, runs tests and resumes interrupted 
 
 - **2026-12-30** 🧩 **Plugins made for Claude Code and Codex** — Search both catalogs in **Extensions → Plugins**, or paste a GitHub address. Before you install, DeepCode shows the Skills inside and every command the plugin's MCP servers would run. Keys for MCP servers can now be typed on the page, and the server is tested as soon as you save them. DeepCode uses a plugin's Skills and MCP servers, not its commands, agents or hooks. ([Plugins](docs/LOCAL_PLUGINS.md))
 
-- **2026-12-29** 🎨 **A new look for Desktop and Web** — Quiet light and dark themes, with one blue from the logo. Approvals ask a plain question and show the change or the command itself. Each step takes one line, Skills, plugins and MCP share one page, and it all fits in a narrow window.
-
 <details>
 <summary>Earlier news</summary>
+
+- **2026-12-29** 🎨 **A new look for Desktop and Web** — Quiet light and dark themes, with one blue from the logo. Approvals ask a plain question and show the change or the command itself. Each step takes one line, Skills, plugins and MCP share one page, and it all fits in a narrow window.
 
 - **2026-12-28** ⏳ **Scripts that no longer hang** — In Ask mode, `deepcode loop` run from a script stopped at the first step that needed your approval and waited forever. It now denies that step, tells you so and carries on with the Goal. ([#445](https://github.com/HKUDS/DeepCode/pull/445))
 
