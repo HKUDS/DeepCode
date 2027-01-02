@@ -13,7 +13,11 @@ from typing import Any
 
 import yaml
 
-from core.skills.metadata import OPENAI_METADATA_PATH, read_skill_metadata
+from core.skills.metadata import (
+    OPENAI_METADATA_PATH,
+    PlainLoader,
+    read_skill_metadata,
+)
 from core.skills.models import (
     LOCAL_SKILL_AUTHORITY,
     SkillAuthority,
@@ -51,6 +55,8 @@ _FRONTMATTER_RE = re.compile(r"^---[ \t]*\r?\n(.*?)\r?\n---[ \t]*\r?\n", re.DOTA
 _TEXT_MENTION_RE = re.compile(
     r"(?<![A-Za-z0-9_$])\$([^\s$.,;:!?()\[\]{}<>\"'，。、；：！？（）【】《》“”‘’]+)"
 )
+# A plugin's command and what follows it, which are its arguments.
+COMMAND_RE = re.compile(r"\s*/([^\s:/]+(?::[^\s:/]+)+)(?:\s+(.*))?", re.DOTALL)
 _AGENT_SKILL_NAME_RE = re.compile(r"^(?!.*--)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
 # A separator inside Claude-style `Tool(argument pattern)` belongs to the pattern.
 _ALLOWED_TOOLS_CSV_RE = re.compile(r",(?![^()]*\))")
@@ -205,8 +211,11 @@ class SkillCatalog:
     def text_mentions(self, text: str) -> tuple[SkillRecord, ...]:
         selected: list[SkillRecord] = []
         seen: set[str] = set()
-        for match in _TEXT_MENTION_RE.finditer(text):
-            mentioned_name = match.group(1)
+        command = COMMAND_RE.fullmatch(text)
+        for mentioned_name in (
+            *((command.group(1),) if command else ()),
+            *(match.group(1) for match in _TEXT_MENTION_RE.finditer(text)),
+        ):
             # Shell variables, prices, and template syntax also use `$`.
             # Unknown tokens remain ordinary user text.
             if mentioned_name.casefold() not in self._all_names:
@@ -607,7 +616,7 @@ def read_skill_candidate(
                 warnings=(*metadata.warnings, *tool_warnings),
             ),
         )
-    except (OSError, ValueError) as exc:
+    except Exception as exc:  # a YAML tag such as !!int raises almost anything
         skill_file = unresolved_file.absolute()
         key = _key(
             root=root.absolute(),
@@ -668,7 +677,7 @@ def _parse_text(
             f"{path}: SKILL.md must open with a YAML frontmatter block"
         )
     try:
-        metadata = yaml.safe_load(match.group(1)) or {}
+        metadata = yaml.load(match.group(1), Loader=PlainLoader) or {}
     except yaml.YAMLError as exc:
         raise SkillValidationError(f"{path}: invalid YAML frontmatter: {exc}") from exc
     if not isinstance(metadata, dict):

@@ -42,7 +42,10 @@ const plugin: PluginInfo = {
   displayName: "Review tools",
   homepage: null,
   prompts: [],
-  skills: [{ name: "review", description: "Reviews a change" }],
+  skills: [
+    { name: "review", description: "Reviews a change" },
+    { name: "docs:ask", description: "Asks the docs" },
+  ],
   servers: [],
   origin: null,
 };
@@ -240,6 +243,8 @@ test("shows what a plugin adds and runs before installing it", async () => {
     await screen.findByRole("button", { name: "Find the newest release notes" }),
   );
   expect(onTry).toHaveBeenCalledWith("Find the newest release notes");
+  fireEvent.click(screen.getAllByRole("button", { name: /in a chat/ })[1]);
+  expect(onTry).toHaveBeenCalledWith("/docs:ask ");
   expect(runtime.requests).toContainEqual({
     method: "plugins/install",
     params: { previewId: "preview-1" },

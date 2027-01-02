@@ -157,7 +157,9 @@ export function McpServerRow({
       ) : null}
       {/* A project's server names variables of whoever wrote it; its keys
           are never kept here. */}
-      {asksFor.length && server.source !== "project" ? (
+      {server.configurationState === "blocked" ? (
+        <p className={styles.rowNotice}>{mcpConfigurationText(server, t, project?.trustState === "trusted")}</p>
+      ) : asksFor.length && server.source !== "project" ? (
         <KeyForm
           key={asksFor.join()}
           server={server}
@@ -174,7 +176,7 @@ export function McpServerRow({
             names: server.missingEnvKeys.join(", "),
           })}
         </p>
-      ) : server.configurationState === "invalid" || server.configurationState === "blocked" ? (
+      ) : server.configurationState === "invalid" ? (
         <p className={styles.rowNotice}>{mcpConfigurationText(server, t)}</p>
       ) : null}
       {server.toolChangeCount ? (

@@ -65,7 +65,7 @@ import {
 import styles from "./Composer.module.css";
 import {
   fileName,
-  isPicture,
+  isUnseenPicture,
   isUpload,
   normalizedPath,
   pastedFile,
@@ -425,7 +425,11 @@ export function Composer({
     setPrompt("");
     edit(() => ({ attachments: [], skillIds: [] }));
     setSkillPickerOpen(false);
-    const sent = queue
+    // What joins the running Turn loads no command, so one waits for its own.
+    const first = value.split(/\s/, 1)[0];
+    const waits =
+      active && skillCatalog.commands.some((command) => first === `/${command.name}`);
+    const sent = queue || waits
       ? (await onQueue(executionPrompt, selectedIds)) && "queued"
       : await onSend(executionPrompt, selectedIds);
     if (!sent) {
@@ -437,16 +441,28 @@ export function Composer({
     setDelivery(sent);
   };
 
+  const isTyped = (name: string) => name.toLocaleLowerCase() === token?.query;
   const suggestions: Suggestion[] = !token
     ? []
     : token.kind === "/"
-      ? matchingCommands(prompt).map((command) => ({
-          text: command.usage,
-          label: `/${command.name}`,
-          note: t(`composer.command.${command.name}`, command.description),
-          // One that takes no argument has nothing left to type.
-          runs: !command.usage.endsWith(" "),
-        }))
+      ? [
+          ...matchingCommands(prompt).map((command) => ({
+            text: command.usage,
+            label: `/${command.name}`,
+            note: t(`composer.command.${command.name}`, command.description),
+            // One that takes no argument has nothing left to type.
+            runs: !command.usage.endsWith(" "),
+          })),
+          ...skillCatalog.commands
+            .filter((command) => command.name.toLocaleLowerCase().includes(token.query))
+            // Return takes the first, which must be the one whose name was typed.
+            .sort((a, b) => Number(isTyped(b.name)) - Number(isTyped(a.name)))
+            .map((command) => ({
+              text: `/${command.name} `,
+              label: `/${command.name}`,
+              note: command.description,
+            })),
+        ]
       : token.kind === "@"
         ? (files ?? []).slice(0, 8).map((file) => ({
             text:
@@ -846,11 +862,11 @@ export function Composer({
                 <b>{t("composer.uploading", "Adding {{name}}…", { name })}</b>
               </span>
             ))}
-            {attachments.some(isPicture) ? (
+            {attachments.some(isUnseenPicture) ? (
               <small>
                 {t(
                   "composer.pictureNote",
-                  "The model gets a picture as a file and cannot see it.",
+                  "The model cannot see this kind of picture. Use PNG, JPEG, GIF or WebP.",
                 )}
               </small>
             ) : null}

@@ -12,6 +12,11 @@ from typing import Any
 
 from loguru import logger
 
+from core.providers.pictures import (
+    PICTURE_NOT_SHOWN,
+    PICTURE_SHOWN,
+    TOOL_PICTURE,
+)
 from core.reasoning import ReasoningChannel
 
 ReasoningDeltaCallback = Callable[[str, ReasoningChannel], Awaitable[None]]
@@ -586,6 +591,25 @@ class LLMProvider(ABC):
         return merged
 
     @staticmethod
+    def _with_tool_pictures(
+        messages: list[dict[str, Any]], *, attach: bool
+    ) -> list[dict[str, Any]]:
+        """Put the picture a tool result carries next to its text."""
+        shown = []
+        for message in messages:
+            content = message.get("content")
+            metadata = getattr(content, "metadata", None) or {}
+            if attach and TOOL_PICTURE in metadata:
+                text = content.replace(PICTURE_NOT_SHOWN, PICTURE_SHOWN, 1)
+                blocks = [
+                    {"type": "text", "text": text},
+                    {"type": "image_url", "image_url": {"url": metadata[TOOL_PICTURE]}},
+                ]
+                message = {**message, "content": blocks}
+            shown.append(message)
+        return shown
+
+    @staticmethod
     def _strip_image_content(
         messages: list[dict[str, Any]],
     ) -> list[dict[str, Any]] | None:
@@ -615,6 +639,9 @@ class LLMProvider(ABC):
         found = False
         for msg in messages:
             content = msg.get("content")
+            # The history shares this object, so it stops sending the picture.
+            if (getattr(content, "metadata", None) or {}).pop(TOOL_PICTURE, None):
+                found = True
             if isinstance(content, list):
                 for i, b in enumerate(content):
                     if isinstance(b, dict) and b.get("type") == "image_url":
@@ -896,6 +923,34 @@ class LLMProvider(ABC):
         retry_mode: str,
         on_retry_wait: Callable[[str], Awaitable[None]] | None,
     ) -> LLMResponse:
+        # A model declared to take no pictures may meet some in the history, from
+        # before the model was changed.
+        takes = self.input_modalities is None or "image" in self.input_modalities
+        kw = {
+            **kw,
+            "messages": self._with_tool_pictures(original_messages, attach=takes),
+        }
+        without_pictures = self._with_tool_pictures(
+            self._strip_image_content(original_messages) or original_messages,
+            attach=False,
+        )
+        # A provider takes only so many pictures at once, and the newest are the ones
+        # asked about, so the older ones go first. Or a new one is damaged, which
+        # gets the whole request refused: the older ones were answered before.
+        last = max(
+            (
+                i
+                for i, m in enumerate(original_messages)
+                if m.get("role") == "assistant"
+            ),
+            default=0,
+        )
+        fewer = [
+            (original_messages[:last], without_pictures[:last] + kw["messages"][last:]),
+            (original_messages[last:], kw["messages"][:last] + without_pictures[last:]),
+            (original_messages, without_pictures),
+        ]
+        refused: list[dict[str, Any]] = []
         attempt = 0
         delays = list(self._CHAT_RETRY_DELAYS)
         persistent = retry_mode == "persistent"
@@ -910,6 +965,8 @@ class LLMProvider(ABC):
                 or response.partial_output
                 or response.error_kind in {"capability", "configuration"}
             ):
+                if refused and response.finish_reason != "error":
+                    self._strip_image_content_inplace(refused)
                 return response
             last_response = response
             error_key = (response.content or "").strip().lower() or None
@@ -919,18 +976,20 @@ class LLMProvider(ABC):
                 last_error_key = error_key
                 identical_error_count = 1 if error_key else 0
 
-            if not self._is_transient_response(response):
-                stripped = self._strip_image_content(original_messages)
-                if stripped is not None and stripped != kw["messages"]:
-                    logger.warning(
-                        "Non-transient LLM error with image content, retrying without images"
-                    )
-                    retry_kw = dict(kw)
-                    retry_kw["messages"] = stripped
-                    result = await call(**retry_kw)
-                    if result.finish_reason != "error":
-                        self._strip_image_content_inplace(original_messages)
-                    return result
+            transient = self._is_transient_response(response)
+            given_up = (
+                identical_error_count >= self._PERSISTENT_IDENTICAL_ERROR_LIMIT
+                if persistent
+                else attempt > len(delays)
+            )
+            # Some local servers answer a picture with 500 instead of refusing it.
+            if not transient or (given_up and response.error_status_code == 500):
+                fewer = [step for step in fewer if step[1] != kw["messages"]]
+                if fewer:
+                    logger.warning("LLM error with images, retrying without them")
+                    refused, kw["messages"] = fewer.pop(0)
+                    continue
+            if not transient:
                 return response
 
             if (

@@ -1,6 +1,7 @@
 """Paper headings must not be inferred from fenced code examples."""
 
 import asyncio
+import threading
 
 import pytest
 
@@ -65,3 +66,20 @@ def test_crlf_fences_close_before_the_next_heading():
     assert len(sections) == 1
     assert sections[0]["subsections"][0]["title"] == "Results"
     assert "# code comment" in sections[0]["content"]
+
+
+def test_a_pdf_named_md_is_converted_off_the_shared_loop(tmp_path, monkeypatch):
+    from tools.pdf_downloader import SimplePdfConverter
+
+    (tmp_path / "paper.md").write_bytes(b"%PDF-1.4")
+    (tmp_path / "text.md").write_text("# Paper")
+    used = []
+
+    def convert(self, path):
+        used.append(threading.current_thread())
+        return {"success": True, "output_file": str(tmp_path / "text.md")}
+
+    monkeypatch.setattr(SimplePdfConverter, "convert_pdf_to_markdown", convert)
+    read = FileProcessor.read_file_content(str(tmp_path / "paper.md"))
+    assert asyncio.run(read) == "# Paper"
+    assert used and used[0] is not threading.main_thread()

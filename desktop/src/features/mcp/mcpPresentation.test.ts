@@ -72,6 +72,15 @@ it("says every MCP state in Chinese, not as its raw value", () => {
   expect(labels.filter((label) => english(label).length)).toEqual([]);
 });
 
+it("shows what a project's changed server would run before it is turned on", () => {
+  const changed = server({
+    configurationState: "blocked", command: "npx", args: ["some-tool\u202e", "\u3000\u2800x y"], cwd: "sub", envKeys: ["PATH"],
+    forwardedEnvKeys: ["MY_KEY"], requiredEnvKeys: [], envHttpHeaders: {}, envUrlParams: {},
+  });
+  const text = mcpConfigurationText(changed, i18n.t.bind(i18n), true);
+  for (const part of ["npx some-tool\\u{202e}", "\\u{3000}\\u{2800}x y", "sub", "PATH", "MY_KEY"]) expect(text).toContain(part);
+});
+
 it("keeps the service's words where they name the problem", () => {
   const t = i18n.t.bind(i18n);
   expect(mcpRuntimeText(server({ runtimeState: "failed" }), t)).toBe("spawn npx ENOENT");

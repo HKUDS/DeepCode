@@ -44,7 +44,12 @@ export function useMcpActions(catalog: McpCatalog) {
    */
   const connect = useCallback(
     async (server: McpServerInfo, turnOn = false) => {
-      if (server.missingEnvKeys.length || server.authState === "login_required") return;
+      if (
+        server.missingEnvKeys.length ||
+        server.authState === "login_required" ||
+        server.configurationState === "blocked"
+      )
+        return;
       const result = await probe(server.id);
       if (!result.ok) return;
       const enable = turnOn && !server.enabled && server.source !== "plugin";

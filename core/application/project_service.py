@@ -20,6 +20,7 @@ from core.domain.common import JsonObject, utc_now
 from core.domain.project import Project, TrustState
 from core.domain.thread import ThreadStatus
 from core.harness.hooks.trust import ProjectHookApproval, declaration_digest
+from core.mcp.resolver import project_server_digests
 from core.persistence.automation_repository import AutomationRepository
 from core.persistence.database import Database
 from core.persistence.errors import PersistenceConflictError
@@ -34,12 +35,29 @@ DIRECTORY_LIST_LIMIT = 1000
 # Project.settings key holding the digest of the project hook declarations the
 # user approved (see core.harness.hooks.trust). Only this service writes it.
 HOOKS_DIGEST_SETTING = "approvedHooksDigest"
+# The same for its MCP servers: one digest for each server the user allowed.
+MCP_SERVERS_SETTING = "approvedMcpServers"
 
 
 def approved_hooks_digest(project: Project) -> str | None:
     """The stored approved project hook digest, if one was recorded."""
     value = project.settings.get(HOOKS_DIGEST_SETTING)
     return value if isinstance(value, str) and value else None
+
+
+def approved_mcp_servers(project: Project) -> tuple[str, ...] | None:
+    """The digests of the project's MCP servers the user allowed, if recorded."""
+    value = project.settings.get(MCP_SERVERS_SETTING)
+    return tuple(map(str, value)) if isinstance(value, (list, tuple)) else None
+
+
+def _declared_now(path: str) -> JsonObject:
+    """What trusting a folder approves: the hooks and MCP servers it declares at
+    that moment, not those of a folder above it."""
+    return {
+        HOOKS_DIGEST_SETTING: declaration_digest(path),
+        MCP_SERVERS_SETTING: list(project_server_digests(path, own_only=True)),
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +109,7 @@ class ProjectService:
             display_name=name,
             trust_state=trust_state,
             settings=(
-                {HOOKS_DIGEST_SETTING: declaration_digest(str(canonical))}
+                _declared_now(str(canonical))
                 if trust_state is TrustState.TRUSTED
                 else {}
             ),
@@ -149,18 +167,21 @@ class ProjectService:
                 raise InvalidArgumentError("project display name must not be empty")
             next_trust = trust_state or current.trust_state
             next_settings = dict(current.settings if settings is None else settings)
-            # The approved hook digest is not a client setting: a settings
-            # update keeps the stored one and cannot set its own.
-            next_settings.pop(HOOKS_DIGEST_SETTING, None)
-            stored_digest = approved_hooks_digest(current)
+            # What the user approved is not a client setting: a settings
+            # update keeps what is stored and cannot set its own.
+            approved = {
+                key: current.settings[key]
+                for key in (HOOKS_DIGEST_SETTING, MCP_SERVERS_SETTING)
+                if key in current.settings
+            }
             if (
                 next_trust is TrustState.TRUSTED
                 and current.trust_state is not TrustState.TRUSTED
             ):
-                # Trusting a folder approves the hooks it declares right now.
-                stored_digest = declaration_digest(current.canonical_path)
-            if stored_digest is not None:
-                next_settings[HOOKS_DIGEST_SETTING] = stored_digest
+                approved = _declared_now(current.canonical_path)
+            for key in (HOOKS_DIGEST_SETTING, MCP_SERVERS_SETTING):
+                next_settings.pop(key, None)
+            next_settings.update(approved)
             updated = replace(
                 current,
                 display_name=name,
@@ -215,8 +236,29 @@ class ProjectService:
             repository.update(updated)
         return updated
 
+    def allow_mcp_server(
+        self, project_id: str, *, digest: str | None, instead_of: str | None
+    ) -> None:
+        """Record what the user just made of one of the project's MCP servers."""
+        self.hook_approval(project_id)  # adopts the others first, where it must
+        with self.database.transaction() as connection:
+            repository = ProjectRepository(connection)
+            current = repository.get(project_id)
+            if current is None:
+                raise ProjectNotFoundError(f"project not found: {project_id}")
+            allowed = set(approved_mcp_servers(current) or ()) - {instead_of}
+            if digest is not None:
+                allowed.add(digest)
+            repository.update(
+                replace(
+                    current,
+                    settings={**current.settings, MCP_SERVERS_SETTING: sorted(allowed)},
+                    updated_at=utc_now(),
+                )
+            )
+
     def hook_approval(self, project_id: str) -> ProjectHookApproval:
-        """The project hook approval a Turn's agent runs under.
+        """The project hook and MCP server approval a Turn's agent runs under.
 
         A trusted Project with no stored digest adopts the hooks it declares
         now, once. Projects trusted before hook approval existed have no
@@ -225,28 +267,39 @@ class ProjectService:
         nothing changed. A Project trusted since then got its digest when it
         was trusted (see :meth:`update`). Either way the recorded digest then
         stands: a later change to the declarations skips the project's hooks
-        until the user approves the new ones.
+        until the user approves the new ones. MCP servers are adopted likewise.
         """
         project = self.read(project_id)
         stored = approved_hooks_digest(project)
-        if stored is not None or project.trust_state is not TrustState.TRUSTED:
-            return ProjectHookApproval(stored)
+        servers = approved_mcp_servers(project)
+        if (
+            stored is not None and servers is not None
+        ) or project.trust_state is not TrustState.TRUSTED:
+            return ProjectHookApproval(stored, servers or ())
         with self.database.transaction() as connection:
             repository = ProjectRepository(connection)
             current = repository.get(project_id)
             if current is None:
                 raise ProjectNotFoundError(f"project not found: {project_id}")
             stored = approved_hooks_digest(current)
-            if stored is None and current.trust_state is TrustState.TRUSTED:
-                stored = declaration_digest(current.canonical_path)
+            servers = approved_mcp_servers(current)
+            if current.trust_state is TrustState.TRUSTED:
+                if stored is None:
+                    stored = declaration_digest(current.canonical_path)
+                if servers is None:
+                    servers = project_server_digests(current.canonical_path)
                 repository.update(
                     replace(
                         current,
-                        settings={**current.settings, HOOKS_DIGEST_SETTING: stored},
+                        settings={
+                            **current.settings,
+                            HOOKS_DIGEST_SETTING: stored,
+                            MCP_SERVERS_SETTING: list(servers),
+                        },
                         updated_at=utc_now(),
                     )
                 )
-        return ProjectHookApproval(stored)
+        return ProjectHookApproval(stored, servers or ())
 
     def remove(self, project_id: str) -> bool:
         """Take a project off the list until its folder is opened again.

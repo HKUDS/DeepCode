@@ -2,6 +2,7 @@
 File processing utilities for handling paper files and related operations.
 """
 
+import asyncio
 import json
 import os
 import re
@@ -217,7 +218,9 @@ class FileProcessor:
                         from tools.pdf_downloader import SimplePdfConverter
 
                         converter = SimplePdfConverter()
-                        conversion_result = converter.convert_pdf_to_markdown(file_path)
+                        conversion_result = await asyncio.to_thread(
+                            converter.convert_pdf_to_markdown, file_path
+                        )
 
                         if conversion_result["success"]:
                             # Use the converted markdown file instead

@@ -22,7 +22,7 @@ from core.harness.tools.files import (
     _fenced_parent,
     _open_fenced,
     _resolve,
-    _settings_refusal,
+    _change_refusal,
     _within,
 )
 
@@ -154,7 +154,7 @@ class NotebookEditTool(Tool):
                 f"Error: refusing to edit outside the workspace: {notebook_path}. "
                 "Edits are fenced to the workspace directory."
             )
-        if refusal := _settings_refusal(target, notebook_path):
+        if refusal := _change_refusal(target, notebook_path):
             return refusal
         if target.suffix.lower() != ".ipynb":
             return f"Error: not a notebook: {notebook_path} (expected .ipynb)."

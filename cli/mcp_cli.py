@@ -585,12 +585,14 @@ def _print_inventory(result: dict[str, Any], workspace_option: str = "") -> None
         print(
             f"{server['configurationState']:<20} {server['authState']:<16} "
             f"{server['runtimeState']:<12} {server['source']:<9} "
-            f"{server['name']:<{name_width}} {concerns or '-'}"
+            f"{one_line(server['name']):<{name_width}} {concerns or '-'}"
         )
     summary = _posture_summary(servers)
     if summary is not None:
         print(summary)
     for server in servers:
+        if server["configurationState"] == "blocked":
+            print(blocked_notice(server))
         if server["toolChangeCount"]:
             print(
                 f"{one_line(server['name'])}: "
@@ -598,6 +600,26 @@ def _print_inventory(result: dict[str, Any], workspace_option: str = "") -> None
                 "first connected or last reviewed. "
                 f"See `deepcode mcp review {server['name']}{workspace_option}`."
             )
+
+
+def blocked_notice(server: dict[str, Any]) -> str:
+    """Why a project's server is off, and all that it would run or be given."""
+    given = {
+        *server["forwardedEnvKeys"],
+        *server["requiredEnvKeys"],
+        *server["envHttpHeaders"].values(),
+        *server["envUrlParams"].values(),
+    }
+    target = " ".join(filter(None, (server["command"], *server["args"])))
+    target = target or server["url"] or "-"
+    for label, value in (
+        ("in the folder", server["cwd"]),
+        ("with its own", ", ".join(server["envKeys"])),
+        ("given your", ", ".join(sorted(given))),
+    ):
+        target += f"; {label} {value}" if value else ""
+    text = f"{server['name']}: {server['configurationMessage']} Would use: {target}"
+    return one_line(text, len(text) * 10)
 
 
 def _changed_things(count: int) -> str:
@@ -754,7 +776,8 @@ def _probe_enabled(
 
     results = []
     for info in application.mcp.list(project_id).servers:
-        if not info.enabled:
+        waits = info.configuration_state == "blocked" and not info.off_in_file
+        if not info.enabled and not waits:
             continue
         if info.configuration_state == "blocked":
             error = info.configuration_message
@@ -789,7 +812,10 @@ def _print_probe_all(result: dict[str, Any]) -> None:
                 f"in {server['elapsedSeconds']:.3f}s"
             )
         else:
-            print(f"FAIL  {server['name']}: {server['error']}")
+            error = str(server["error"])
+            print(
+                f"FAIL  {one_line(server['name'])}: {one_line(error, len(error) * 10)}"
+            )
     passed = result["total"] - result["failed"]
     print(
         f"{passed} passed, {result['failed']} failed "

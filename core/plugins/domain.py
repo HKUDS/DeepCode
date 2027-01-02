@@ -19,8 +19,8 @@ class PluginStatus(StrEnum):
 class PluginComponentKind(StrEnum):
     SKILLS = "skills"
     MCP = "mcp"
-    # Parts other products run and DeepCode does not: named, never loaded.
     COMMANDS = "commands"
+    # Parts other products run and DeepCode does not: named, never loaded.
     AGENTS = "agents"
     HOOKS = "hooks"
     LSP = "lsp"
@@ -111,8 +111,9 @@ class PluginComponent:
     item_count: int | None = None
     revision: str | None = None
     diagnostics: tuple[PluginDiagnostic, ...] = ()
-    # Skills only: package folders that are a Skill or hold Skills, for formats
-    # that let a package name its own ("." is the package itself).
+    # Package folders that are a Skill or hold Skills, for formats that let a
+    # package name its own ("." is the package itself); for commands, the files
+    # and folders that hold them.
     folders: tuple[str, ...] = ()
 
 

@@ -3,21 +3,27 @@
 This module owns network safety; search adapters and agent tools do not each
 invent their own URL checks.  Connections resolve through ``PublicResolver``
 so a hostname cannot pass validation and then DNS-rebind to a private address.
-Every redirect is validated again before it is followed.
+Every redirect is validated again before it is followed.  A proxy the user has
+set is used; it looks names up itself, so ``public_proxy`` checks them first.
 """
 
 from __future__ import annotations
 
 import asyncio
+import codecs
 import ipaddress
 import json
+import re
 import socket
+import ssl
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
+from urllib.request import getproxies, proxy_bypass
 
 import aiohttp
+from yarl import URL
 
 from core.network.hostnames import is_domain_allowed, normalize_domain
 
@@ -55,6 +61,14 @@ _NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")  # RFC 6052
 _NAT64_LOCAL_USE = ipaddress.IPv6Network("64:ff9b:1::/48")  # RFC 8215
 _IPV4_COMPATIBLE = ipaddress.IPv6Network("::/96")  # RFC 4291, deprecated form
 _IPV4_TRANSLATED = ipaddress.IPv6Network("::ffff:0:0:0/96")  # RFC 2765 SIIT
+
+# Proxy apps in "fake IP" mode (Clash, Surge, sing-box) answer every name from
+# this range (RFC 2544) and forward the connection by name.
+_FAKE_IP = ipaddress.IPv4Network("198.18.0.0/15")
+# What lookups from inside mainland China get as the IPv6 address of a blocked
+# site. It leads nowhere, so it says nothing against the site.
+_FORGED_IPV6 = ipaddress.IPv6Network("2001::/32")
+_DNS_OVER_HTTPS = ("https://1.1.1.1/dns-query", "https://223.5.5.5/resolve")
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,9 +123,14 @@ class SafeHttpResponse:
     def text(self) -> str:
         encoding = self.charset or "utf-8"
         try:
-            return self.body.decode(encoding, errors="replace")
-        except LookupError:
-            return self.body.decode("utf-8", errors="replace")
+            # Codecs for host names, not pages: punycode takes minutes for 1 MB.
+            if codecs.lookup(encoding).name in {"punycode", "idna"}:
+                raise LookupError(encoding)
+            text = self.body.decode(encoding, errors="replace")
+        except (LookupError, ValueError):
+            text = self.body.decode("utf-8", errors="replace")
+        # UTF-7 can spell half a character, which no file or request can hold.
+        return text.encode("utf-8", errors="replace").decode("utf-8")
 
     def json(self) -> Any:
         try:
@@ -161,6 +180,22 @@ def is_public_ip(value: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> 
     )
 
 
+def url_address(url: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The IP address a URL names, however its digits are written.
+
+    Read the way the connection will be: yarl takes full-width digits for an
+    address, which ``ipaddress`` does not, and an address is never resolved.
+    aiohttp takes any host with a colon for one, so that must be a real one, and
+    so must what ends in a number or hides behind ``%``: a proxy may read
+    ``0177.0.0.1`` as another address than this computer does.
+    """
+    host = (URL(url).raw_host or "").rstrip(".")
+    address = _as_ip(host)
+    if address is None and re.search(r"[:%]|(?:^|\.)(?:\d+|0x[\da-f]*)$", host, re.I):
+        raise ValueError("URL host is not a valid address")
+    return address
+
+
 def validate_public_url(
     url: str,
     *,
@@ -187,6 +222,7 @@ def validate_public_url(
     try:
         parsed = urlsplit(value)
         port = parsed.port
+        literal = url_address(value)
     except ValueError as exc:
         raise UnsafeUrlError("URL contains an invalid port or host") from exc
     scheme = parsed.scheme.lower()
@@ -195,7 +231,6 @@ def validate_public_url(
     if parsed.username is not None or parsed.password is not None:
         raise UnsafeUrlError("URL credentials are not allowed")
     hostname = parsed.hostname.rstrip(".")
-    literal = _as_ip(hostname)
     if literal is not None:
         if not is_public_ip(literal):
             raise UnsafeUrlError("URL host must use a public address")
@@ -218,8 +253,132 @@ def validate_public_url(
     return urlunsplit((scheme, parsed.netloc, parsed.path or "/", parsed.query, ""))
 
 
+def _proxy_url(value: str) -> URL | None:
+    """A proxy setting as a URL; None for SOCKS, which aiohttp does not speak."""
+    try:
+        proxy = URL(value if "://" in value else f"http://{value}")
+        return proxy if proxy.scheme in {"http", "https"} and proxy.host else None
+    except ValueError:
+        return None
+
+
+def user_proxy(url: str) -> URL | None:
+    """The proxy for ``url`` from the environment or else the system settings."""
+    target, proxies = URL(url), getproxies()
+    if proxy_bypass(target.raw_host or ""):
+        return None
+    return _proxy_url(proxies.get(target.scheme) or proxies.get("all") or "")
+
+
+def _is_proxy(host: str | None, port: int | None) -> bool:
+    """Whether this is the address of a proxy itself, which may be a local one."""
+    address = ((host or "").rstrip("."), port)
+    found = (_proxy_url(value) for key, value in getproxies().items() if key != "no")
+    return any(
+        proxy and ((proxy.raw_host or "").rstrip("."), proxy.port) == address
+        for proxy in found
+    )
+
+
+async def public_proxy(url: str) -> URL | None:
+    """The user's proxy for ``url``, after a check of where its name leads.
+
+    The proxy looks the name up by itself, out of ``PublicResolver``'s reach.
+    So a name that leads into the local network is refused here. One that this
+    computer cannot look up may be a public name for a private address, which
+    many a router filters, so public resolvers are asked. Only a name they do
+    not know either is left to the proxy: many a company network is so.
+    """
+    target = URL(url)
+    proxy = await asyncio.to_thread(user_proxy, url)
+    if proxy is None:
+        if _is_proxy(target.raw_host, target.port):
+            raise UnsafeUrlError("URL host must use a public address")
+        return None
+    try:
+        async with asyncio.timeout(5.0):
+            await PublicResolver().resolve(target.raw_host or "")
+    except (socket.gaierror, TimeoutError):
+        if not all(map(is_public_ip, await _real_addresses(target.raw_host or ""))):
+            raise UnsafeUrlError("URL resolves to a non-public address") from None
+    except OSError as exc:
+        raise UnsafeUrlError(str(exc)) from exc
+    return proxy
+
+
+async def _real_addresses(host: str) -> list[str]:
+    """The IPv4 addresses ``host`` really has, one from each public resolver.
+
+    Two, because either can name a server that does not answer from here: a
+    site in mainland China as seen from abroad, or a blocked one from inside.
+    A name with a private address among its records, IPv6 ones too, comes back
+    as that one: a proxy may connect to any of them.
+    """
+
+    async def ask(session: aiohttp.ClientSession, endpoint: str, kind: str) -> str:
+        async with session.get(
+            endpoint,
+            params={"name": host, "type": kind},
+            headers={"Accept": "application/dns-json"},
+            allow_redirects=False,
+            proxy=await asyncio.to_thread(user_proxy, endpoint),
+        ) as response:
+            response.raise_for_status()
+            try:
+                reply = json.loads(await read_limited_body(response, 64 * 1024))
+            except ResponseTooLargeError:
+                return "0.0.0.0"  # too many to check: no public address, so refused
+        found = [a["data"] for a in reply["Answer"] if a["type"] in (1, 28)]
+        private = [
+            ip
+            for ip in found
+            if not is_public_ip(ip) and _as_ip(ip) not in _FORGED_IPV6
+        ]
+        return (private or [ip for ip in found if ":" not in ip])[0]
+
+    timeout = aiohttp.ClientTimeout(total=4.0)
+    async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as session:
+        answers = await asyncio.gather(
+            *(
+                ask(session, endpoint, kind)
+                for endpoint in _DNS_OVER_HTTPS
+                for kind in ("A", "AAAA")
+            ),
+            return_exceptions=True,
+        )
+    return [answer for answer in answers if isinstance(answer, str)]
+
+
+async def _first_to_answer(host: str, port: int, addresses: list[str]) -> list[str]:
+    """The address that proves it serves ``host`` first; all if none does."""
+    context = ssl.create_default_context()
+
+    async def shake_hands(address: str) -> str:
+        _, writer = await asyncio.open_connection(
+            address, port, ssl=context, server_hostname=host
+        )
+        writer.close()
+        return address
+
+    tasks = [asyncio.create_task(shake_hands(address)) for address in addresses]
+    try:
+        for finished in asyncio.as_completed(tasks, timeout=5.0):
+            try:
+                return [await finished]
+            except (OSError, ssl.CertificateError):
+                continue
+        return addresses
+    finally:
+        for task in tasks:
+            task.cancel()
+
+
 class PublicResolver(aiohttp.abc.AbstractResolver):
-    """Resolve only globally routable addresses, preventing DNS rebinding."""
+    """Resolve only globally routable addresses, preventing DNS rebinding.
+
+    A fake-IP answer says nothing about where the connection ends up, so the
+    real address is looked up, checked, and connected to in its place.
+    """
 
     async def resolve(
         self,
@@ -236,13 +395,22 @@ class PublicResolver(aiohttp.abc.AbstractResolver):
                 family=family,
             )
         except OSError as exc:
-            raise OSError("URL hostname could not be resolved") from exc
+            raise socket.gaierror("URL hostname could not be resolved") from exc
+        addresses = [(kind, proto, ip[0], ip[1]) for kind, _, proto, _, ip in records]
+        to_proxy = _is_proxy(host, port)  # ``public_proxy`` keeps pages off it
+        if not to_proxy and any(_as_ip(ip) in _FAKE_IP for _, _, ip, _ in addresses):
+            real = await _real_addresses(host)
+            if not real:
+                raise OSError("a proxy hides the URL's address and no lookup found it")
+            if port == 443 and len(real) > 1 and all(map(is_public_ip, real)):
+                real = await _first_to_answer(host, port, real)
+            addresses = [(socket.AF_INET, socket.IPPROTO_TCP, ip, port) for ip in real]
         resolved: list[dict[str, Any]] = []
         seen: set[tuple[str, int]] = set()
-        for resolved_family, _, protocol, _, address in records:
-            ip = address[0]
-            resolved_port = address[1]
-            if not is_public_ip(ip):
+        for resolved_family, protocol, ip, resolved_port in addresses:
+            if _as_ip(ip) in _FORGED_IPV6:
+                continue
+            if not to_proxy and not is_public_ip(ip):
                 raise OSError("URL resolves to a non-public address")
             key = (ip, resolved_port)
             if key in seen:
@@ -434,7 +602,23 @@ class SafeHttpClient:
                     response.release()
         except SafeHttpError:
             raise
-        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+        except aiohttp.ClientProxyConnectionError as exc:
+            raise NetworkTransportError(
+                "web request failed: the proxy set on this computer does not answer"
+            ) from exc
+        except aiohttp.ClientHttpProxyError as exc:
+            # Not chained: its text holds the proxy's user name and password.
+            raise NetworkTransportError(
+                f"web request failed: the proxy answered HTTP {exc.status}"
+            ) from None
+        except aiohttp.ClientConnectorDNSError as exc:
+            raise NetworkTransportError(f"web request failed: {exc.os_error}") from exc
+        except (
+            aiohttp.ClientError,
+            asyncio.TimeoutError,
+            OSError,
+            UnicodeError,  # a proxy password that is not Latin-1
+        ) as exc:
             raise NetworkTransportError("web request failed") from exc
 
     async def get_json(
@@ -476,6 +660,7 @@ class SafeHttpClient:
                 params=current_params,
                 headers=current_headers,
                 allow_redirects=False,
+                proxy=await public_proxy(current_url),
             )
             current_params = None
             if response.status not in _REDIRECT_STATUSES:
@@ -520,5 +705,8 @@ __all__ = [
     "UnsafeUrlError",
     "is_domain_allowed",
     "is_public_ip",
+    "public_proxy",
+    "url_address",
+    "user_proxy",
     "validate_public_url",
 ]

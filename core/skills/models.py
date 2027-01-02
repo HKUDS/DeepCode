@@ -247,6 +247,9 @@ class SkillRecord:
     shadowed_by: str | None = None
     reference: SkillReference | None = None
     origin: SkillOrigin | None = None
+    # A plugin's command, started with /plugin:command: the names it gives its
+    # arguments. None for a Skill.
+    argument_names: tuple[str, ...] | None = None
     instructions: str | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:

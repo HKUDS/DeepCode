@@ -128,18 +128,45 @@ async def test_read_does_not_hold_up_the_event_loop(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_read_refuses_a_picture_but_not_text_in_another_encoding(tmp_path):
-    (tmp_path / "shot.png").write_bytes(
-        b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0"
-    )
+async def test_read_refuses_a_binary_file_but_not_text_in_another_encoding(tmp_path):
+    (tmp_path / "shot.bmp").write_bytes(b"BM\x46\0\0\0\0\0\0\0\x36\0\0\0(\0\0\0")
     r = ReadTool(str(tmp_path))
-    assert await r.execute(file_path="shot.png") == (
-        "Error: shot.png is a picture or another binary file, not text, "
+    assert await r.execute(file_path="shot.bmp") == (
+        "Error: shot.bmp is a picture or another binary file, not text, "
         "so its content cannot be shown to you."
     )
     for encoding in ("utf-16", "utf-16-le", "utf-16-be", "latin-1"):
         (tmp_path / "a.txt").write_bytes("Total: 3 \u00e9\n".encode(encoding))
         assert "3" in await r.execute(file_path="a.txt"), encoding
+
+
+@pytest.mark.asyncio
+async def test_read_says_when_a_picture_is_too_large_to_send(tmp_path):
+    (tmp_path / "big.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(4_000_000))
+    out = await ReadTool(str(tmp_path)).execute(file_path="big.png")
+    assert out.startswith("Error: big.png is too large a picture")
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no pipes here")
+async def test_a_pipe_or_a_device_is_not_opened(tmp_path):
+    # Either would keep the thread, or the event loop, for good.
+    os.mkfifo(tmp_path / "pipe.ipynb")
+    (tmp_path / "zero.png").symlink_to("/dev/zero")
+    tools = default_coding_tools(str(tmp_path))
+    patch = "*** Begin Patch\n*** Update File: {}\n@@\n-a\n+b\n*** End Patch"
+    for name in ("pipe.ipynb", "zero.png"):
+        for tool, args in (
+            ("read", {"file_path": name}),
+            ("write", {"file_path": name, "content": "a"}),
+            ("edit", {"file_path": name, "old_string": "a", "new_string": "b"}),
+            ("apply_patch", {"patch": patch.format(name)}),
+            ("notebook_edit", {"notebook_path": name, "new_source": "a"}),
+        ):
+            said = await asyncio.wait_for(tools.get(tool).execute(**args), 5)
+            assert "pipe or a device" in said or "outside the workspace" in said
+    search = asyncio.to_thread(tools.get("grep")._python_grep, "a", tmp_path, None)
+    assert await asyncio.wait_for(search, 5) == ([], None)
 
 
 @pytest.mark.asyncio

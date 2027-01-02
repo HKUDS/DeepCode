@@ -70,8 +70,8 @@ remembered per project. It lets the agent work there; it does not grant Full
 access.
 
 A project's own `deepcode_config.json` cannot point model requests at another
-host, change the dictation endpoint, select Full access, or turn the sandbox
-off. It can make your access and permission rules stricter, never looser:
+host, bring a provider key of its own, change the dictation endpoint, select
+Full access, or turn the sandbox off. It can make your access and permission rules stricter, never looser:
 
 - Its `ask` and `deny` rules apply on top of your own. Its `allow` rules only
   make exceptions to its own rules; none of its rules replaces or loosens one
@@ -82,6 +82,10 @@ off. It can make your access and permission rules stricter, never looser:
 
 Settings shows when a project file asked for Full access, the sandbox off or
 a looser default access, and DeepCode left it out.
+
+Trusting a project also allows the [hooks](#hooks) and
+[MCP servers](#mcp-servers-and-plugins) it declares at that moment. Ones added or
+changed later, by a `git pull` for example, stay off until you allow them.
 
 ## Access presets
 
@@ -221,11 +225,23 @@ server starts when a Session's agent runs, or when its connection is tested. In
 Desktop and the browser, adding a server or installing a Plugin tests it at once;
 `deepcode mcp add` copies a disabled entry and starts nothing.
 
+A project can declare servers in its `deepcode_config.json`. Trusting the project
+allows the ones in its own folder as they are then. One that is added or changed
+later, or that comes from a parent folder's file, stays off until you turn it on
+in Extensions or with `deepcode mcp enable ID --workspace PATH`.
+`deepcode mcp list --workspace PATH` shows the ID, what it would run, in which
+folder, and the names of the variables it sets and of yours it is given. The ID
+stands for the entry as you saw it: after another change it no longer works. What
+counts is the entry in that file, not the contents of a script it starts.
+Projects you trusted before DeepCode recorded this keep the servers they declare
+at their next Turn. Paper2Code takes its own servers (`tools.mcpServers`) only
+from your settings, never from a project's.
+
 Before a Plugin is installed, DeepCode shows the commands its MCP servers would
 run, the addresses they would connect to and the commit it came from. DeepCode
-does not review Plugins: install only what you trust. Their Skills are
-instructions the model reads. Hooks, commands and agents inside a Plugin are not
-used.
+does not review Plugins: install only what you trust. Their Skills and commands
+are instructions the model reads; nothing in them runs by itself, and a command
+allows no tool. Hooks and agents inside a Plugin are not used.
 
 `deepcode mcp list` flags `npx` and `uvx` servers whose package version is not
 fixed. Plugin manifests that contain secret-like literal values produce a
@@ -253,6 +269,27 @@ stay on your machine.
 Other features can make their own network requests, including model discovery,
 `web_fetch`, MCP servers and commands. Opening the Plugins page fetches the two
 plugin catalogs from GitHub the first time; after that, GitHub is contacted only
-when you update the list, look inside a Plugin or check for a new version. If you enable [voice dictation](dictation.md)
+when you update the list, look inside a Plugin or check for a new version.
+`web_search` sends the search words to DeepSeek when a DeepSeek key is set up.
+Without one, or when DeepSeek fails or finds nothing, the same words go to
+[Exa](https://exa.ai), then DuckDuckGo, then Bing, until one answers. A `deny`
+rule for `web_search` under `security.permissions` turns searching off.
+
+Where a proxy app answers every host name with a made-up address (`198.18.…`),
+or a name cannot be looked up here while a proxy is set, DeepCode asks
+Cloudflare (`1.1.1.1`) and AliDNS (`223.5.5.5`) for the real address, so they see
+the names of the hosts it opens, not the full addresses.
+
+`web_fetch`, `web_search`, paper downloads and page checks use the proxy set in `HTTP_PROXY` and
+`HTTPS_PROXY`, or else in the system settings of macOS or Windows; `NO_PROXY` is
+respected, and SOCKS proxies are not supported. The system settings count only
+while no `*_PROXY` variable is set, `NO_PROXY` included. Addresses inside your own
+network are refused. Behind a proxy DeepCode checks where a name leads before it
+asks, but the proxy looks the name up again by itself and could get another
+answer. A name that only your network knows, or one that neither lookup server
+answers for, goes to the proxy unchecked. So behind a proxy the block of your own
+network also depends on the proxy.
+
+If you enable [voice dictation](dictation.md)
 with a remote endpoint, that endpoint receives your recording even if you
 choose a local chat model.

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import sys
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -20,6 +22,7 @@ from core.harness.permissions import (
     PermissionRule,
     make_engine,
     rules_from_config,
+    is_sensitive_path,
 )
 from core.harness.tools import default_coding_tools
 
@@ -267,6 +270,182 @@ def test_denylist_follows_symlinks(tmp_path):
 
     assert _decide(engine, "read", file_path="notes.txt") is DENY
     assert _decide(engine, "grep", pattern="x", path="keys") is DENY
+
+
+@pytest.mark.parametrize(
+    "path", ["sub/../secret/key", "file:/key", "FILE:/key", "sub/../secret/.env"]
+)
+def test_no_spelling_of_a_path_gets_around_what_is_protected(tmp_path, path):
+    # Git can store both links. What a tool opens for ".." after a link, or
+    # through a folder named "file:", is not what the text of the path says.
+    (tmp_path / "home" / ".ssh" / "sub").mkdir(parents=True)
+    (tmp_path / "home" / "secret").symlink_to(".ssh")
+    (tmp_path / "home" / ".ssh" / "secret").symlink_to(".")
+    (tmp_path / "home" / ".ssh" / "key").write_text("not a real key")
+    proj = tmp_path / "proj"
+    for folder in ("file:", "FILE:"):
+        (proj / folder).mkdir(parents=True, exist_ok=True)
+        if not (proj / folder / "key").is_symlink():
+            (proj / folder / "key").symlink_to("../../home/.ssh/key")
+    (proj / "sub").symlink_to("../home/.ssh/sub")
+    engine = PermissionEngine(mode=PermissionMode.DEFAULT, cwd=str(proj))
+    assert _decide(engine, "read", file_path=path) is DENY
+
+    # The user's own rules hold for them too, and none of them is allowed by one.
+    for pattern in ("../home/.ssh/*", str(tmp_path / "home" / ".ssh" / "*")):
+        denied = PermissionEngine(
+            mode=PermissionMode.FULL_AUTO,
+            cwd=str(proj),
+            protect_sensitive_paths=False,
+            rules=[PermissionRule("*", pattern, DENY)],
+        )
+        assert _decide(denied, "read", file_path=path) is DENY
+    allowed = PermissionEngine(
+        mode=PermissionMode.DEFAULT,
+        cwd=str(proj),
+        protect_sensitive_paths=False,
+        rules=[PermissionRule("write", rule, ALLOW) for rule in ("secret/*", "/key")],
+    )
+    assert _decide(allowed, "write", file_path=path) is ASK
+    assert _decide(allowed, "write", file_path="secret/new") is ALLOW
+
+
+@pytest.mark.parametrize("home", [".deepcode", "elsewhere"])
+def test_deepcodes_own_secrets_are_closed_to_tools_and_commands(
+    tmp_path, monkeypatch, home
+):
+    from core.harness.sandbox import SandboxPolicy
+    from core.mcp.private_store import auth_directory
+
+    monkeypatch.setenv("DEEPCODE_HOME", str(tmp_path / home))
+    assert auth_directory() == tmp_path / home / "auth"
+    (tmp_path / home).mkdir()
+    for name in ("deepcode_config.json.bak", "credentials.json.bak-1"):
+        (tmp_path / home / name).touch()
+    engine = PermissionEngine(mode=PermissionMode.DEFAULT, cwd=str(tmp_path))
+    closed = tuple(map(Path, SandboxPolicy.for_workspace(tmp_path).unreadable))
+    for name in (
+        "credentials.json",
+        "credentials.json.bak-1",
+        "deepcode_config.json",
+        "deepcode_config.json.bak",
+        "auth/mcp.json",
+        "auth/mcp-keys.json",
+        "state/deepcode.sqlite3.service/token",
+    ):
+        path = (tmp_path / home / name).resolve()
+        assert _decide(engine, "read", file_path=str(path)) is DENY, name
+        assert any(path.is_relative_to(place) for place in closed), name
+    assert _decide(engine, "read", file_path=f"{home}/hooks.json") is not DENY
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS spellings of a path")
+def test_other_macos_spellings_of_a_path_change_nothing(tmp_path, monkeypatch):
+    home = tmp_path / "donn\u00e9es"
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    (home / "auth").mkdir(parents=True)
+    secret = home / "auth" / "mcp.json"
+    secret.touch()
+    (tmp_path / "notes").mkdir()
+    note = tmp_path / "notes" / "a.txt"
+    note.touch()
+    rules = [
+        PermissionRule("read", str(tmp_path / "notes" / "*"), DENY),
+        PermissionRule("write", "src/*", DENY),
+    ]
+
+    def spellings(path: Path) -> list[str]:
+        known = str(path.resolve())
+        decomposed = unicodedata.normalize("NFD", known)
+        info = path.stat()
+        found = [known, f"/{known}", decomposed, f"/.vol/{info.st_dev}/{info.st_ino}"]
+        data = f"/System/Volumes/Data{known}"
+        found += [data, data.replace("Volumes", "volumes"), f"/.nofollow{data}"]
+        return [spelling for spelling in found if os.path.exists(spelling)]
+
+    # The project itself may have been opened under such a name.
+    for cwd in (str(tmp_path), f"/System/Volumes/Data{tmp_path.resolve()}"):
+        engine = PermissionEngine(mode=PermissionMode.DEFAULT, cwd=cwd, rules=rules)
+        assert len(spellings(secret)) >= 5
+        for path in spellings(secret) + spellings(note):
+            assert _decide(engine, "read", file_path=path) is DENY, path
+        assert _decide(engine, "write", file_path="src/x") is DENY
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="a disk that ignores case")
+def test_case_does_not_get_around_a_rule_that_forbids(tmp_path, monkeypatch):
+    home = tmp_path / "\u039c\u03b1\u0390\u03bf\u03c5"  # no capital of one character
+    monkeypatch.setenv("DEEPCODE_HOME", str(home))
+    private = tmp_path / "Work" / "private"
+    private.mkdir(parents=True)
+    work = str(private.parent)
+    above = f"{tmp_path}/work/private/n.txt"
+    spellings = ("private/n.txt", "PRIVATE/N.txt", f"{work}/Private/n.txt", above)
+    for rule in ("private/*", f"{private}/*"):
+        engine = PermissionEngine(
+            mode=PermissionMode.DEFAULT,
+            cwd=work,
+            rules=[
+                PermissionRule("read", rule, DENY),
+                PermissionRule("write", rule, ALLOW),
+            ],
+        )
+        for path in spellings:
+            assert _decide(engine, "read", file_path=path) is DENY, path
+        assert _decide(engine, "write", file_path="private/n.txt") is ALLOW
+        assert _decide(engine, "write", file_path="Private/n.txt") is ASK
+    rules = [PermissionRule("read", "r?sum?.txt", DENY)]
+    engine = PermissionEngine(mode=PermissionMode.DEFAULT, cwd=work, rules=rules)
+    assert _decide(engine, "read", file_path="R\u00c9SUM\u00c9.txt") is DENY
+    capitals = f"{tmp_path}/{home.name.upper()}/credentials.json"
+    assert _decide(engine, "read", file_path=capitals) is DENY
+
+
+@pytest.mark.parametrize(
+    ("rule", "path"),
+    [
+        ("r?sum?.txt", "r\u00e9sum\u00e9.txt"),
+        ("Stra?e/*", "Stra\u00dfe/a"),
+        ("\ud68c\uc758?/*", "\ud68c\uc758\ub85d/a"),
+        ("[!A-Z]*", "src/main.py"),
+    ],
+)
+def test_a_rule_that_forbids_keeps_its_wildcards(tmp_path, rule, path):
+    for pattern in (rule, f"{tmp_path}/{rule}"):
+        rules = [PermissionRule("write", pattern, DENY)]
+        engine = PermissionEngine(
+            mode=PermissionMode.FULL_AUTO, cwd=str(tmp_path), rules=rules
+        )
+        assert _decide(engine, "write", file_path=path) is DENY
+
+
+def test_a_link_to_a_credential_store_that_is_a_link(tmp_path, monkeypatch):
+    home, project = tmp_path / "home", tmp_path / "home" / "project"
+    (home / "dotfiles" / "aws").mkdir(parents=True)
+    (home / "dotfiles" / "aws" / "credentials").write_text("A-KEY")
+    (home / "dotfiles" / "notes.md").write_text("fine")
+    (home / ".aws").symlink_to("dotfiles/aws")
+    project.mkdir()
+    (project / "a.md").symlink_to("../.aws/credentials")
+    (project / "b.md").symlink_to("../dotfiles/notes.md")
+    monkeypatch.setenv("HOME", str(home))
+    assert is_sensitive_path("a.md", str(project))
+    assert not is_sensitive_path("b.md", str(project))
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32", "darwin"])
+def test_a_rule_holds_for_a_name_in_the_form_it_is_stored(
+    tmp_path, monkeypatch, platform
+):
+    monkeypatch.setattr("core.harness.permissions.sys.platform", platform)
+    name = unicodedata.normalize("NFD", "donn\u00e9es")
+    rule = PermissionRule("read", f"{name}/*", DENY)
+    engine = PermissionEngine(
+        mode=PermissionMode.DEFAULT, cwd=str(tmp_path), rules=[rule]
+    )
+    assert _decide(engine, "read", file_path=f"{name}/a") is DENY
+    # Only at the root of a Mac does this name mean something else.
+    assert _decide(engine, "read", file_path=".vol/db/a") is not DENY
 
 
 def test_denylist_ignores_case():
@@ -1156,7 +1335,7 @@ def test_the_tools_own_check_does_not_need_a_working_directory(
     import os
 
     from core.harness.permissions import is_user_settings_path
-    from core.harness.tools.files import _settings_refusal
+    from core.harness.tools.files import _change_refusal
 
     def gone() -> str:
         raise FileNotFoundError("the working directory was deleted")
@@ -1164,7 +1343,7 @@ def test_the_tools_own_check_does_not_need_a_working_directory(
     monkeypatch.setattr(os, "getcwd", gone)
 
     assert is_user_settings_path(str(user_settings)) is True
-    assert _settings_refusal(user_settings, "x") is not None
+    assert _change_refusal(user_settings, "x") is not None
     assert is_user_settings_path("relative/path.json") is False  # cannot be placed
 
 

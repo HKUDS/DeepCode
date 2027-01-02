@@ -4363,6 +4363,48 @@ describe("desktop command center", () => {
     expect(runtime.calls).not.toContain("turn/start");
   });
 
+  it.each([
+    ["turn/start", false],
+    ["turn/enqueue", true],
+  ] as const)("starts a plugin's command with %s", async (method, running) => {
+    const runtime = new TestRuntime(
+      [project],
+      [running ? { ...thread, status: "running" as const } : thread],
+      running ? runningEvents : [],
+    );
+    const request = runtime.request.bind(runtime);
+    runtime.request = (async (name: RpcMethod, params: never) => {
+      const result = await request(name, params);
+      if (name !== "skills/list") return result;
+      const { skills } = result as MethodResults["skills/list"];
+      return {
+        ...(result as object),
+        skills: [
+          ...skills,
+          { ...skills[0], id: "sk_333333333333333333333333", name: "docs:ask-again" },
+          { ...skills[0], id: "sk_222222222222222222222222", name: "docs:ask" },
+        ],
+      };
+    }) as typeof runtime.request;
+    render(<App runtime={runtime} />);
+    const composer = (await screen.findByRole("textbox", {
+      name: "Task instruction",
+    })) as HTMLTextAreaElement;
+    if (running) await screen.findByRole("button", { name: "Stop turn" });
+
+    fireEvent.change(composer, { target: { value: "/docs:ask" } });
+    await screen.findByRole("option", { name: /^\/docs:ask-again/ });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    expect(composer.value).toBe("/docs:ask ");
+    fireEvent.change(composer, { target: { value: "/docs:ask why" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(runtime.calls).toContain(method));
+    expect(runtime.calls).not.toContain("turn/steer");
+    expect(
+      runtime.requests.find((candidate) => candidate.method === method)?.params,
+    ).toMatchObject({ prompt: "/docs:ask why" });
+  });
+
   it("steers the active Turn instead of creating a competing Turn", async () => {
     const runningThread = { ...thread, status: "running" as const };
     const runtime = new TestRuntime([project], [runningThread], runningEvents);

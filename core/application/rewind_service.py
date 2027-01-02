@@ -26,6 +26,7 @@ from core.application.turn_service import TurnAdmissionContext, TurnService
 from core.application.workspace_service import WorkspaceContext, WorkspaceService
 from core.domain.common import new_id
 from core.domain.item import Item, ItemKind, ItemStatus
+from core.domain.message_provenance import TurnInputSource
 from core.domain.turn import Turn, TurnExecutor, TurnStatus
 from core.events.protocol import ToolActivityKind
 from core.harness.snapshot import (
@@ -297,9 +298,12 @@ class RewindService:
             if prompts:
                 places[t.id] = prompts.pop(0)
         later = (places.get(t.id) for t in turns if t.ordinal >= turn.ordinal)
-        return next(
-            (place for place in later if place is not None), len(session.messages)
-        )
+        place = next((p for p in later if p is not None), len(session.messages))
+        # What the Turn's model was told when it took over goes with the Turn.
+        before = session.messages[place - 1].metadata or {} if place else {}
+        if before.get("source") == TurnInputSource.MODEL_CHANGE.value:
+            place -= 1
+        return place
 
     def _settle(
         self,

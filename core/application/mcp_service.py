@@ -23,7 +23,7 @@ from core.application.errors import (
     InvalidArgumentError,
     ProjectNotTrustedError,
 )
-from core.application.project_service import ProjectService
+from core.application.project_service import ProjectService, approved_mcp_servers
 from core.config import home_config_path, project_config_path
 from core.domain.project import TrustState
 from core.mcp.keys import forget_keys, needed_keys, save_keys, stored_keys
@@ -42,7 +42,11 @@ from core.mcp.oauth import (
 )
 from core.mcp.presets import McpPreset, McpPresetCatalog
 from core.mcp.probe import McpProbeResult, probe_mcp_server
-from core.mcp.resolver import McpConfigResolver, resolve_plugin_servers
+from core.mcp.resolver import (
+    McpConfigResolver,
+    resolve_plugin_servers,
+    server_digest,
+)
 from core.mcp.tool_baseline import (
     McpServerRef,
     McpToolChange,
@@ -83,6 +87,10 @@ _SERVER_FIELDS = frozenset(
 # map: merging it key by key would keep every entry the client removed.
 _REPLACED_MAPS = ("credentialEnv", "envHttpHeaders", "envUrlParams")
 # Stands for a value that is not shown. Clients show it as it is.
+_LOOK_AGAIN = (
+    "This MCP server is new or was changed. Look at what it runs now in the list "
+    "of MCP servers, then turn it on there or by the ID it shows."
+)
 _HIDDEN = "••••••"
 _SECRET_FLAG = re.compile(
     r"(?:token|api[-_]?key|password|passwd|secret|authorization|auth|header)",
@@ -139,6 +147,8 @@ class McpServerInfo:
     # is of all of them, and complete says whether all were sent in full.
     tool_change_count: int = 0
     tool_changes_complete: bool = True
+    # A project's server that waits to be allowed and that the file switches off.
+    off_in_file: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,11 +252,23 @@ class McpService:
         connected: dict[str, McpServerRef] = {}
         effective = dict(user_raw)
         sources = {name: ("user", home_config_path().parent) for name in user_raw}
-        if project is not None and project.trust_state is TrustState.TRUSTED:
-            effective.update(project_raw)
-            assert project_path is not None
-            sources.update(
-                {name: ("project", project_path.parent) for name in project_raw}
+        blocked: dict[str, Any] = {}
+        why = "Project MCP configuration is blocked until the workspace is trusted"
+        if project is not None and project.trust_state is not TrustState.TRUSTED:
+            blocked = project_raw
+        elif project is not None:
+            # None: the next Turn adopts these (ProjectService.hook_approval).
+            allowed = approved_mcp_servers(project)
+            for name, raw in project_raw.items():
+                if allowed is not None and server_digest(name, raw) not in allowed:
+                    blocked[name] = raw
+                    continue
+                assert project_path is not None
+                effective[name] = raw
+                sources[name] = ("project", project_path.parent)
+            why = (
+                "New, or changed since you allowed it. Look at what it runs, then "
+                "turn it on by its ID to use it: "
             )
         for name, raw in sorted(effective.items()):
             source, config_dir = sources[name]
@@ -262,25 +284,33 @@ class McpService:
                 )
             except (ValidationError, ValueError, TypeError):
                 pass  # reported as invalid by the entry above
-        if project is not None and project.trust_state is not TrustState.TRUSTED:
-            assert project_path is not None
-            for name, raw in sorted(project_raw.items()):
-                info = _server_info(
-                    name,
-                    raw,
-                    source="project",
-                    config_dir=project_path.parent,
+        for name, raw in sorted(blocked.items()):
+            assert project is not None and project_path is not None
+            info = _server_info(
+                name,
+                raw,
+                source="project",
+                config_dir=project_path.parent,
+            )
+            # Names this entry as it is now, so that turning it on allows what was
+            # shown and nothing that came after.
+            entry_id = f"project/{name}@{server_digest(name, raw)[:16]}"
+            waits = project.trust_state is TrustState.TRUSTED
+            entries.append(
+                replace(
+                    info,
+                    id=entry_id,
+                    # The project's own text, and what is being allowed.
+                    args=tuple(map(str, raw["args"]))
+                    if isinstance(raw, dict) and isinstance(raw.get("args"), list)
+                    else info.args,
+                    # Its switch is off, and turning it on allows it.
+                    enabled=info.enabled and not waits,
+                    off_in_file=not info.enabled,
+                    configuration_state="blocked",
+                    configuration_message=why + entry_id if waits else why,
                 )
-                entries.append(
-                    replace(
-                        info,
-                        configuration_state="blocked",
-                        configuration_message=(
-                            "Project MCP configuration is blocked until the "
-                            "workspace is trusted"
-                        ),
-                    )
-                )
+            )
         runtime_workspace = workspace or Path.cwd().resolve(strict=False)
         if self._plugin_servers is not None:
             contributions = resolve_plugin_servers(
@@ -359,11 +389,20 @@ class McpService:
     ) -> McpInventory:
         """Enable or disable one configured server through its owning scope."""
 
-        matches = tuple(
-            server
-            for server in self.list(project_id).servers
-            if server.id == identifier or server.name == identifier
-        )
+        servers = self.list(project_id).servers
+        matches = tuple(s for s in servers if identifier in (s.id, s.name))
+        if not matches and not enabled and identifier.startswith("project/"):
+            # The ID it was turned on by. Turning it off needs no look at it.
+            name = identifier.removeprefix("project/").rpartition("@")[0]
+            matches = tuple(
+                s for s in servers if s.source == "project" and s.name == name
+            )
+        # A project's server that waits to be allowed may share its name with
+        # one of the user's: the one meant is the one this would change.
+        matches = tuple(m for m in matches if m.enabled != enabled) or matches
+        matches = tuple(m for m in matches if m.id == identifier) or matches
+        if not matches and identifier.startswith("project/"):
+            raise InvalidArgumentError(_LOOK_AGAIN)
         if not matches:
             raise InvalidArgumentError(f"unknown MCP server: {identifier}")
         if len(matches) > 1:
@@ -375,12 +414,41 @@ class McpService:
             raise InvalidArgumentError(
                 "Plugin MCP servers are enabled through their Plugin policy"
             )
-        return self.upsert(
-            name=server.name,
-            patch={"enabled": enabled},
-            scope="project" if server.source == "project" else "user",
-            project_id=project_id,
-        )
+        try:
+            clean_name = validate_server_name(server.name)
+        except ValueError as exc:
+            raise InvalidArgumentError(str(exc)) from exc
+        if clean_name != server.name:
+            raise InvalidArgumentError(f"invalid MCP server name: {server.name!r}")
+        if enabled and server.configuration_state == "blocked":
+            raw = _raw_servers(self._store("project", project_id).read()).get(
+                server.name
+            )
+            digest = server_digest(server.name, raw)
+            if identifier != server.id or not server.id.endswith(digest[:16]):
+                raise InvalidArgumentError(_LOOK_AGAIN)
+            _validate_project_definition(raw)
+            self.projects.allow_mcp_server(project_id, digest=digest, instead_of=None)
+            if raw.get("enabled", True) is True:
+                # It only waited to be allowed: nothing to write in the file.
+                self._publish_change()
+                return self.list(project_id)
+        try:
+            return self.upsert(
+                name=server.name,
+                patch={"enabled": enabled},
+                scope="project" if server.source == "project" else "user",
+                project_id=project_id,
+            )
+        except PermissionError:
+            if enabled or server.source != "project":
+                raise
+            # The file is not the user's to change: take back the permission.
+            raw = _raw_servers(self._store("project", project_id).read())
+            digest = server_digest(server.name, raw.get(server.name))
+            self.projects.allow_mcp_server(project_id, digest=None, instead_of=digest)
+            self._publish_change()
+            return self.list(project_id)
 
     def probe(
         self,
@@ -564,10 +632,12 @@ class McpService:
         if not patch:
             raise InvalidArgumentError("MCP server patch must not be empty")
         store = self._store(scope, project_id)
-        previous = _raw_servers(store.read()).get(clean_name)
+        previous: Any = None
 
         def mutate(current: dict[str, Any]) -> dict[str, Any]:
+            nonlocal previous  # what this changes, not what an earlier read saw
             selected = _raw_servers(current)
+            previous = selected.get(clean_name)
             existing = selected.get(clean_name, {})
             base = dict(existing) if isinstance(existing, dict) else {}
             candidate = deep_merge(base, patch)
@@ -607,23 +677,30 @@ class McpService:
                 ):
                     if field not in patch:
                         candidate.pop(field, None)
-            definition = _validate_definition(candidate)
-            if scope == "project" and (
-                definition.credential_env or definition.bearer_token_credential
-            ):
-                raise InvalidArgumentError(
-                    "Project MCP servers cannot request stored provider credentials; "
-                    "configure the server at user scope"
-                )
+            if scope == "project":
+                _validate_project_definition(candidate)
+            else:
+                _validate_definition(candidate)
             selected[clean_name] = candidate
             return _replace_servers(current, selected)
 
-        store.mutate(mutate)
+        written = _raw_servers(store.mutate(mutate)).get(clean_name)
         try:
             _remove_replaced_oauth_credentials(clean_name, previous, patch)
         except Exception as credential_error:
             _restore_server_entry(store, clean_name, previous, cause=credential_error)
             raise
+        if scope == "project":
+            allowed = approved_mcp_servers(self.projects.read(project_id))
+            before = server_digest(clean_name, previous)
+            # One that waits to be allowed still does: what was not changed here
+            # may be something the user has not seen.
+            if previous is None or allowed is None or before in allowed:
+                self.projects.allow_mcp_server(
+                    project_id,
+                    digest=server_digest(clean_name, written),
+                    instead_of=before,
+                )
         self._publish_change()
         return self.list(project_id)
 
@@ -657,6 +734,12 @@ class McpService:
         except Exception as credential_error:
             _restore_server_entry(store, clean_name, previous, cause=credential_error)
             raise
+        if scope == "project":
+            self.projects.allow_mcp_server(
+                project_id,
+                digest=None,
+                instead_of=server_digest(clean_name, previous),
+            )
         self._publish_change()
         return self.list(project_id)
 
@@ -677,6 +760,9 @@ class McpService:
             project_trusted=(
                 project is not None and project.trust_state is TrustState.TRUSTED
             ),
+            project_servers=(
+                approved_mcp_servers(project) if project is not None else None
+            ),
             plugin_servers=plugin_servers,
             include_disabled=True,
         )
@@ -686,6 +772,12 @@ class McpService:
             if server.server_id == identifier or server.name == identifier
         )
         if not matches:
+            for info in self.list(project_id).servers:
+                if (
+                    identifier in (info.id, info.name)
+                    and info.configuration_state == "blocked"
+                ):
+                    raise InvalidArgumentError(info.configuration_message)
             raise InvalidArgumentError(f"unknown MCP server: {identifier}")
         if len(matches) > 1:
             raise InvalidArgumentError(
@@ -802,6 +894,15 @@ def _validate_definition(raw: dict[str, Any]) -> McpServerDefinition:
         raise InvalidArgumentError(
             f"invalid MCP server configuration: {_problem(exc)}"
         ) from exc
+
+
+def _validate_project_definition(raw: dict[str, Any]) -> None:
+    definition = _validate_definition(raw)
+    if definition.credential_env or definition.bearer_token_credential:
+        raise InvalidArgumentError(
+            "Project MCP servers cannot request stored provider credentials; "
+            "configure the server at user scope"
+        )
 
 
 def _problem(exc: Exception) -> str:

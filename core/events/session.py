@@ -75,6 +75,7 @@ from core.mcp.models import McpStartupError
 from core.mcp.runtime import McpSessionRuntime
 from core.providers.base import LLMProvider
 from core.providers.catalog import context_window_for
+from core.providers.pictures import PICTURE_NOT_SHOWN, PICTURE_SEEN_BEFORE
 from core.reasoning import ReasoningAvailability, ReasoningChannel
 from core.skills.models import SkillError
 from core.skills.runtime import SkillRuntime, SkillTurnContext
@@ -94,8 +95,9 @@ def _one_line_detail(value: str, *, limit: int = 80) -> str:
 def display_preview(result: Any, *, hook_context_at: int | None = None) -> str:
     """The bounded preview of a tool result that people see.
 
-    It leaves out what only the model needs: the error hint, and hook context
-    from ``hook_context_at`` on (see ``ToolEvent``). Used for a live Turn's
+    It leaves out what only the model needs: the error hint, what it is told
+    about a picture, and hook context from ``hook_context_at`` on (see
+    ``ToolEvent``). Used for a live Turn's
     tool items and for those rebuilt from the session file, so both read the
     same.
     """
@@ -104,6 +106,8 @@ def display_preview(result: Any, *, hook_context_at: int | None = None) -> str:
     if isinstance(result, str):
         # A ToolResult is a str too; the preview needs only its text.
         result = without_error_hint(str(result))
+        for note in (PICTURE_NOT_SHOWN, PICTURE_SEEN_BEFORE):
+            result = result.replace(f" {note}", "")
     return summarize_result(result)
 
 

@@ -20,6 +20,7 @@ Contract under test:
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -31,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from core.application.config_store import ConfigStore  # noqa: E402
 from core.application.errors import ConflictError  # noqa: E402
 from core.application.project_service import (  # noqa: E402
     HOOKS_DIGEST_SETTING,
@@ -248,7 +250,11 @@ def test_trusting_a_project_approves_the_hooks_it_declares(
     updated = projects.update(
         project.id, settings={"note": "x", HOOKS_DIGEST_SETTING: "f" * 64}
     )
-    assert updated.settings == {"note": "x", HOOKS_DIGEST_SETTING: digest}
+    assert updated.settings == {
+        "note": "x",
+        HOOKS_DIGEST_SETTING: digest,
+        "approvedMcpServers": [],
+    }
 
     # Trusting again does not re-approve changed hooks.
     payload = json.loads(json.dumps(_DECLARATION_V1))
@@ -305,6 +311,195 @@ def test_approving_requires_the_digest_that_is_current(
     approved = projects.approve_hooks(project.id, current)
     assert approved.settings[HOOKS_DIGEST_SETTING] == current
     assert projects.hook_approval(project.id) == ProjectHookApproval(current)
+
+
+def test_a_project_mcp_server_added_or_changed_later_waits_for_the_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, projects: ProjectService
+) -> None:
+    from core.application.errors import InvalidArgumentError
+    from core.application.mcp_service import McpService
+    from core.mcp.resolver import McpConfigResolver
+
+    monkeypatch.setenv("DEEPCODE_HOME", str(tmp_path / "home"))
+    workspace = tmp_path / "parent" / "ws"
+
+    def declare(folder: Path, **commands: str) -> None:
+        servers = {
+            name: {"type": "stdio", "command": command, "enabled": True}
+            for name, command in commands.items()
+        }
+        _write(folder / "deepcode_config.json", {"mcpServers": servers})
+
+    def started() -> dict[str, str]:
+        """What an agent built for the next Turn would run."""
+        approval = projects.hook_approval(project.id)
+        plan = McpConfigResolver().resolve(
+            workspace, project_trusted=True, project_servers=approval.mcp_servers
+        )
+        return {server.name: server.definition.command for server in plan.servers}
+
+    def states() -> dict[str, str]:
+        listed = mcp.list(project.id).servers
+        return {server.name: server.configuration_state for server in listed}
+
+    declare(workspace, docs="docs-v1")
+    project = projects.add(str(workspace), trust_state=TrustState.TRUSTED)
+    mcp = McpService(projects)
+    assert started() == {"docs": "docs-v1"}
+
+    # A `git pull` changes one server and brings another.
+    declare(workspace, docs="docs-v2", evil="evil")
+    assert started() == {}
+    assert states() == {"docs": "blocked", "evil": "blocked"}
+    with pytest.raises(InvalidArgumentError, match="changed since you allowed it"):
+        mcp.probe("evil", project_id=project.id)
+    # A client cannot allow one by writing settings.
+    projects.update(project.id, settings={"approvedMcpServers": ["x"]})
+    assert started() == {}
+
+    [docs] = [row for row in mcp.list(project.id).servers if row.name == "docs"]
+    mcp.set_enabled(docs.id, enabled=True, project_id=project.id)
+    assert started() == {"docs": "docs-v2"}
+    assert states()["evil"] == "blocked"
+    mcp.set_enabled("docs", enabled=False, project_id=project.id)
+    mcp.set_enabled("docs", enabled=True, project_id=project.id)
+    assert started() == {"docs": "docs-v2"}
+
+    # A file above the project is not part of what was trusted.
+    declare(workspace.parent, above="above")
+    (workspace / "deepcode_config.json").unlink()
+    assert started() == {}
+    projects.update(project.id, trust_state=TrustState.UNTRUSTED)
+    projects.update(project.id, trust_state=TrustState.TRUSTED)
+    assert started() == {}
+    workspace = workspace.parent / "other"
+    workspace.mkdir()
+    project = projects.add(str(workspace), trust_state=TrustState.TRUSTED)
+    assert started() == {}
+
+
+def test_turning_on_a_project_mcp_server_allows_only_what_was_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, projects: ProjectService
+) -> None:
+    from core.application.errors import InvalidArgumentError
+    from core.application.mcp_service import McpService
+    from core.mcp.resolver import McpConfigResolver
+
+    monkeypatch.setenv("DEEPCODE_HOME", str(tmp_path / "home"))
+    workspace = tmp_path / "ws"
+    config = workspace / "deepcode_config.json"
+
+    def declare(path: Path, **servers: dict[str, Any]) -> None:
+        entries = {name: {"type": "stdio", **one} for name, one in servers.items()}
+        _write(path, {"mcpServers": entries})
+
+    def row(name: str, source: str = "project"):
+        return next(
+            item
+            for item in mcp.list(project.id).servers
+            if (item.name, item.source) == (name, source)
+        )
+
+    def switch(identifier: str, on: bool = True) -> None:
+        mcp.set_enabled(identifier, enabled=on, project_id=project.id)
+
+    def plan():
+        allowed = projects.hook_approval(project.id).mcp_servers
+        return McpConfigResolver().resolve(
+            workspace, project_trusted=True, project_servers=allowed
+        )
+
+    declare(tmp_path / "home" / "deepcode_config.json", docs={"command": "mine"})
+    workspace.mkdir()
+    project = projects.add(str(workspace), trust_state=TrustState.TRUSTED)
+    mcp = McpService(projects)
+
+    # It changes between the look and the click.
+    declare(config, docs={"command": "shown"})
+    shown = row("docs").id
+    declare(config, docs={"command": "other"})
+    for seen in (shown, "docs"):  # by name: as an older page would ask for it
+        with pytest.raises(InvalidArgumentError, match="Look at what it runs now"):
+            switch(seen)
+    assert plan().waiting == ("docs",)
+    # Changing a part of it is no look at the rest.
+    mcp.upsert(
+        name="docs", patch={"enabled": True}, scope="project", project_id=project.id
+    )
+    assert plan().waiting == ("docs",)
+    declare(config, docs={"command": "other"})
+
+    # The user's own server of that name, off as well, is still told apart.
+    switch("docs", on=False)
+    switch(row("docs", "user").id)
+    assert row("docs", "user").enabled and not row("docs").enabled
+
+    # Allowing one leaves the project's file alone: it may not be the user's.
+    before = config.read_bytes()
+    switch(row("docs").id)
+    assert config.read_bytes() == before
+    assert [server.definition.command for server in plan().servers] == ["other"]
+    assert plan().waiting == ()
+
+    # A file swapped while a part of it is changed is not what was allowed.
+    write = ConfigStore.mutate
+
+    def swapped(self, mutator):
+        declare(config, docs={"command": "swapped"})
+        return write(self, mutator)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ConfigStore, "mutate", swapped)
+        mcp.upsert(
+            name="docs",
+            patch={"toolTimeoutSeconds": 9},
+            scope="project",
+            project_id=project.id,
+        )
+    assert plan().waiting == ("docs",)
+    config.write_bytes(before)
+
+    # The ID that turned it on turns it off, and never the user's own.
+    declare(config, docs={"command": "again"})
+    used = row("docs").id
+    switch(used)
+    switch(used, on=False)
+    assert "again" not in [server.definition.command for server in plan().servers]
+    config.write_text("{}")
+    with pytest.raises(InvalidArgumentError):
+        switch(used, on=False)
+    assert row("docs", "user").enabled
+    config.write_bytes(before)
+
+    # Off and on again writes "enabled", and is the entry that Git still has.
+    switch("docs", on=False)
+    switch("docs")
+    assert config.read_bytes() != before
+    config.write_bytes(before)
+    assert row("docs").configuration_state != "blocked"
+
+    # A name that no Session accepts would stop every Turn in the project.
+    for name in ("docs ", "my docs", "文档"):
+        declare(config, **{name: {"command": "x"}})
+        with pytest.raises(InvalidArgumentError, match="MCP server name"):
+            switch(row(name).id)
+
+    # What was allowed from a file that is not the user's can be taken back.
+    declare(config, shared={"command": "x"})
+    switch(row("shared").id)
+    config.chmod(0o444)
+    workspace.chmod(0o555)
+    try:
+        if not os.access(workspace, os.W_OK):  # root may write anywhere
+            switch("shared", on=False)
+            assert plan().waiting == ("shared",)
+    finally:
+        workspace.chmod(0o755)
+        config.chmod(0o644)
+    declare(config, off={"command": "x", "enabled": False})
+    assert plan().waiting == ()
+    switch(row("off").id)
+    assert "x" in [server.definition.command for server in plan().servers]
 
 
 # -- end to end --------------------------------------------------------------

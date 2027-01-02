@@ -52,7 +52,7 @@ from typing import Any
 
 from core.agent_runtime.tools.base import Tool, tool_parameters
 from core.harness.tools.diagnostics import format_diagnostics, run_diagnostics
-from core.harness.tools.files import _resolve, _settings_refusal, _within
+from core.harness.tools.files import _resolve, _change_refusal, _within
 from core.harness.tools.replace import ReplaceError, replace
 
 _BEGIN = "*** Begin Patch"
@@ -305,7 +305,7 @@ class ApplyPatchTool(Tool):
                 return (
                     f"Error: refusing to touch a path outside the workspace: {op.path}."
                 )
-            if refusal := _settings_refusal(target, op.path):
+            if refusal := _change_refusal(target, op.path):
                 return refusal
 
             if op.kind == "add":
@@ -353,7 +353,7 @@ class ApplyPatchTool(Tool):
                         f"Error: refusing to move {op.path} outside the "
                         f"workspace: {op.move_to}."
                     )
-                if refusal := _settings_refusal(dest, op.move_to):
+                if refusal := _change_refusal(dest, op.move_to):
                     return refusal
                 # Set before the destination, so a move onto itself keeps it.
                 planned[target] = None

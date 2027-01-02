@@ -90,7 +90,7 @@ export function PluginPreviewPage({
             <p className={styles.errorBanner}>
               {t(
                 "plugins.preview.nothingUsable",
-                "DeepCode cannot use anything in this plugin. It uses Skills and MCP servers.",
+                "DeepCode cannot use anything in this plugin. It uses Skills, commands and MCP servers.",
               )}
             </p>
           )}
@@ -242,6 +242,9 @@ export function Monogram({ name }: { name: string }) {
 
 const FIRST_SKILLS = 8;
 
+/** A plugin's command: only its name has a colon. */
+const isCommand = ({ name }: { name: string }) => name.includes(":");
+
 /** What a plugin adds, what that starts, and what DeepCode does not use. */
 function PluginContents({
   plugin,
@@ -296,12 +299,17 @@ function PluginContents({
       {plugin.skills.length ? (
         <section className={styles.rows}>
           <h2>
-            {t("plugins.component.skills", "Skills")} {plugin.skills.length}
+            {plugin.skills.every(isCommand)
+              ? t("plugins.component.commands", "Commands")
+              : plugin.skills.some(isCommand)
+                ? t("plugins.skillsAndCommands", "Skills and commands")
+                : t("plugins.component.skills", "Skills")}{" "}
+            {plugin.skills.length}
           </h2>
           {skills.map((skill) => (
             <article className={styles.row} key={skill.name}>
               <div>
-                <h3>{skill.name}</h3>
+                <h3>{isCommand(skill) ? `/${skill.name}` : skill.name}</h3>
                 <p title={skill.description}>{skill.description}</p>
               </div>
               {before && !before.skills.some((old) => old.name === skill.name)
@@ -314,7 +322,7 @@ function PluginContents({
                   aria-label={t("plugins.skill.useFor", "Use {{name}} in a chat", {
                     name: skill.name,
                   })}
-                  onClick={() => onTry(`$${skill.name} `)}
+                  onClick={() => onTry(`${isCommand(skill) ? "/" : "$"}${skill.name} `)}
                 >
                   {t("plugins.skill.use", "Use")}
                 </button>

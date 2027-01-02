@@ -3,11 +3,11 @@
 Claude-Code-style agents can look things up without first guessing a URL.
 When a DeepSeek credential is configured the tool asks the DeepSeek Search
 API first (structured JSON results); otherwise, or when that call fails, it
-asks a public HTML search page and returns titles, links, and snippets. The
-HTML engines reuse :class:`core.network.safe_http.SafeHttpClient`, so the same
+asks Exa's public MCP server, which needs no key, and then a public HTML search
+page. It returns titles, links, and snippets. The HTML engines reuse :class:`core.network.safe_http.SafeHttpClient`, so the same
 SSRF, redirect, size, and content-type protections as ``web_fetch`` apply.
 
-Engines are tried in order: DeepSeek Search (only when a key resolves),
+Engines are tried in order: DeepSeek Search (only when a key resolves), Exa,
 DuckDuckGo's HTML endpoint, then Bing's. A network that reaches one but not
 the other still searches (DuckDuckGo's endpoint is unreachable from some
 networks where Bing answers). Setting ``DEEPCODE_WEB_SEARCH_URL`` to a
@@ -38,17 +38,20 @@ from core.network.safe_http import (
     SafeHttpResponse,
     SafeHttpPolicy,
     read_limited_body,
+    user_proxy,
 )
 
 _DUCKDUCKGO = "https://html.duckduckgo.com/html/"
 _BING = "https://www.bing.com/search"
 _DEEPSEEK_SEARCH = "https://api.deepseek.com/v1/tools/search"
+_EXA_SEARCH = "https://mcp.exa.ai/mcp"
 _DEEPSEEK_QUERY_CHARS = 128
 _DEEPSEEK_TIMEOUT_SECONDS = 15.0
 _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 )
+_EXA_RESULT = re.compile(r"Title: (?P<title>.*)\nURL: (?P<url>\S+)(?P<rest>[\s\S]*)")
 _MAX_RESULTS = 10
 _MAX_QUERY_CHARS = 400
 _SNIPPET_CHARS = 320
@@ -72,9 +75,9 @@ class _JsonPoster(Protocol):
 
 
 class _AiohttpJsonPoster:
-    """POST JSON to the fixed, trusted search-API endpoint.
+    """POST JSON to the fixed, trusted search-API endpoints.
 
-    ``SafeHttpClient`` is deliberately GET-only, so the API engine carries its
+    ``SafeHttpClient`` is deliberately GET-only, so the API engines carry their
     own tiny transport. The URL is a module constant (never user input),
     redirects are not followed, and every failure is reported without request
     headers so the bearer key cannot leak into tool output.
@@ -94,7 +97,11 @@ class _AiohttpJsonPoster:
                 trust_env=False,
             ) as session:
                 async with session.post(
-                    url, json=body, headers=headers, allow_redirects=False
+                    url,
+                    json=body,
+                    headers=headers,
+                    allow_redirects=False,
+                    proxy=await asyncio.to_thread(user_proxy, url),
                 ) as response:
                     if not 200 <= response.status < 300:
                         raise SafeHttpError(
@@ -103,7 +110,10 @@ class _AiohttpJsonPoster:
                     body_bytes = await read_limited_body(
                         response, SafeHttpPolicy().max_response_bytes
                     )
-                    data = json.loads(body_bytes)
+                    text = body_bytes.decode("utf-8")
+                    if text.startswith("event:"):  # an MCP server's one event
+                        text = text.partition("\ndata:")[2]
+                    data = json.loads(text)
         except SafeHttpError:
             raise
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as exc:
@@ -356,6 +366,28 @@ async def _duckduckgo(
     return _clean(parser.results, limit)
 
 
+def _on_topic(rows: list[dict[str, str]], query: str) -> list[dict[str, str]]:
+    """No rows, when not one is about the query.
+
+    Bing answers a visitor it takes for a bot with pages about something else.
+    A row is about the query with more than a third of its words or, as Chinese
+    has no spaces to tell words by, with two of its pairs of characters.
+    """
+    lowered = query.lower()
+    words = set(re.findall(r"[a-z0-9]{3,}", lowered))
+    pairs = set(re.findall(r"(?=([\u4e00-\u9fff]{2}))", lowered))
+    if pairs:  # the year alone does not make a page about the query
+        words = {word for word in words if not word.isdigit()}
+
+    def matches(row: dict[str, str]) -> bool:
+        text = " ".join(row.values()).lower()
+        return sum(word in text for word in words) * 3 > len(words) or (
+            bool(pairs) and sum(pair in text for pair in pairs) >= min(2, len(pairs))
+        )
+
+    return rows if not (words or pairs) or any(map(matches, rows)) else []
+
+
 async def _bing(client: _HttpClient, query: str, limit: int) -> list[dict[str, str]]:
     response = await client.get(
         _BING,
@@ -366,7 +398,43 @@ async def _bing(client: _HttpClient, query: str, limit: int) -> list[dict[str, s
     parser = _BingParser()
     parser.feed(response.text())
     parser.close()
-    return _clean(parser.results, limit)
+    return _on_topic(_clean(parser.results, limit), query)
+
+
+async def _exa_search(
+    poster: _JsonPoster, query: str, limit: int
+) -> list[dict[str, str]]:
+    """Ask Exa's public MCP server; it needs no key but limits how often."""
+
+    response = await poster.post_json(
+        _EXA_SEARCH,
+        headers={"Accept": "application/json, text/event-stream"},
+        body={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "web_search_exa",
+                "arguments": {"query": query, "numResults": limit},
+            },
+        },
+    )
+    result = response.get("result")
+    if not isinstance(result, dict) or result.get("isError"):
+        raise SafeHttpError("search refused, most likely by its free rate limit")
+    text = "\n".join(
+        str(part.get("text") or "") for part in result.get("content") or ()
+    )
+    rows = [
+        {
+            "title": match["title"],
+            "url": match["url"],
+            "snippet": " ".join(match["rest"].partition("Highlights:")[2].split()),
+        }
+        for match in map(_EXA_RESULT.match, text.split("\n\n---\n\n"))
+        if match
+    ]
+    return _clean(rows, limit)
 
 
 async def _deepseek_search(
@@ -445,7 +513,7 @@ class WebSearchTool(Tool):
         self._client = client
         self._search_api = search_api
         # ``None`` resolves the configured DeepSeek key lazily at call time;
-        # ``""`` disables the API engine explicitly (tests, air-gapped hosts).
+        # ``""`` disables the API engines explicitly (tests, air-gapped hosts).
         self._api_key = api_key
 
     @property
@@ -487,8 +555,8 @@ class WebSearchTool(Tool):
                 if self._api_key is not None
                 else await asyncio.to_thread(resolve_search_api_key)
             )
+            poster = self._search_api or _AiohttpJsonPoster()
             if api_key:
-                poster = self._search_api or _AiohttpJsonPoster()
                 engines.append(
                     (
                         "DeepSeek",
@@ -497,6 +565,8 @@ class WebSearchTool(Tool):
                         ),
                     )
                 )
+            if self._api_key != "":
+                engines.append(("Exa", lambda: _exa_search(poster, query, limit)))
             engines.append(("DuckDuckGo", lambda: _duckduckgo(client, query, limit)))
             engines.append(("Bing", lambda: _bing(client, query, limit)))
         errors: list[str] = []

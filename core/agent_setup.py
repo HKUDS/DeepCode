@@ -672,9 +672,14 @@ def build_agent_session(
         else McpConfigResolver().resolve(
             workspace,
             project_trusted=project_trusted,
+            project_servers=(
+                project_hook_approval.mcp_servers if project_hook_approval else None
+            ),
             plugin_servers=plugin_mcp_servers,
         )
     )
+    for diagnostic in mcp_plan.diagnostics:
+        logger.warning("MCP config: {}", diagnostic)
 
     def _mcp_credential(connection_id: str) -> str | None:
         try:

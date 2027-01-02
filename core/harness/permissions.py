@@ -45,10 +45,13 @@ import fnmatch
 import os
 import re
 import shlex
+import sys
+import time
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -88,6 +91,7 @@ class PermissionMode(str, Enum):
 # A credential directory is listed by itself too, since a search given the
 # directory reads everything in it.
 SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
+    "/.vol/*",  # macOS: a file by its number, which hides its name
     "*/.ssh",
     "*/.ssh/*",
     "*/.aws",
@@ -105,7 +109,12 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     "*/.pypirc",
     "*/.git-credentials",
     "*/.deepcode/credentials*",
+    "*/.deepcode/auth",  # MCP sign-ins and keys
+    "*/.deepcode/auth/*",
+    "*.sqlite3.service",  # the local service's access token
+    "*.sqlite3.service/*",
     "*/deepcode_config.json",
+    "*/deepcode_config.json.bak*",
     "*/secrets.json",
     "*/.env",
     "*/.env.*",
@@ -230,58 +239,94 @@ def _strip_file_scheme(raw: str) -> str:
     return path or raw
 
 
-def _normalize_path(raw: str, cwd: str | None) -> str:
-    try:
-        base = Path(cwd) if cwd else Path.cwd()
-        p = Path(os.path.expanduser(_strip_file_scheme(raw)))
-        resolved = p if p.is_absolute() else (base / p)
-        return os.path.normpath(str(resolved))
-    except (OSError, ValueError):
-        return raw
+# What macOS lets stand before a path without changing the file it names: the
+# data volume's own place, and prefixes about following links.
+_MAC_PREFIXES = re.compile(
+    r"^(?:/(?=/)|(?:/System/Volumes/Data|/\.nofollow|/\.resolve/\d+)(?=/))+",
+    re.IGNORECASE,
+)
 
 
-def _path_rule_forms(raw: str, cwd: str | None) -> set[str]:
-    """Lexical and symlink-resolved absolute spellings for a path rule probe."""
+def _plain_path(path: str) -> str:
+    """The absolute ``path`` in one spelling, so that two can be compared."""
+    if sys.platform != "darwin":
+        return path
+    return unicodedata.normalize("NFC", _MAC_PREFIXES.sub("", path))
+
+
+def _any_case(path: str) -> str:
+    """``path`` as Unicode compares it where case does not count."""
+    decomposed = unicodedata.normalize("NFD", path)
+    return unicodedata.normalize("NFC", decomposed.casefold())
+
+
+def _opened_paths(raw: str, cwd: str | None) -> tuple[set[str], set[str]]:
+    """Every absolute path a tool may open for ``raw``: as written, and real.
+
+    Tools differ in what one spelling means. Some take ``..`` out before they
+    follow a link and some after; some read a ``file:`` URL and some take it for
+    a path through a folder of that name. A project can hold both the link and
+    the folder, so a protected place counts as reached when any reading does.
+    """
     try:
-        expanded = os.path.expanduser(_strip_file_scheme(raw))
         base = cwd or os.getcwd()
-        joined = expanded if os.path.isabs(expanded) else os.path.join(base, expanded)
-        forms = {os.path.abspath(joined), os.path.realpath(joined)}
-        return forms
+        readings = {_strip_file_scheme(raw)}
+        if os.path.lexists(os.path.join(base, raw.partition("/")[0])):
+            readings.add(raw)
+        written: set[str] = set()
+        real: set[str] = set()
+        for reading in readings:
+            joined = os.path.join(base, os.path.expanduser(reading))
+            tidy = os.path.abspath(joined)
+            written.add(_plain_path(tidy))
+            real |= {_plain_path(os.path.realpath(path)) for path in {tidy, joined}}
+        return written, real
     except (OSError, ValueError):
-        return {raw}
+        return {raw}, {raw}
 
 
-def _path_rule_matches(pattern: str, raw: str, cwd: str | None) -> bool:
-    """Compare relative rules below cwd, without matching cwd's own name."""
+def _path_rule_matches(
+    pattern: str, raw: str, cwd: str | None, *, any_case: bool = False
+) -> bool:
+    """Compare relative rules below cwd, without matching cwd's own name.
+
+    ``any_case`` is for a rule that forbids or asks: on macOS ``Private`` opens
+    ``private`` too.
+    """
+    # As written first: without case, "?" need not fit a letter, nor "[A-Z]".
+    keys = (str, _any_case) if any_case and sys.platform == "darwin" else (str,)
     try:
         expanded = os.path.expanduser(_strip_file_scheme(pattern))
-        paths = _path_rule_forms(raw, cwd)
+        written, real = _opened_paths(raw, cwd)
         if os.path.isabs(expanded):
+            rules = set().union(*_opened_paths(pattern, cwd))
             return any(
-                fnmatch.fnmatch(path, rule)
-                for path in paths
-                for rule in _path_rule_forms(pattern, cwd)
+                fnmatch.fnmatch(key(path), key(rule))
+                for key in keys
+                for path in written | real
+                for rule in rules
             )
-        base = os.path.abspath(cwd or os.getcwd())
-        real_base = os.path.realpath(base)
-        raw_path = os.path.expanduser(_strip_file_scheme(raw))
-        absolute = os.path.abspath(
-            raw_path if os.path.isabs(raw_path) else os.path.join(base, raw_path)
-        )
-        relative_paths = {
-            os.path.relpath(absolute, base),
-            os.path.relpath(os.path.realpath(absolute), real_base),
-        }
-        rules = {
-            os.path.normpath(expanded),
-            os.path.relpath(os.path.realpath(os.path.join(base, expanded)), real_base),
-        }
-        # A lexical spelling and a resolved alias may each match a relative
-        # rule. Neither includes an unrelated directory in the cwd prefix.
-        return any(
-            fnmatch.fnmatch(path, rule) for path in relative_paths for rule in rules
-        )
+        expanded = _plain_path(expanded)
+        base = _plain_path(os.path.abspath(cwd or os.getcwd()))
+        real_base = _plain_path(os.path.realpath(base))
+        real_rule = _plain_path(os.path.realpath(os.path.join(base, expanded)))
+        for key in keys:
+            relative_paths = {
+                os.path.relpath(key(path), key(start))
+                for paths, start in ((written, base), (real, real_base))
+                for path in paths
+            }
+            rules = {
+                key(os.path.normpath(expanded)),
+                os.path.relpath(key(real_rule), key(real_base)),
+            }
+            # A lexical spelling and a resolved alias may each match a relative
+            # rule. Neither includes an unrelated directory in the cwd prefix.
+            if any(
+                fnmatch.fnmatch(path, rule) for path in relative_paths for rule in rules
+            ):
+                return True
+        return False
     except (OSError, ValueError):
         return fnmatch.fnmatch(raw, pattern)
 
@@ -290,8 +335,9 @@ def is_sensitive_path(raw: str, cwd: str | None = None) -> bool:
     """Whether ``raw`` names a protected credential location.
 
     The path is checked as written and with symlinks resolved, so a link in
-    the workspace cannot reach ``~/.ssh/id_rsa``, and without regard to case,
-    since the default macOS and Windows filesystems ignore it.
+    the workspace cannot reach ``~/.ssh/id_rsa`` (see :func:`_opened_paths`),
+    and without regard to case, since the default macOS and Windows
+    filesystems ignore it.
 
     Windows also drops trailing dots and spaces from path components at open
     time while ``os.path.normpath`` keeps them (the literal name ``.env.``
@@ -299,21 +345,41 @@ def is_sensitive_path(raw: str, cwd: str | None = None) -> bool:
     checked too. The strip is only a match probe — the reported path stays
     as written.
     """
-    normalized = _normalize_path(raw, cwd)
-    try:
-        candidates = {normalized, os.path.realpath(normalized)}
-    except (OSError, ValueError):
-        candidates = {normalized}
-    return any(_names_sensitive_path(candidate) for candidate in candidates)
+    written, real = _opened_paths(raw, cwd)
+    if any(_names_sensitive_path(path) for path in written | real):
+        return True
+    # A store may itself be a link, as dotfile managers make them, and a link in
+    # the workspace that leads to it names neither. Looked up every 2 seconds.
+    stores = _store_targets(int(time.monotonic() // 2), str(Path.home()))
+    return any(_store_key(path).startswith(stores) for path in real)
+
+
+def _store_key(path: str) -> str:
+    return _any_case(path.replace(os.sep, "/")) + "/"
+
+
+@lru_cache(maxsize=4)
+def _store_targets(_moment: int, _home: str) -> tuple[str, ...]:
+    """Where the credential stores of this machine really are."""
+    return tuple(
+        _store_key(_plain_path(os.path.realpath(store)))
+        for store in sensitive_locations()
+    )
 
 
 def _names_sensitive_path(path: str) -> bool:
     """Whether the absolute ``path``, as given, matches a protected pattern.
 
     Case is ignored, and a variant with trailing dots and spaces stripped from
-    each component is tried too (see :func:`is_sensitive_path`).
+    each component is tried too (see :func:`is_sensitive_path`). DeepCode's own
+    folder is known by any name: ``$DEEPCODE_HOME`` may give it another.
     """
-    probe = path.replace(os.sep, "/").casefold()
+    from core.config import deepcode_home  # lazy: core.config is heavy
+
+    probe = _any_case(path.replace(os.sep, "/"))
+    own = _any_case(_plain_path(str(deepcode_home())).replace(os.sep, "/")) + "/"
+    if probe.startswith(own):
+        probe = "/.deepcode/" + probe.removeprefix(own)
     # Keep "." and ".." components intact (rstrip would blank them).
     for variant in {probe, "/".join(p.rstrip(" .") or p for p in probe.split("/"))}:
         name = variant.rsplit("/", 1)[-1]
@@ -342,12 +408,8 @@ def is_hook_config_path(raw: str, cwd: str | None = None) -> bool:
     :func:`is_sensitive_path` (Windows drops those at open time, so
     ``.claude/settings.json.`` still names the real file).
     """
-    normalized = _normalize_path(raw, cwd)
-    try:
-        candidates = {normalized, os.path.realpath(normalized)}
-    except (OSError, ValueError):
-        candidates = {normalized}
-    for candidate in candidates:
+    written, real = _opened_paths(raw, cwd)
+    for candidate in written | real:
         probe = candidate.replace(os.sep, "/").casefold()
         probes = {probe, "/".join(p.rstrip(" .") or p for p in probe.split("/"))}
         if any(p.endswith(_HOOK_CONFIG_SUFFIXES) for p in probes):
@@ -464,6 +526,10 @@ def sensitive_locations() -> tuple[str, ...]:
         *(str(home / name) for name in _SENSITIVE_HOME_PATHS),
         str(deepcode / "credentials.json"),
         str(deepcode / "deepcode_config.json"),
+        *map(str, deepcode.glob("credentials.json.bak*")),
+        *map(str, deepcode.glob("deepcode_config.json.bak*")),
+        str(deepcode / "auth"),
+        str(deepcode / "state" / "deepcode.sqlite3.service"),
     )
 
 
@@ -1336,8 +1402,16 @@ class PermissionEngine:
                     continue
                 if is_path:
                     matches = any(
-                        _path_rule_matches(rule.pattern, path, self.cwd)
+                        _path_rule_matches(
+                            rule.pattern,
+                            path,
+                            self.cwd,
+                            any_case=rule.action is not PermissionDecision.ALLOW,
+                        )
                         for path in forms
+                        # Which file it opens is open: no rule allows that.
+                        if rule.action is not PermissionDecision.ALLOW
+                        or len(_opened_paths(path, self.cwd)[1]) == 1
                     )
                 else:
                     matches = any(fnmatch.fnmatch(form, rule.pattern) for form in forms)

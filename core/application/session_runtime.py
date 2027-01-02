@@ -61,6 +61,12 @@ logger = logging.getLogger(__name__)
 
 # How often a Turn re-checks a Session that `/compact` is still rewriting.
 _COMPACTION_POLL_SECONDS = 0.05
+_MODEL_CHANGE_NOTE = (
+    "[Note from DeepCode, not from the user] The user chose another model. Up to "
+    "here {previous} answered, from here on you do: {model}. What the answers above "
+    "say they can or cannot do, such as seeing pictures, does not hold for you. If "
+    "the user asks for that again, try it with your tools."
+)
 
 
 class ApprovalRouter:
@@ -253,6 +259,13 @@ class SessionRuntimeRegistry:
         runtime.history.current = history_recorder
         runtime.active = True
         self._runtimes[session_id] = runtime
+        # For a Turn, not for `/compact`, and only now that no other process can
+        # be writing to the Session.
+        if history_recorder is not None:
+            try:
+                self._note_model_change(runtime)
+            except Exception:  # noqa: BLE001 - the Turn can do without the note
+                logger.exception("could not note the new model for %s", session_id)
         await self._evict_idle()
         return runtime.agent
 
@@ -820,6 +833,48 @@ class SessionRuntimeRegistry:
                     raise
 
         return write
+
+    def _note_model_change(self, runtime: LiveSessionRuntime) -> None:
+        """Tell a new model that the answers so far are another model's.
+
+        It takes them for its own otherwise, and after one that takes no
+        pictures it says that it cannot see any either.
+        """
+
+        model, previous = runtime.model, None
+        canonical = self.store.get_session(runtime.session_id)
+        if canonical is None:
+            return
+        for message in reversed(canonical.messages):
+            metadata = message.metadata or {}
+            if metadata.get("source") == TurnInputSource.MODEL_CHANGE.value:
+                previous = metadata.get("model")
+                break
+            # What Paper2Code reports names no model.
+            if message.role == "assistant" and metadata.get("executionProfile"):
+                previous = metadata["executionProfile"].get("modelId")
+                break
+        if not model or not previous or previous == model:
+            return
+        # Whoever runs the endpoint chose these names: one short line, no more.
+        named = {
+            key: " ".join(str(name).split())[:200]
+            for key, name in (("previous", previous), ("model", model))
+        }
+        self.store.append_message(
+            runtime.session_id,
+            "user",
+            _MODEL_CHANGE_NOTE.format(**named),
+            metadata={
+                "schemaVersion": 3,
+                "delivery": "between_turns",
+                "source": TurnInputSource.MODEL_CHANGE.value,
+                "model": model,
+            },
+        )
+        canonical = self.store.get_session(runtime.session_id)
+        if canonical is not None:
+            self._catch_up(runtime, canonical)
 
     def _context_note_sink(self, session_id: str, inputs: TurnInputMailbox):
         """The runner's mid-turn persistence callback for one live Session."""

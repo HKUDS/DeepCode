@@ -63,6 +63,21 @@ def test_unreadable_directory_completes_to_nothing(tmp_path) -> None:
         locked.chmod(0o700)
 
 
+def test_commands_complete_after_a_slash_and_skills_after_a_dollar(tmp_path) -> None:
+    completer = TuiCompleter(str(tmp_path))
+    records = [
+        SimpleNamespace(name=name, status="active", description="")
+        for name in ("note", "notes:ship")
+    ]
+    completer.set_skill_provider(lambda: records)
+
+    def offered(text):
+        return [c.text for c in completer.get_completions(Document(text), None)]
+
+    assert offered("/note") == ["notes:ship"]
+    assert offered("$note") == ["note"]
+
+
 def test_a_failing_completion_source_yields_nothing(tmp_path) -> None:
     completer = TuiCompleter(str(tmp_path))
     completer.set_skill_provider(lambda: (_ for _ in ()).throw(RuntimeError("x")))

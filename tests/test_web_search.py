@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -163,6 +165,79 @@ async def test_web_search_falls_back_when_the_search_api_fails(monkeypatch):
     out = await tool.execute(query="example")
     assert "1. First result" in out
     assert poster.calls and client.calls
+
+
+_EXA_TEXT = """Title: Free threading
+URL: https://docs.example.org/free-threading
+Published: 2026-12-31T00:00:00.000Z
+Author: N/A
+Highlights:
+# How to
+Run threads
+in parallel.
+
+---
+
+Title: Second page
+URL: https://example.net/two
+Published: N/A
+Author: N/A
+Highlights:
+More.
+"""
+
+
+@pytest.mark.asyncio
+async def test_web_search_uses_the_keyless_api_without_a_key(monkeypatch):
+    monkeypatch.delenv("DEEPCODE_WEB_SEARCH_URL", raising=False)
+    monkeypatch.setenv("DEEPCODE_WEB_SEARCH_API_KEY", "")
+    result = {"content": [{"type": "text", "text": _EXA_TEXT}]}
+    poster = _FakePoster({"jsonrpc": "2.0", "id": 1, "result": result})
+    client = _FakeClient(_SEARCH_HTML)
+    tool = WebSearchTool(client=client, search_api=poster)
+
+    out = await tool.execute(query="free threading", max_results=2)
+
+    assert "1. Free threading\n   https://docs.example.org/free-threading" in out
+    assert "   # How to Run threads in parallel.\n2. " in out
+    assert "2. Second page\n   https://example.net/two" in out
+    assert client.calls == []
+    assert "Authorization" not in poster.calls[0]["headers"]
+
+    # Past its free rate limit it answers with a notice, not with results.
+    result["isError"] = True
+    assert "1. First result" in await tool.execute(query="example")
+
+
+@pytest.mark.asyncio
+async def test_json_poster_reads_an_mcp_event():
+    async def reply(_request: web.Request) -> web.Response:
+        return web.Response(text='event: message\ndata: {"result": {"n": 1}}\n\n')
+
+    app = web.Application()
+    app.router.add_post("/", reply)
+    async with TestServer(app) as server:
+        poster = web_search_module._AiohttpJsonPoster()  # noqa: SLF001
+        answer = await poster.post_json(str(server.make_url("/")), headers={}, body={})
+    assert answer == {"result": {"n": 1}}
+
+
+@pytest.mark.parametrize(
+    ("query", "title", "kept"),
+    [
+        ("Rust async trait 教程", "Orangutan tool use, a trait", False),
+        ("python 3.14 free threading", "Google Translate, free of charge", False),
+        ("python 3.14 free threading", "Python support for free threading", True),
+        ("今天北京天气", "北京天气预报", True),
+        ("今天北京天气", "Lost in Iceland", False),
+        ("2026年高考时间安排", "2026 - Wikipedia", False),
+        ("量子计算最近有什么进展", "量子计算研究进展", True),
+        ("Привет", "Hello", True),  # no words it can compare: keep the row
+    ],
+)
+def test_an_unrelated_bing_page_is_dropped(query, title, kept):
+    row = {"title": title, "url": "https://example.com/", "snippet": ""}
+    assert web_search_module._on_topic([row], query) == [row] * kept  # noqa: SLF001
 
 
 @pytest.mark.asyncio

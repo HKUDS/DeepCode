@@ -27,7 +27,8 @@ so it does not start while the Session's access is **Read only**.
 **Study the code it cites** also needs two MCP servers that DeepCode does not
 bring, `fetch` and `filesystem`, for a file or a link. If they are missing,
 **Start** shows the entries to add under `tools.mcpServers` in
-`~/.deepcode/deepcode_config.json`.
+`~/.deepcode/deepcode_config.json`. Entries there in a project's file are ignored:
+a run starts these programs without asking.
 
 The CLI command `deepcode test` that ran an old Paper2Code script has been
 removed. The workflow's runtime design is in

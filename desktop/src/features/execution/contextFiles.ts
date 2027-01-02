@@ -21,9 +21,9 @@ export function isUpload(path: string): boolean {
   return UPLOAD.test(lastPart(path));
 }
 
-/** A picture the model cannot see: it gets the path, and read refuses it. */
-export function isPicture(path: string): boolean {
-  return /\.(png|jpe?g|gif|webp|avif|bmp|ico|tiff?|hei[cf])$/i.test(path);
+/** A picture the model cannot see: read shows it only PNG, JPEG, GIF and WebP. */
+export function isUnseenPicture(path: string): boolean {
+  return /\.(avif|bmp|ico|tiff?|hei[cf])$/i.test(path);
 }
 
 /** The clipboard calls every picture "image.png"; the time tells them apart. */

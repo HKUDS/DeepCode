@@ -410,7 +410,9 @@ class GrepTool(Tool):
             for name in filenames:
                 if include and not Path(name).match(include):
                     continue
-                yield Path(dirpath) / name
+                file = Path(dirpath) / name
+                if file.is_file():  # no pipe, which would never end
+                    yield file
 
     # -- rendering -------------------------------------------------------------
 

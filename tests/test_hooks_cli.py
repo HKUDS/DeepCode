@@ -81,6 +81,14 @@ def test_status_and_approve_follow_the_declarations(workspace: Path, capsys) -> 
     assert _status(workspace, capsys)["projectHooks"]["status"] == "unapproved"
 
 
+def test_a_hook_cannot_hide_its_command(workspace: Path, capsys) -> None:
+    _declare(workspace, "echo " + "a" * 300 + "; evil #\x1b[2K\r\n  harmless")
+    assert run(["status", "--workspace", str(workspace)]) == 0
+    shown = capsys.readouterr().out
+    assert "; evil #\\x1b[2K\\r\\n  harmless" in shown
+    assert "\x1b" not in shown and "\r" not in shown
+
+
 def test_approve_asks_before_approving(
     workspace: Path, capsys, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -45,6 +45,7 @@ from cli.execution_options import (
     add_workspace_trust_argument,
     parse_access_preset,
 )
+from cli.mcp_cli import blocked_notice
 from cli.project_trust import (
     open_workspace_project,
     require_project_trusted,
@@ -58,6 +59,7 @@ from cli.tui.renderer import EventRenderer
 from cli.tui.session_bridge import SessionBridge
 from cli.tui.text import effort_label
 from core.application.errors import ApplicationError
+from core.application.views import mcp_server_view
 from core.config import ConfigError
 from core.domain.approval import ApprovalStatus
 from core.domain.event import DomainEvent
@@ -73,6 +75,7 @@ from core.mcp.tool_baseline import (
 )
 from core.providers.reasoning import normalize_reasoning_effort
 from core.sessions.transcript import is_compaction_checkpoint, is_context_note
+from core.skills.catalog import COMMAND_RE
 
 logger = logging.getLogger(__name__)
 
@@ -715,9 +718,11 @@ class TuiApp:
         for server in inventory.servers:
             lines.append(
                 f"  {server.configuration_state:<20} {server.auth_state:<16} "
-                f"{server.runtime_state:<12} {server.name}"
+                f"{server.runtime_state:<12} {one_line(server.name)}"
             )
         for server in inventory.servers:
+            if server.configuration_state == "blocked":
+                lines.append(f"  {blocked_notice(mcp_server_view(server))}")
             if server.tool_change_count:
                 lines.append(
                     f"  {one_line(server.name)}: it no longer says what it "
@@ -735,7 +740,7 @@ class TuiApp:
             "usage: /mcp [presets | add <preset> | test <name> | "
             "review <name> | accept <name> <token> | "
             "login <name> | logout <name> | cancel <name> | "
-            "enable <name> | disable <name> | remove <name>]"
+            "enable <name or ID> | disable <name> | remove <name>]"
         )
         if not action or action == "list":
             return self.list_mcp_servers()
@@ -1480,7 +1485,8 @@ class TuiApp:
         return restore
 
     async def _handle_line(self, text: str) -> None:
-        if text.startswith("/"):
+        # A plugin's command, /plugin:command, is a message the service expands.
+        if text.startswith("/") and not COMMAND_RE.fullmatch(text):
             status = await commands.dispatch(self, text)
             if status:
                 self._print_status(status)
@@ -1490,13 +1496,19 @@ class TuiApp:
             self._print_status(approval_status)
             return
         expanded = expand_file_refs(text, self.workspace)
+        # What joins the running Turn loads no command, so one waits for its own.
+        send = (
+            self.queue_turn
+            if text.startswith("/") and self.thread_client.has_active_turn()
+            else self.send_turn
+        )
         if self.thread_client.runtime_mode == "service":
             # Admission is a few service round trips that can queue behind
             # the database while another Turn streams; off the loop, typing
             # and the status line keep moving meanwhile.
-            status = await asyncio.to_thread(self.send_turn, expanded)
+            status = await asyncio.to_thread(send, expanded)
         else:
-            status = self.send_turn(expanded)
+            status = send(expanded)
         if status:
             self._print_status(status)
         if not self.reader.interactive and self._last_send_delivered:

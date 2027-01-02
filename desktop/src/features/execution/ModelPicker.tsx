@@ -372,6 +372,9 @@ export function ModelPicker({
                     {model.reasoning
                       ? t("composer.model.thinkingTag", " · Thinking")
                       : ""}
+                    {model.inputModalities?.some((kind) => kind === "image")
+                      ? t("composer.model.picturesTag", " · Images")
+                      : ""}
                     {selected ? <Check size={12} /> : null}
                   </small>
                 </button>

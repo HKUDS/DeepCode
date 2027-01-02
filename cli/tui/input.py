@@ -104,6 +104,17 @@ class TuiCompleter(Completer):
             for name in REGISTRY:
                 if name.startswith(prefix):
                     yield Completion(name, start_position=-len(prefix))
+            for record in self._skill_provider() if self._skill_provider else ():
+                if (
+                    ":" in record.name
+                    and record.status == "active"
+                    and record.name.startswith(prefix)
+                ):
+                    yield Completion(
+                        record.name,
+                        start_position=-len(prefix),
+                        display=f"/{record.name} — {record.description}",
+                    )
             return
         if text.startswith("/"):
             name, _, argument = text[1:].partition(" ")
@@ -131,8 +142,10 @@ class TuiCompleter(Completer):
             except Exception:  # noqa: BLE001 - completion must remain best effort
                 records = ()
             for record in records:
-                if record.status != "active" or not record.name.casefold().startswith(
-                    fragment.casefold()
+                if (
+                    record.status != "active"
+                    or ":" in record.name
+                    or not record.name.casefold().startswith(fragment.casefold())
                 ):
                     continue
                 yield Completion(

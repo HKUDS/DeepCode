@@ -531,6 +531,9 @@ class McpRuntimePlan:
     servers: tuple[ResolvedMcpServer, ...]
     revision: str
     diagnostics: tuple[str, ...] = ()
+    # Project servers that are off until the user allows them: clean names only,
+    # since the model reads them.
+    waiting: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

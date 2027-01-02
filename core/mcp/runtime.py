@@ -212,6 +212,12 @@ class McpSessionRuntime:
             instruction = self._connections[server_id].instructions
             if instruction:
                 sections.append(f"MCP server {server_id} instructions:\n{instruction}")
+        if self.plan.waiting:
+            sections.append(
+                "These MCP servers of the project are new or have changed, so their "
+                "tools are off until the user turns them on in Extensions: "
+                + ", ".join(self.plan.waiting)
+            )
         if not sections:
             return None
         return "\n\n".join(sections)[:8_000]

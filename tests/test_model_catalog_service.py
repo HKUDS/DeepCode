@@ -8,7 +8,11 @@ import httpx
 import pytest
 
 from core.config import DeepCodeConfig
-from core.providers.catalog_service import CatalogModel, ModelCatalogService
+from core.providers.catalog_service import (
+    CatalogModel,
+    ModelCatalogService,
+    _parse_model,
+)
 from core.providers.credentials import CredentialStore
 from core.providers.profiles import ConnectionResolver
 from core.providers.reasoning import ModelReasoningCapabilities
@@ -236,3 +240,14 @@ def test_catalog_reads_the_served_window_from_vllm_max_model_len(
 
     assert model.id == "Qwen/Qwen2.5-7B-Instruct"
     assert model.context_window == 16384
+
+
+def test_the_list_says_which_models_take_pictures() -> None:
+    def taken(architecture: object) -> tuple[str, ...] | None:
+        return _parse_model({"id": "m", "architecture": architecture}).input_modalities
+
+    assert taken({"input_modalities": ["file", "image", "text"]}) == ("text", "image")
+    assert taken({"input_modalities": ["text"]}) == ("text",)
+    # A list that does not say leaves it unknown, which still lets a picture be tried.
+    assert taken(None) is None
+    assert taken({"input_modalities": "text"}) is None

@@ -67,6 +67,17 @@ def test_instruction_excluded_matches_repo_relative_and_bare_names(
     assert _instruction_excluded(candidate, root=repo)
 
 
+def test_project_instructions_is_no_way_to_a_key(tmp_path):
+    (tmp_path / ".netrc").write_text("A-KEY")
+    (tmp_path / "team.md").write_text("Use tabs.")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "AGENTS.md").symlink_to("../.netrc")
+    (project / "CLAUDE.md").symlink_to("../team.md")
+    found = project_instructions(project)
+    assert "A-KEY" not in found and "Use tabs." in found
+
+
 def test_project_instructions_skips_excluded_file(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)

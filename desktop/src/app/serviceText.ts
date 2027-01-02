@@ -355,6 +355,8 @@ export const SERVICE_TEXT: Record<string, string> = {
   "MCP server name must be 1-80 letters, numbers, dots, dashes, or underscores":
     "MCP 服务器的名称只能用字母、数字、点、短横线和下划线，最多 80 个字符。",
   "HTTP MCP server url must use http or https": "地址必须以 http 或 https 开头。",
+  "This MCP server is new or was changed. Look at what it runs now in the list of MCP servers, then turn it on there or by the ID it shows.":
+    "这个 MCP 服务器是新加的，或者刚被改过。先在 MCP 服务器列表里看清它现在会运行什么，再在那里打开，或者用列表里给出的 ID 打开。",
   "MCP server is already configured: {name}": "已经有这个 MCP 服务器了：{name}",
   "unknown MCP server: {name}": "没有这个 MCP 服务器：{name}",
   "Environment variable {name} required by MCP server {server} is not set":

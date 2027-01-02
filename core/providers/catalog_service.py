@@ -485,6 +485,16 @@ def _parse_model(value: dict[str, Any]) -> CatalogModel | None:
             model_id,
             supported_parameters=supported_parameters,
         )
+    # OpenRouter's list says what a model takes; the picker shows it.
+    architecture = value.get("architecture")
+    listed = (
+        architecture.get("input_modalities") if isinstance(architecture, dict) else None
+    )
+    modalities = tuple(
+        kind
+        for kind in ("text", "image")
+        if isinstance(listed, list) and kind in listed
+    )
     return CatalogModel(
         id=model_id,
         name=str(value.get("name") or value.get("display_name") or model_id),
@@ -492,6 +502,7 @@ def _parse_model(value: dict[str, Any]) -> CatalogModel | None:
         max_output_tokens=max(1, int(output)),
         supported_parameters=supported_parameters,
         reasoning=reasoning,
+        input_modalities=modalities or None,
     )
 
 

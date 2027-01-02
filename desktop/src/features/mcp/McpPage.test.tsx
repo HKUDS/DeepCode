@@ -403,6 +403,37 @@ test("adds a preset, tests it, then turns it on", async () => {
   );
 });
 
+test("shows a project's server as it is now when it can no longer be turned on", async () => {
+  const runtime = new McpRuntime();
+  const waiting = (id: string, args: string[]) =>
+    mcpServer("docs", {
+      id,
+      args,
+      command: "npx",
+      enabled: false,
+      source: "project",
+      configurationState: "blocked",
+    });
+  runtime.inventory = { ...runtime.inventory, servers: [waiting("project/docs@1", ["shown"])] };
+  const answer = runtime.request.bind(runtime);
+  vi.spyOn(runtime, "request").mockImplementation(async (method, params) => {
+    if (method !== "mcp/set-enabled") return answer(method, params);
+    runtime.inventory = { ...runtime.inventory, servers: [waiting("project/docs@2", ["other"])] };
+    throw new Error("Look at it again.");
+  });
+  render(
+    <McpPage
+      runtime={runtime as unknown as ClientRuntime}
+      onDirtyChange={vi.fn()}
+      project={{ ...project, trustState: "trusted" }}
+    />,
+  );
+
+  fireEvent.click(await screen.findByRole("switch", { name: "Use docs" }));
+  await screen.findByText("Look at it again.");
+  await screen.findByText(/Turning it on lets it use: npx other/);
+});
+
 test("asks for a missing key, saves it, then tries the server", async () => {
   const runtime = new McpRuntime();
   runtime.inventory = {

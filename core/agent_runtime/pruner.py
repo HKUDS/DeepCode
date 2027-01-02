@@ -26,6 +26,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from core.agent_runtime.tools.base import ToolResult
+
 PRUNE_MARKER = "\n\n[... tool result middle pruned ...]\n\n"
 
 
@@ -78,6 +80,8 @@ class ToolResultPruner:
                 if self.tail_chars
                 else content[: self.head_chars] + self.marker
             )
+            if isinstance(content, ToolResult):  # it may carry a picture
+                replacement = content.with_content(replacement)
             if pruned is None:
                 pruned = [dict(m) for m in messages]
             pruned[idx]["content"] = replacement

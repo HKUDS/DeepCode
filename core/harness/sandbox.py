@@ -51,6 +51,7 @@ from pathlib import Path
 from loguru import logger
 
 from core.harness.permissions import (
+    _MAC_PREFIXES,
     public_files_in_sensitive_locations,
     sensitive_locations,
 )
@@ -343,12 +344,14 @@ def _public_in(store: str, readable) -> list[str]:
 def _as_resolved(paths) -> list[str]:
     """Each path as given and resolved. Seatbelt matches the resolved path (in
     the filesystem's case), so naming where a path really is also covers it
-    when reached through a symlink."""
+    when reached through a symlink. A Mac has a shorter name for most of what is
+    on its data volume, not for all, so both are named."""
     return list(
         dict.fromkeys(
             variant
             for path in paths
-            for variant in (os.path.abspath(path), os.path.realpath(path))
+            for real in [os.path.realpath(path)]
+            for variant in (os.path.abspath(path), real, _MAC_PREFIXES.sub("", real))
         )
     )
 

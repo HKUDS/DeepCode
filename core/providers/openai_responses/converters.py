@@ -72,16 +72,20 @@ def convert_messages(
 
         if role == "tool":
             call_id, _ = split_tool_call_id(msg.get("tool_call_id"))
-            output_text = (
-                content
-                if isinstance(content, str)
-                else json.dumps(content, ensure_ascii=False)
-            )
+            if isinstance(content, list) and any(
+                isinstance(block, dict) and block.get("type") == "image_url"
+                for block in content
+            ):
+                output = convert_user_message(content)["content"]
+            elif isinstance(content, str):
+                output = content
+            else:
+                output = json.dumps(content, ensure_ascii=False)
             input_items.append(
                 {
                     "type": "function_call_output",
                     "call_id": call_id,
-                    "output": output_text,
+                    "output": output,
                 }
             )
 

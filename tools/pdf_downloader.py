@@ -15,19 +15,25 @@ Features:
 """
 
 import asyncio
-import ipaddress
 import os
 import re
-import socket
 import aiohttp
 import aiofiles
 import shutil
 import sys
+import time
 from importlib import import_module
 from typing import List, Dict, Optional, Any
 from urllib.parse import unquote, urljoin, urlparse
 from datetime import datetime
 
+from core.network.safe_http import (
+    PublicResolver,
+    UnsafeUrlError,
+    is_public_ip,
+    public_proxy,
+    url_address,
+)
 from core.platform_compat import configure_utf8_stdio
 from tools.document_conversion import (
     DocumentConversionError,
@@ -67,50 +73,8 @@ except ImportError:
 # 设置标准输出编码为UTF-8
 _MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
 _MAX_REDIRECTS = 5
-
-
-class _SafeResolver(aiohttp.abc.AbstractResolver):
-    """Resolve only public IPs so the connection cannot DNS-rebind to localhost."""
-
-    async def resolve(self, host, port=0, family=socket.AF_UNSPEC):
-        loop = asyncio.get_running_loop()
-        records = await loop.getaddrinfo(
-            host, port, type=socket.SOCK_STREAM, family=family
-        )
-        results = []
-        for resolved_family, _, proto, _, address in records:
-            ip = ipaddress.ip_address(address[0])
-            if not _is_public_ip(ip):
-                raise OSError(f"URL resolves to a non-public address: {ip}")
-            results.append(
-                {
-                    "hostname": host,
-                    "host": str(ip),
-                    "port": address[1],
-                    "family": resolved_family,
-                    "proto": proto,
-                    "flags": socket.AI_NUMERICHOST,
-                }
-            )
-        if not results:
-            raise OSError(f"URL host did not resolve: {host}")
-        return results
-
-    async def close(self):
-        return None
-
-
-def _is_public_ip(value: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if isinstance(value, ipaddress.IPv6Address) and value.ipv4_mapped is not None:
-        value = value.ipv4_mapped
-    return not (
-        value.is_private
-        or value.is_loopback
-        or value.is_link_local
-        or value.is_multicast
-        or value.is_reserved
-        or value.is_unspecified
-    )
+# A few kilobytes of PDF can hold hours of work.
+_MAX_PDF_SECONDS = 300
 
 
 def _validate_public_url(url: str) -> None:
@@ -119,11 +83,8 @@ def _validate_public_url(url: str) -> None:
         raise ValueError("only HTTP and HTTPS URLs are supported")
     if parsed.username or parsed.password:
         raise ValueError("URL credentials are not allowed")
-    try:
-        literal = ipaddress.ip_address(parsed.hostname)
-    except ValueError:
-        literal = None
-    if literal is not None and not _is_public_ip(literal):
+    literal = url_address(url)
+    if literal is not None and not is_public_ip(literal):
         raise ValueError("URL host must use a public address")
 
 
@@ -133,7 +94,9 @@ async def _request_with_safe_redirects(
     current = url
     for redirect_count in range(_MAX_REDIRECTS + 1):
         _validate_public_url(current)
-        response = await session.request(method, current, allow_redirects=False)
+        response = await session.request(
+            method, current, allow_redirects=False, proxy=await public_proxy(current)
+        )
         if response.status not in {301, 302, 303, 307, 308}:
             return response
         location = response.headers.get("Location")
@@ -602,10 +565,18 @@ class SimplePdfConverter:
             with open(input_file, "rb") as file:
                 pdf_reader = pypdf.PdfReader(file)
                 text_content = []
+                deadline = time.monotonic() + _MAX_PDF_SECONDS
+
+                def in_time(*_: Any) -> None:
+                    if time.monotonic() > deadline:
+                        raise TimeoutError(
+                            f"reading the PDF took over {_MAX_PDF_SECONDS} seconds"
+                        )
 
                 # 提取每页文本
                 for page_num, page in enumerate(pdf_reader.pages, 1):
-                    text = page.extract_text()
+                    in_time()  # a page without an operator never calls it
+                    text = page.extract_text(visitor_operand_before=in_time)
                     if text.strip():
                         text_content.append(f"## Page {page_num}\n\n{text.strip()}\n\n")
 
@@ -888,7 +859,7 @@ async def check_url_accessible(url: str) -> Dict[str, Any]:
     """检查URL是否可访问"""
     try:
         timeout = aiohttp.ClientTimeout(total=10)
-        connector = aiohttp.TCPConnector(resolver=_SafeResolver(), use_dns_cache=False)
+        connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False)
         async with aiohttp.ClientSession(
             timeout=timeout, connector=connector
         ) as session:
@@ -903,7 +874,7 @@ async def check_url_accessible(url: str) -> Dict[str, Any]:
                     "content_type": response.headers.get("Content-Type", ""),
                     "content_length": content_length,
                 }
-    except (aiohttp.ClientError, OSError, ValueError):
+    except (aiohttp.ClientError, OSError, ValueError, UnsafeUrlError):
         return {
             "accessible": False,
             "status": 0,
@@ -919,7 +890,7 @@ async def download_file(url: str, destination: str) -> Dict[str, Any]:
 
     try:
         timeout = aiohttp.ClientTimeout(total=300)  # 5分钟超时
-        connector = aiohttp.TCPConnector(resolver=_SafeResolver(), use_dns_cache=False)
+        connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False)
         async with aiohttp.ClientSession(
             timeout=timeout, connector=connector
         ) as session:
@@ -978,12 +949,25 @@ async def download_file(url: str, destination: str) -> Dict[str, Any]:
                     "speed": downloaded / duration if duration > 0 else 0,
                 }
 
+    except aiohttp.ClientResponseError as e:
+        # Its own text can hold the proxy's user name and password.
+        answer = (
+            f"the proxy answered HTTP {e.status}"
+            if isinstance(e, aiohttp.ClientHttpProxyError)
+            else f"HTTP {e.status}, {e.message}"
+        )
+        return {
+            "success": False,
+            "url": url,
+            "destination": destination,
+            "error": f"Network error: {answer}",
+        }
     except aiohttp.ClientError as e:
         return {
             "success": False,
             "url": url,
             "destination": destination,
-            "error": f"Network error: {str(e)}",
+            "error": f"Network error: {getattr(e, 'os_error', None) or e}",
         }
     except Exception as e:
         return {

@@ -19,10 +19,10 @@ DeepCode reads two JSON files and merges them:
 | User | `~/.deepcode/deepcode_config.json` | Created by `deepcode init`. Set `DEEPCODE_HOME` to move the whole directory. |
 | Project | `deepcode_config.json` in the project, or the nearest parent folder that has one | Overrides allowed settings only. |
 
-A project file cannot change what belongs to you: it cannot set provider
-endpoints, headers or named connections, the `dictation` endpoint, Full
-access, or turn the command sandbox off. Those keys are ignored when they
-appear in a project file.
+A project file cannot change what belongs to you: it cannot set anything under
+`providers` (keys, endpoints, headers, named connections), the `dictation`
+endpoint or Full access, or turn the command sandbox off. Those keys are ignored
+when they appear in a project file. It may choose among your own connections.
 
 For `security`, a project file can make your settings stricter, never looser.
 Its `accessPreset` is used only when it is at least as strict as your own
@@ -85,6 +85,9 @@ A `deny` rule applies under every access preset, including Full access.
 Path patterns cover paths passed to file tools, including files named in an
 `apply_patch` payload. They do not inspect paths used inside shell commands;
 use a command rule for `bash` (or another shell tool) to control those calls.
+They look at the file or folder a call names, not at what it finds there: with
+`"grep": { "private/*": "deny" }`, a search of the whole project still returns
+text from `private`. Keep a folder that must stay closed outside the project.
 
 Rules are read when a Turn starts. DeepCode's file tools cannot write your
 user settings file under any preset. Under Full access a shell command or code

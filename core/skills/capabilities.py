@@ -73,7 +73,8 @@ class SkillCapabilityResolver:
                 issues.append(issue)
         for name in record.metadata.dependencies.skills:
             dependency = self.catalog.get_active(name)
-            if dependency is None:
+            # A command has argument names, and only the user starts one.
+            if dependency is None or dependency.argument_names is not None:
                 issues.append(
                     SkillCapabilityIssue(
                         kind="skill",

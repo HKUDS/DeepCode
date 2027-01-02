@@ -293,7 +293,7 @@ export function PluginsPage({
           <p>
             {t(
               "plugins.description",
-              "A plugin brings Skills and MCP servers. Plugins made for Claude Code and Codex work here too. Install only what you trust.",
+              "A plugin brings Skills, commands and MCP servers. Plugins made for Claude Code and Codex work here too. Install only what you trust.",
             )}
           </p>
         </div>

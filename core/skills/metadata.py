@@ -21,10 +21,28 @@ MAX_METADATA_DEPENDENCIES = 64
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
+class PlainLoader(yaml.SafeLoader):
+    """Reads YAML that came with a project or a plugin.
+
+    Aliases are refused: a few hundred bytes of them fill the memory. Half a
+    character becomes ``?``: nothing could print it or send it to a model.
+    """
+
+    def compose_node(self, parent: Any, index: Any) -> Any:
+        if self.check_event(yaml.AliasEvent):
+            raise yaml.YAMLError("YAML aliases are not supported")
+        return super().compose_node(parent, index)
+
+    def construct_scalar(self, node: Any) -> Any:
+        return super().construct_scalar(node).encode("utf-8", "replace").decode()
+
+
 def read_skill_metadata(directory: Path) -> tuple[SkillMetadata, bytes | None]:
     """Read optional UI/policy metadata without invalidating the Skill."""
 
     path = directory / OPENAI_METADATA_PATH
+    if path.exists() and not path.is_file():
+        return SkillMetadata(warnings=(f"{path}: not a file",)), None
     try:
         payload = path.read_bytes()
     except FileNotFoundError:
@@ -35,7 +53,7 @@ def read_skill_metadata(directory: Path) -> tuple[SkillMetadata, bytes | None]:
     try:
         if len(payload) > MAX_METADATA_BYTES:
             raise ValueError(f"metadata exceeds {MAX_METADATA_BYTES} bytes")
-        raw = yaml.safe_load(payload.decode("utf-8")) or {}
+        raw = yaml.load(payload.decode("utf-8"), Loader=PlainLoader) or {}
         if not isinstance(raw, dict):
             raise ValueError("metadata must be a mapping")
         interface_raw = raw.get("interface", {})
@@ -90,7 +108,7 @@ def read_skill_metadata(directory: Path) -> tuple[SkillMetadata, bytes | None]:
             ),
             payload,
         )
-    except (UnicodeDecodeError, ValueError, yaml.YAMLError) as exc:
+    except Exception as exc:  # a YAML tag such as !!int raises almost anything
         return SkillMetadata(warnings=(f"{path}: invalid metadata: {exc}",)), payload
 
 

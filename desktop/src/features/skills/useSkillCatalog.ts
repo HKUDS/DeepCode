@@ -202,7 +202,7 @@ export function useSkillCatalog(
     },
     [projectId, store],
   );
-  const activeSkills = useMemo<SkillInfo[]>(
+  const usable = useMemo<SkillInfo[]>(
     () =>
       state.skills.filter(
         (skill, index, all) =>
@@ -221,9 +221,19 @@ export function useSkillCatalog(
       ),
     [state.skills],
   );
+  // A plugin's command comes as a Skill too; only its name has a colon. It is
+  // started with "/", so it is not offered where Skills are chosen.
+  const [activeSkills, commands] = useMemo(
+    () => [
+      usable.filter((skill) => !skill.name.includes(":")),
+      usable.filter((skill) => skill.name.includes(":")),
+    ],
+    [usable],
+  );
   return {
     ...state,
     activeSkills,
+    commands,
     refresh,
     replace,
   };

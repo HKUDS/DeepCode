@@ -98,6 +98,9 @@ Tab-completion to find the file:
 › $SKILL_NAME review the changes on this branch
 ```
 
+**`/plugin:command`** — start a command of an installed
+[Plugin](../LOCAL_PLUGINS.md), with its arguments after it.
+
 Replace `SKILL_NAME` with a name shown by `/skills`.
 
 ## Talking while it works

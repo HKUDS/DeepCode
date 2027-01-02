@@ -1956,7 +1956,9 @@ class AgentRunner:
             )
             content = result
         if isinstance(content, str) and len(content) > spec.max_tool_result_chars:
-            return truncate_text(content, spec.max_tool_result_chars)
+            content = truncate_text(content, spec.max_tool_result_chars)
+        if isinstance(result, ToolResult) and isinstance(content, str):
+            content = result.with_content(content)  # it may carry a picture
         return content
 
     @staticmethod

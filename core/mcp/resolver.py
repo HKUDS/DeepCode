@@ -12,6 +12,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from core.mcp.models import (
+    _SERVER_NAME,
     McpConfigurationError,
     McpRuntimePlan,
     McpServerDefinition,
@@ -52,14 +53,19 @@ class McpConfigResolver:
         workspace: str | Path,
         *,
         project_trusted: bool,
+        project_servers: Iterable[str] | None = None,
         plugin_servers: Iterable[ResolvedMcpServer] = (),
         include_disabled: bool = False,
     ) -> McpRuntimePlan:
+        """``project_servers`` holds the :func:`server_digest` of each project
+        server the user allowed; the others are left out. ``None``: all."""
+
         root = Path(workspace).expanduser().resolve(strict=False)
         project_path = _project_config_path(root)
         user_raw = _read_layer(self.user_config_path)
         project_raw = _read_layer(project_path)
         diagnostics: list[str] = []
+        waiting: list[str] = []
 
         effective = self._parse_layer(
             user_raw,
@@ -69,6 +75,23 @@ class McpConfigResolver:
         )
         if project_raw:
             if project_trusted:
+                declared = _raw_servers(project_raw)
+                allowed = {
+                    name: value
+                    for name, value in declared.items()
+                    if project_servers is None
+                    or server_digest(name, value) in project_servers
+                }
+                for name in sorted(declared.keys() - allowed.keys()):
+                    diagnostics.append(
+                        f"Project MCP server {name!r} is new or has changed since "
+                        "it was allowed; it is off until the user turns it on"
+                    )
+                    entry = declared[name]
+                    off = isinstance(entry, dict) and entry.get("enabled") is False
+                    if not off and _SERVER_NAME.fullmatch(name):
+                        waiting.append(name)
+                project_raw = {"mcpServers": allowed}
                 project = self._parse_layer(
                     project_raw,
                     source=McpServerSource.PROJECT,
@@ -117,6 +140,7 @@ class McpConfigResolver:
             servers=servers,
             revision=revision,
             diagnostics=tuple(diagnostics),
+            waiting=tuple(waiting),
         )
 
     @staticmethod
@@ -180,6 +204,35 @@ def resolve_plugin_servers(
             contribution = _apply_plugin_policy(contribution, overlays[policy_key])
         resolved.append(contribution)
     return tuple(resolved)
+
+
+def server_digest(name: str, raw: Any) -> str:
+    """Names one server entry as it is written: any change gives another.
+
+    Left out, ``enabled`` means true, and switching a server off and on writes it.
+    """
+
+    if isinstance(raw, dict):
+        raw = {"enabled": True, **raw}
+    entry = json.dumps([name, raw], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(entry.encode()).hexdigest()
+
+
+def project_server_digests(
+    workspace: str | Path, *, own_only: bool = False
+) -> tuple[str, ...]:
+    """The :func:`server_digest` of each server the project declares now.
+
+    ``own_only`` leaves out a config file found in a folder above the project.
+    """
+
+    root = Path(workspace).expanduser().resolve(strict=False)
+    path = root / _CONFIG_FILENAME if own_only else _project_config_path(root)
+    try:
+        servers = _raw_servers(_read_layer(path))
+    except McpConfigurationError:
+        return ()
+    return tuple(sorted(server_digest(name, raw) for name, raw in servers.items()))
 
 
 def _raw_servers(raw: dict[str, Any]) -> dict[str, Any]:
@@ -289,4 +342,9 @@ def _revision(
     return f"sha256:{digest.hexdigest()}"
 
 
-__all__ = ["McpConfigResolver", "resolve_plugin_servers"]
+__all__ = [
+    "McpConfigResolver",
+    "project_server_digests",
+    "resolve_plugin_servers",
+    "server_digest",
+]

@@ -31,19 +31,50 @@ export function withoutKeys(url: string | null): string | null {
 }
 
 /**
+ * Text of a project with the characters that hide, reorder or look like nothing
+ * spelled out: the same as `_INVISIBLE` in core/mcp/tool_baseline.py.
+ */
+function visible(text: string): string {
+  return text.replace(/(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{1d159}]|\u{16fe4}/gu, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
+}
+
+/** What a project's server would run, and what it is given: names, not values. */
+function mcpTarget(server: McpServerInfo, t: TFunction): string {
+  const given = [
+    ...server.forwardedEnvKeys,
+    ...server.requiredEnvKeys,
+    ...Object.values(server.envHttpHeaders),
+    ...Object.values(server.envUrlParams),
+  ];
+  return visible([
+    [server.command, ...server.args].filter(Boolean).join(" ") || withoutKeys(server.url) || "-",
+    ...[
+      [t("mcp.form.cwd", "Working directory"), server.cwd],
+      [t("mcp.configuration.ownVariables", "Variables it sets"), server.envKeys.join(", ")],
+      [t("mcp.configuration.yourVariables", "Variables of yours it is given"), given.join(", ")],
+    ].flatMap(([label, value]) => (value ? [`${label}: ${value}`] : [])),
+  ].join(" · "));
+}
+
+/**
  * What a server's configuration means for the user. The states with a fixed
  * meaning are said here; an invalid one keeps the service's explanation,
  * which names the specific problem.
  */
-export function mcpConfigurationText(server: McpServerInfo, t: TFunction): string {
+export function mcpConfigurationText(server: McpServerInfo, t: TFunction, trusted = false): string {
   switch (server.configurationState) {
     case "configured":
       return t("mcp.configuration.configuredHelp", "Ready to use; the connection is checked when a task needs it.");
     case "disabled":
       return t("mcp.configuration.disabledHelp", "Turned off. Enable it to use its tools.");
     case "blocked":
-      // The only blocked servers are a project's, before the project is trusted.
-      return t("mcp.configuration.blockedHelp", "This project's MCP servers are off until you trust the project.");
+      // Only a project's servers are blocked: all of them before the project
+      // is trusted, and later the ones that are not as the user allowed them.
+      return trusted ? t(
+        "mcp.configuration.changedHelp",
+        "New, or changed since you allowed it, so it is off. Turning it on lets it use: {{target}}",
+        { target: mcpTarget(server, t) },
+      ) : t("mcp.configuration.blockedHelp", "This project's MCP servers are off until you trust the project.");
     case "missing_credentials":
       // The variables are listed under "Missing environment".
       return t("mcp.configuration.missingHelp", "Set the missing environment variables first.");

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from html.parser import HTMLParser
 from typing import Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
@@ -62,6 +63,8 @@ class _ReadableHtmlParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self._skip_depth = 0
+        # Older Python releases take hours for 1 MB of unfinished tags.
+        self._deadline = time.monotonic() + 2
         self._parts: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: Any) -> None:
@@ -79,6 +82,8 @@ class _ReadableHtmlParser(HTMLParser):
             self._parts.append("\n")
 
     def handle_data(self, data: str) -> None:
+        if time.monotonic() > self._deadline:
+            raise ValueError("the page takes too long to read")
         if not self._skip_depth:
             self._parts.append(data)
 
@@ -184,8 +189,8 @@ class WebFetchTool(Tool):
             return ToolResult("Error: Web response is too large", is_error=True)
         except UnexpectedContentTypeError:
             return ToolResult("Error: Unsupported Web response type", is_error=True)
-        except NetworkTransportError:
-            return ToolResult("Error: Could not reach the URL", is_error=True)
+        except NetworkTransportError as exc:
+            return ToolResult(f"Error: Could not reach the URL ({exc})", is_error=True)
         except SafeHttpError:
             return ToolResult("Error: Web request failed", is_error=True)
 

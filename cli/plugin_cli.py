@@ -27,7 +27,7 @@ def _parser() -> argparse.ArgumentParser:
         prog="deepcode plugin",
         description=(
             "Install Plugins from GitHub or a catalog, or use a local folder. "
-            "Their Skills and MCP servers join the shared runtime."
+            "Their Skills, commands and MCP servers join the shared runtime."
         ),
     )
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
@@ -134,6 +134,14 @@ def _confirmed(args: argparse.Namespace, question: str) -> bool:
     return False
 
 
+def _visible(text: str) -> str:
+    """``text`` of a Plugin with its control characters spelled out.
+
+    Sent to the terminal they could wipe the line that names a command.
+    """
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
 def _install(service: PluginService, args: argparse.Namespace) -> int:
     """Show what a Plugin adds and runs before anything is installed."""
 
@@ -164,17 +172,21 @@ def _install(service: PluginService, args: argparse.Namespace) -> int:
         return 0
     plugin = found.plugin
     if not args.json:
-        print(f"{plugin.name} {plugin.version or ''}\n{plugin.description}".rstrip())
+        print(_visible(f"{plugin.name} {plugin.version or ''}".rstrip()))
+        if plugin.description:
+            print(_visible(plugin.description))
         if origin := plugin.origin:
-            source = " ".join(filter(None, (origin.url, origin.path)))
+            source = _visible(" ".join(filter(None, (origin.url, origin.path))))
             print(f"  From        {source} @ {origin.commit[:10]}")
         for skill in plugin.skills:
-            print(f"  Skill       {skill.name}")
+            command = ":" in skill.name
+            kind = "Command     /" if command else "Skill       "
+            print(f"  {kind}{_visible(skill.name)}")
         for server in plugin.servers:
             needs = f"  (needs {', '.join(server.needed_keys)})" * bool(
                 server.needed_keys
             )
-            print(f"  MCP server  {server.name}: {server.target}{needs}")
+            print(_visible(f"  MCP server  {server.name}: {server.target}{needs}"))
         for component in plugin.components:
             if component.status == "unsupported":
                 print(f"  Not used    {component.item_count} {component.kind}")
@@ -205,7 +217,8 @@ def _print_market(market: PluginMarket, words: list[str], *, as_json: bool) -> i
             print(f"warning: {catalog.name}: {catalog.error}", file=sys.stderr)
     for entry in entries:
         mark = "installed  " if entry.installed_id else ""
-        print(f"{entry.catalog_id}:{entry.name}\n  {mark}{entry.description}")
+        print(_visible(f"{entry.catalog_id}:{entry.name}"))
+        print(f"  {mark}{_visible(entry.description)}")
     if not entries:
         print("No Plugins found.")
     return 0
@@ -230,7 +243,7 @@ def _print_discovery(discovery: PluginDiscovery, *, as_json: bool) -> int:
         return 0
     for diagnostic in discovery.diagnostics:
         print(
-            f"{diagnostic.severity}: {diagnostic.message}",
+            f"{diagnostic.severity}: {_visible(diagnostic.message)}",
             file=sys.stderr,
         )
     if not discovery.plugins:
@@ -239,11 +252,11 @@ def _print_discovery(discovery: PluginDiscovery, *, as_json: bool) -> int:
     print(f"{'STATUS':<10} {'VERSION':<14} {'NAME':<28} PATH")
     for plugin in discovery.plugins:
         print(
-            f"{plugin.status:<10} {(plugin.version or '-'):<14} "
-            f"{plugin.name[:28]:<28} {plugin.path}"
+            f"{plugin.status:<10} {_visible(plugin.version or '-'):<14} "
+            f"{_visible(plugin.name)[:28]:<28} {plugin.path}"
         )
         if plugin.error:
-            print(f"  error: {plugin.error}")
+            print(f"  error: {_visible(plugin.error)}")
     return 0
 
 

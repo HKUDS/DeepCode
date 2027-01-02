@@ -1130,7 +1130,9 @@ async def orchestrate_document_preprocessing_agent(
                         from tools.pdf_downloader import SimplePdfConverter
 
                         converter = SimplePdfConverter()
-                        conversion_result = converter.convert_pdf_to_markdown(md_path)
+                        conversion_result = await asyncio.to_thread(
+                            converter.convert_pdf_to_markdown, md_path
+                        )
 
                         if conversion_result["success"]:
                             print(

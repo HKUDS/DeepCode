@@ -308,6 +308,22 @@ def test_it_holds_after_a_restart_with_a_new_database(desk):
         assert desk.prompts(thread) == ["say one", "say three"]
 
 
+def test_a_model_that_was_taken_back_is_not_spoken_of(desk):
+    def choose(model):
+        desk.application.threads.set_model(desk.thread, model)
+
+    choose("maker/first")
+    desk.say("say one")
+    choose("maker/second")
+    second = desk.say("say two")
+    one, note, two = desk.said_to_model()
+    assert "maker/first answered" in note and "you do: maker/second" in note
+    desk.back(second)
+    choose("maker/first")
+    desk.say("say three")
+    assert desk.said_to_model() == ["say one", "say three"]
+
+
 def test_a_failure_changes_nothing(desk, monkeypatch):
     first = desk.say("write a.py 1")
     monkeypatch.setattr(

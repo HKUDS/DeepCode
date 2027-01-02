@@ -43,3 +43,7 @@ def test_codec_rejects_invalid_envelopes(
 def test_codec_enforces_message_size() -> None:
     with pytest.raises(InvalidRequest, match="size limit"):
         decode_request(b"{}\n", max_bytes=2)
+
+
+def test_half_a_character_does_not_stop_a_message() -> None:
+    assert b'"?"' in encode_message({"jsonrpc": "2.0", "id": 1, "result": "\ud800"})

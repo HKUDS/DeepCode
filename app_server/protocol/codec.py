@@ -51,6 +51,7 @@ def encode_message(message: dict[str, Any]) -> bytes:
             ensure_ascii=False,
             separators=(",", ":"),
             allow_nan=False,
-        ).encode("utf-8")
+            # Half a character, which JSON and YAML can spell, has no bytes.
+        ).encode("utf-8", "replace")
         + b"\n"
     )

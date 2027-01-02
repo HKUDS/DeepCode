@@ -18,10 +18,17 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from core.agent_runtime.tools.base import Tool, tool_parameters
+from core.agent_runtime.tools.base import Tool, ToolResult, tool_parameters
 from core.harness.permissions import is_user_settings_path
 from core.harness.tools.diagnostics import format_diagnostics, run_diagnostics
 from core.harness.tools.replace import ReplaceError, replace
+from core.providers.pictures import (
+    MAX_PICTURE_BYTES,
+    PICTURE_NOT_SHOWN,
+    TOOL_PICTURE,
+    picture_type,
+    picture_url,
+)
 
 # Read limits (mirror the proven opencode defaults).
 _DEFAULT_READ_LIMIT = 2000
@@ -35,14 +42,27 @@ def _resolve(workspace: str, file_path: str) -> Path:
     return (p if p.is_absolute() else base / p).resolve()
 
 
-def _settings_refusal(target: Path, shown: str) -> str | None:
-    """Why ``target`` may not be changed, when it is the user's settings file.
+def _special_refusal(target: Path, shown: str) -> str | None:
+    """Why ``target`` is not opened, when it is a pipe or a device.
 
-    That file holds the user's permission rules, so no file tool writes it
+    A pipe keeps whoever opens it waiting and ``/dev/zero`` never ends, and a
+    project can hold a link to one.
+    """
+    if target.is_file() or target.is_dir() or not target.exists():
+        return None
+    return f"Error: {shown} is a pipe or a device, not a file."
+
+
+def _change_refusal(target: Path, shown: str) -> str | None:
+    """Why ``target`` may not be changed: no ordinary file, or the user's settings.
+
+    The settings file holds the user's permission rules, so no file tool writes it
     under any access preset (see ``permissions.is_user_settings_path``). The
     question is asked here, of the resolved path a tool is about to open, so
     no spelling of the path gets around it.
     """
+    if refusal := _special_refusal(target, shown):
+        return refusal
     if not is_user_settings_path(str(target)):
         return None
     return (
@@ -65,6 +85,30 @@ def _is_binary(target: Path) -> bool:
         and not head.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
         and any(head[::2])
         and any(head[1::2])
+    )
+
+
+def _read_picture(target: Path, shown: str) -> str:
+    """The picture in a binary file, for the model to see."""
+    with target.open("rb") as f:
+        data = f.read(MAX_PICTURE_BYTES + 1)
+    media_type = picture_type(data)
+    if media_type is None:
+        return (
+            f"Error: {shown} is a picture or another binary file, "
+            "not text, so its content cannot be shown to you."
+        )
+    if len(data) > MAX_PICTURE_BYTES:
+        return (
+            f"Error: {shown} is too large a picture to show you "
+            f"({target.stat().st_size / 1e6:.1f} MB, at most "
+            f"{MAX_PICTURE_BYTES / 1e6:.2f} MB). Make a smaller copy, for "
+            "example 2000 pixels wide, and read that."
+        )
+    # Starts with a fixed word: a result that starts with "Error" is an error.
+    return ToolResult(
+        f"Picture {shown} ({media_type}, {len(data):,} bytes). {PICTURE_NOT_SHOWN}",
+        metadata={TOOL_PICTURE: picture_url(media_type, data)},
     )
 
 
@@ -224,7 +268,8 @@ class ReadTool(Tool):
         return (
             "Read a file and return its contents with line numbers "
             "(`<lineno>: <text>`). Supports offset/limit for large files; "
-            "long lines are truncated."
+            "long lines are truncated. A PNG, JPEG, GIF or WebP file is shown "
+            "to you as a picture."
         )
 
     @property
@@ -248,12 +293,11 @@ class ReadTool(Tool):
                 p.name + ("/" if p.is_dir() else "") for p in target.iterdir()
             )
             return f"Directory {file_path}:\n" + "\n".join(entries)
+        if refusal := _special_refusal(target, file_path):
+            return refusal
         try:
             if _is_binary(target):
-                return (
-                    f"Error: {file_path} is a picture or another binary file, "
-                    "not text, so its content cannot be shown to you."
-                )
+                return _read_picture(target, file_path)
             out, lines_seen, more, capped = _read_window(target, offset, limit)
         except OSError as exc:
             return f"Error: could not read {file_path}: {exc}"
@@ -332,7 +376,7 @@ class WriteTool(Tool):
                 f"Error: refusing to write outside the workspace: {file_path}. "
                 "Writes are fenced to the workspace directory."
             )
-        if refusal := _settings_refusal(target, file_path):
+        if refusal := _change_refusal(target, file_path):
             return refusal
         try:
             if self._allow_outside_workspace:
@@ -438,7 +482,7 @@ class EditTool(Tool):
                 f"Error: refusing to edit outside the workspace: {file_path}. "
                 "Edits are fenced to the workspace directory."
             )
-        if refusal := _settings_refusal(target, file_path):
+        if refusal := _change_refusal(target, file_path):
             return refusal
         try:
             # newline="" reads and writes line endings as they are: text mode

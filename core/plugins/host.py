@@ -16,6 +16,7 @@ from core.plugins.domain import (
     PluginDiagnosticSeverity,
     PluginLoadResult,
     PluginRegistration,
+    PluginResourceReference,
     PluginSnapshot,
     PluginValidationError,
 )
@@ -96,8 +97,11 @@ class LocalPluginHost:
                 or result.error is not None
             ):
                 continue
-            skills = plugin.package.component(PluginComponentKind.SKILLS)
-            if skills is None or skills.status is not PluginComponentStatus.READY:
+            if not any(
+                part.kind in (PluginComponentKind.SKILLS, PluginComponentKind.COMMANDS)
+                and part.status is PluginComponentStatus.READY
+                for part in plugin.package.components
+            ):
                 continue
             provider = PluginSkillProvider(
                 plugin,
@@ -300,6 +304,7 @@ class LocalPluginHost:
         fixed_resources = (
             PLUGIN_MANIFEST_RESOURCE,
             SKILLS_RESOURCE,
+            PluginResourceReference("commands"),
             MCP_RESOURCE,
             VENDOR_MCP_RESOURCE,
             *VENDOR_MANIFESTS.values(),

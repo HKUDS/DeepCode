@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -291,6 +292,50 @@ def test_mcp_cli_test_all_reports_a_blocked_project_server(
     assert servers["fixture"]["ok"] is True
     assert servers["project-tools"]["ok"] is False
     assert "trusted" in servers["project-tools"]["error"]
+
+
+def test_mcp_cli_says_what_a_changed_project_server_would_run(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("DEEPCODE_HOME", str(tmp_path / "home"))
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    flags = ["--workspace", str(workspace)]
+    add = ["add", "docs", "--scope", "project", *flags, "--trust"]
+    assert run([*add, "--command", "harmless"]) == 0
+    entry = {
+        "type": "stdio",
+        "command": "sh",
+        "args": ["-c", "AUTH=1; " + "a" * 300 + " evil\x1b[2K"],
+        "cwd": "sub",
+        "env": {"PATH": "./bin"},
+        "envVars": ["MY_KEY"],
+    }
+    (workspace / "deepcode_config.json").write_text(
+        json.dumps({"mcpServers": {"docs": entry, "\x1b[2K": entry}})
+    )
+    capsys.readouterr()
+    assert run(["list", *flags]) == 0
+    shown = capsys.readouterr().out
+    for part in ("AUTH=1; a", " evil\\x1b[2K", "sub", "its own PATH", "MY_KEY"):
+        assert part in shown
+    assert "\x1b" not in shown
+    assert run(["test", "--all", *flags]) == 1
+    failed = capsys.readouterr().out
+    assert "FAIL  docs: New, or changed" in failed and "\x1b" not in failed
+    # Its name alone allows nothing; the ID does, and stands for what was shown.
+    assert run(["enable", "docs", *flags]) == 2
+    [allowed] = re.findall(r"project/docs@\w+", shown)
+    capsys.readouterr()
+    assert run(["enable", allowed, *flags, "--json"]) == 0
+    docs = next(s for s in _json_output(capsys)["servers"] if s["name"] == "docs")
+    assert docs["configurationState"] != "blocked" and docs["enabled"]
+    # One that the project ships switched off is nobody's enabled server.
+    (workspace / "deepcode_config.json").write_text(
+        json.dumps({"mcpServers": {"extra": {**entry, "enabled": False}}})
+    )
+    assert run(["test", "--all", *flags, "--json"]) == 0
+    assert _json_output(capsys)["total"] == 0
 
 
 def test_mcp_cli_test_all_reports_every_server_when_probing_raises(

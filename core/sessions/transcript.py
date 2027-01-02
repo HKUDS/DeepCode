@@ -14,6 +14,7 @@ from typing import Any, Iterable, Mapping
 from core.agent_runtime.context import EnvironmentContext
 from core.agent_runtime.helpers import CONTEXT_NOTE_KEY, named_tool_calls
 from core.domain.message_provenance import TurnInputSource, goal_prompt
+from core.providers.pictures import PICTURE_NOT_SHOWN, PICTURE_SEEN_BEFORE
 from core.sessions.continuation import session_message_history_entry
 from core.sessions.models import SessionMessage
 
@@ -26,11 +27,8 @@ TOOL_NAME_META = "name"
 
 
 def _as_text(content: Any) -> str:
-    if content is None:
-        return ""
-    if isinstance(content, str):
-        return content
-    return str(content)
+    # A plain ``str``: a ToolResult would keep its picture in the store's cache.
+    return "" if content is None else str(content)
 
 
 def kernel_message_to_record(message: Mapping[str, Any]) -> SessionMessage | None:
@@ -71,6 +69,8 @@ def kernel_message_to_record(message: Mapping[str, Any]) -> SessionMessage | Non
         name = message.get("name")
         if isinstance(name, str) and name:
             metadata[TOOL_NAME_META] = name
+        if name != "code":  # what a script printed never had its picture
+            content = content.replace(PICTURE_NOT_SHOWN, PICTURE_SEEN_BEFORE)
     compaction = message.get("compaction")
     if isinstance(compaction, dict) and compaction:
         metadata[COMPACTION_META] = dict(compaction)

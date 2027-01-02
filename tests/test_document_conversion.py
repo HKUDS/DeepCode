@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import logging
+import time
 import zipfile
 from pathlib import Path
 
 import pytest
 
 from tools.document_conversion import (
+    DocumentConversionError,
+    _html_to_markdown,
     UnsupportedDocumentError,
     convert_to_markdown,
     detect_document_kind,
@@ -92,6 +95,40 @@ def test_converts_docx_headings_paragraphs_and_tables(tmp_path: Path) -> None:
     assert "Train the model deterministically." in output
     assert "| Setting | Value |" in output
     assert "| Seed | 42 |" in output
+
+
+def test_a_small_docx_cannot_ask_for_gigabytes(tmp_path: Path) -> None:
+    cell = "<w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc>"
+    rows = f"<w:tr>{cell}</w:tr>" + f"<w:tr>{cell * 3000}</w:tr>"
+    rows += f"<w:tr>{cell}</w:tr>" * 3000
+    space = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    with zipfile.ZipFile(tmp_path / "a.docx", "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            f'<w:document xmlns:w="{space}"><w:body><w:tbl>{rows}</w:tbl></w:body>'
+            "</w:document>",
+        )
+    text = convert_to_markdown(tmp_path / "a.docx").output_file.read_text()
+    head, line, *_ = [row for row in text.splitlines() if row.startswith("|")]
+    assert head.count("|") == line.count("|") == 3001
+    assert len(text) < 200_000
+
+
+def test_html_that_takes_too_long_is_given_up(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "a.html").write_text("<html><body><p>text</p></body></html>")
+    clock = iter([0.0])
+    monkeypatch.setattr(
+        "tools.document_conversion.time.monotonic", lambda: next(clock, 31.0)
+    )
+    with pytest.raises(DocumentConversionError, match="too long"):
+        convert_to_markdown(tmp_path / "a.html")
+
+
+def test_empty_tags_after_a_long_text_are_read_quickly() -> None:
+    # Each tag looked at the whole text before it: minutes for a few MB.
+    began = time.monotonic()
+    _html_to_markdown("a" * 1_000_000 + "<p>" * 300_000)
+    assert time.monotonic() - began < 2
 
 
 def test_detects_html_returned_under_a_pdf_filename(tmp_path: Path) -> None:

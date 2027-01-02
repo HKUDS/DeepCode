@@ -86,7 +86,8 @@ deepcode mcp list
 
 Top-level `mcpServers` in `~/.deepcode/deepcode_config.json` defines user
 servers. A trusted project's `deepcode_config.json` can define project
-servers. Project configuration cannot request credentials from the private
+servers; one added or changed after you trusted the project stays off until you
+turn it on. Project configuration cannot request credentials from the private
 user provider store. The historical Paper2Code `tools.mcpServers` section is a
 different subsystem and is intentionally ignored by the coding Agent runtime.
 

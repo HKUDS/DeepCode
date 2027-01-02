@@ -1,9 +1,9 @@
 """Claude Code and Codex plugin packages, read as inert data.
 
 Both keep a manifest in a folder of their own and share the component layout:
-Skill folders, a ``.mcp.json``, and parts DeepCode does not run. The Skills
-and MCP servers are used; every other part is listed as unsupported, so
-nobody installs a plugin for something that will not work here.
+Skill folders, commands, a ``.mcp.json``, and parts DeepCode does not run. The
+Skills, commands and MCP servers are used; every other part is listed as
+unsupported, so nobody installs a plugin for something that will not work here.
 """
 
 from __future__ import annotations
@@ -80,10 +80,7 @@ class VendorPluginAdapter:
         found = (
             _skills(root, raw),
             _mcp(root, self.schema),
-            _unsupported(
-                PluginComponentKind.COMMANDS,
-                _markdown_files(root, "commands", raw.get("commands")),
-            ),
+            _commands(root, raw.get("commands")),
             _unsupported(
                 PluginComponentKind.AGENTS,
                 _markdown_files(root, "agents", raw.get("agents")),
@@ -138,6 +135,28 @@ def _skills(root: Path, raw: dict[str, Any]) -> PluginComponent | None:
         item_count=count if folders else None,
         folders=tuple(folders),
         diagnostics=tuple(diagnostics),
+    )
+
+
+def _commands(root: Path, declared: Any) -> PluginComponent | None:
+    places = [
+        value
+        for value in (
+            "commands",
+            *(declared if isinstance(declared, list) else [declared]),
+        )
+        if isinstance(value, str)
+        and (path := _inside(root, value)) is not None
+        and path.exists()
+    ]
+    count = _markdown_files(root, "commands", declared)
+    if not places or not count:
+        return _unsupported(PluginComponentKind.COMMANDS, count)
+    return PluginComponent(
+        kind=PluginComponentKind.COMMANDS,
+        status=PluginComponentStatus.READY,
+        item_count=count,
+        folders=tuple(dict.fromkeys(places)),
     )
 
 

@@ -180,7 +180,12 @@ def test_session_switch_rebuilds_runtime_but_preserves_history_and_turn_provenan
             "router-b",
         ]
         assert factory.sessions[0].closed is True
-        assert factory.sessions[1].history == [
+        history = factory.sessions[1].history
+        # The new model is told that the answers before it are not its own.
+        note = history.pop(2)
+        assert note["context_note"] == "model_change"
+        assert "openai/gpt-5-mini" in note["content"]
+        assert history == [
             {"role": "user", "content": "first"},
             {"role": "assistant", "content": "completed: first"},
             {"role": "user", "content": "second"},

@@ -24,6 +24,7 @@ class TurnInputSource(StrEnum):
     AUTOMATION = "automation"
     RETRY = "retry"
     TURN_INTERRUPT = "turn_interrupt"
+    MODEL_CHANGE = "model_change"
 
 
 class TurnInputDelivery(StrEnum):

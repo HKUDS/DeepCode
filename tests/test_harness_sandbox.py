@@ -296,6 +296,29 @@ def test_seatbelt_denies_credential_locations(tmp_path):
     assert _run("cat notes.txt", policy, cwd=home).stdout == "fine"
 
 
+@pytest.mark.skipif(not _seatbelt, reason="seatbelt sandbox not available")
+@pytest.mark.parametrize("front", ["/System/Volumes/Data", "/.nofollow"])
+def test_seatbelt_denies_a_location_named_by_a_longer_way(tmp_path, front):
+    secret = tmp_path.resolve() / "keys"
+    secret.mkdir()
+    (secret / "k").write_text("FAKE-KEY")
+    policy = SandboxPolicy(
+        writable_roots=(str(tmp_path),), unreadable=(f"{front}{secret}",)
+    )
+    for path in (secret / "k", f"{front}{secret}/k"):
+        assert "FAKE" not in _run(f"cat '{path}'", policy, cwd=tmp_path).stdout
+
+
+@pytest.mark.skipif(not _seatbelt, reason="seatbelt sandbox not available")
+def test_seatbelt_denies_a_location_on_the_data_volume_itself(tmp_path):
+    """Its real path has no shorter name there, like a home folder in /home."""
+    (tmp_path / "volume").symlink_to("/System/Volumes/Data")
+    store = str(tmp_path / "volume" / "usr" / "share")
+    policy = SandboxPolicy(writable_roots=(str(tmp_path),), unreadable=(store,))
+    for path in (store, "/System/Volumes/Data/usr/share"):
+        assert _run(f"ls '{path}'", policy, cwd=tmp_path).returncode != 0
+
+
 def test_bwrap_masks_credential_locations_that_exist(monkeypatch, tmp_path):
     monkeypatch.setattr("core.harness.sandbox.sandbox_backend", lambda: "bwrap")
     store = tmp_path / ".aws"

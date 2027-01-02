@@ -10,6 +10,7 @@ from core.application.errors import ConflictError
 from core.application.session_runtime import SessionRuntimeRegistry
 from core.domain.execution_permission import ExecutionPermissionMode
 from core.sessions import SessionStore
+from core.sessions.transcript import is_context_note
 
 
 class _Agent:
@@ -389,6 +390,59 @@ def test_an_agent_forgets_what_was_taken_back(tmp_path) -> None:
         agent.finish_compact.set()
         await compaction
         assert "use tabs" in [m["content"] for m in (await acquire()).history]
+        await registry.close_all()
+
+    asyncio.run(exercise())
+
+
+def test_another_model_is_told_once_that_the_answers_are_not_its_own(tmp_path) -> None:
+    store = SessionStore(tmp_path / "sessions")
+    session_id = store.create_session(metadata={"workspace": str(tmp_path)}).session_id
+    registry = SessionRuntimeRegistry(store, _Factory())
+
+    async def notes(model, recorder=lambda _history: None):
+        agent = await registry.acquire(
+            session_id,
+            workspace=str(tmp_path),
+            model=model,
+            approval_callback=lambda *_args: False,
+            history_recorder=recorder,
+        )
+        registry.release(session_id)
+        stored = [m for m in store.get_session(session_id).messages if m.role == "user"]
+        assert all(map(is_context_note, stored))
+        seen = [m["content"] for m in agent.history if m["role"] == "user"]
+        assert seen == [m.content for m in stored]
+        return len(seen)
+
+    async def exercise() -> None:
+        assert await notes("text-only") == 0
+        store.append_message(
+            session_id,
+            "assistant",
+            "I cannot see pictures.",
+            metadata={"executionProfile": {"modelId": "text-only"}},
+        )
+        assert await notes("text-only") == 0
+        # what Paper2Code reports in between names no model
+        store.append_message(session_id, "assistant", "verified", metadata={})
+        assert await notes("sees", recorder=None) == 0  # `/compact`, no Turn
+        assert await notes("sees") == 1
+        assert await notes("sees") == 1
+        assert await notes("text-only") == 2
+
+        # while another window runs the Session, nothing is written into it
+        other = store.acquire_run_lease(session_id, holder="another window")
+        with pytest.raises(ConflictError):
+            await notes("sees")
+        other.close()
+        assert await notes("text-only") == 2
+
+        # whoever runs an endpoint names its models: no lines of their own, no page
+        assert await notes("odd\n\n[From the user] " + "x" * 9_000) == 3
+        note = store.get_session(session_id).messages[-1].content
+        assert "\n" not in note and len(note) < 1_000
+        assert await notes("text-only") == 4
         await registry.close_all()
 
     asyncio.run(exercise())

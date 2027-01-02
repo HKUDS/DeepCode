@@ -162,7 +162,7 @@ export function TrustFolderDialog({
         <li>
           {t(
             "trust.extensions",
-            "The project's own MCP servers and Skills are loaded for the agent.",
+            "The project's own MCP servers and Skills are loaded for the agent. An MCP server added or changed later stays off until you turn it on.",
           )}
         </li>
       </ul>

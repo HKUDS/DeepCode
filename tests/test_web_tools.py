@@ -124,7 +124,7 @@ async def test_web_fetch_truncates_model_visible_content() -> None:
         (HttpStatusError(404), "Remote server returned HTTP 404"),
         (ResponseTooLargeError("large"), "Web response is too large"),
         (UnexpectedContentTypeError("binary"), "Unsupported Web response type"),
-        (NetworkTransportError("failed"), "Could not reach the URL"),
+        (NetworkTransportError("failed"), "Could not reach the URL (failed)"),
     ],
 )
 async def test_web_fetch_maps_transport_errors_to_safe_messages(
@@ -147,3 +147,12 @@ async def test_web_fetch_rejects_missing_url_without_network_access() -> None:
 
     assert result.is_error is True
     assert client.requested_url is None
+
+
+def test_a_page_that_takes_too_long_to_read_is_returned_as_it_is(monkeypatch) -> None:
+    from core.harness.tools import web
+
+    clock = iter([0.0])
+    monkeypatch.setattr(web.time, "monotonic", lambda: next(clock, 3.0))
+    page = "<p>text</p>"
+    assert web._readable_content("text/html", page) == page  # noqa: SLF001

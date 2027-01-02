@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 import uuid
 import zipfile
 from dataclasses import dataclass
@@ -197,6 +198,8 @@ class _MarkdownHTMLParser(HTMLParser):
         self.skip_depth = 0
         self.pre_depth = 0
         self.links: list[str | None] = []
+        # Older Python releases take hours for 1 MB of unfinished tags.
+        self.deadline = time.monotonic() + 30
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag = tag.lower()
@@ -267,6 +270,8 @@ class _MarkdownHTMLParser(HTMLParser):
                 self.parts.append(f" ({href})")
 
     def handle_data(self, data: str) -> None:
+        if time.monotonic() > self.deadline:
+            raise ValueError("it takes too long to read")
         if self.skip_depth or not data:
             return
         if self.pre_depth:
@@ -287,7 +292,7 @@ class _MarkdownHTMLParser(HTMLParser):
 
     def _break(self, *, paragraph: bool = False) -> None:
         desired = "\n\n" if paragraph else "\n"
-        current = "".join(self.parts[-2:])
+        current = "".join(part[-2:] for part in self.parts[-2:])
         if not current.endswith(desired):
             self.parts.append(desired)
 
@@ -397,8 +402,9 @@ def _docx_table(node: ElementTree.Element) -> str:
     if not rows:
         return ""
     width = max(len(row) for row in rows)
-    padded = [row + [""] * (width - len(row)) for row in rows]
-    lines = ["| " + " | ".join(row) + " |" for row in padded]
+    # Markdown fills short rows by itself; filling them here costs width x rows.
+    rows[0] += [""] * (width - len(rows[0]))
+    lines = ["| " + " | ".join(row) + " |" for row in rows]
     lines.insert(1, "| " + " | ".join("---" for _ in range(width)) + " |")
     return "\n".join(lines)
 

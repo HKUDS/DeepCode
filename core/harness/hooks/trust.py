@@ -19,6 +19,9 @@ What the digest covers, and what it does not:
   declarations give the same digest through a symlink, from a git worktree, or
   after the folder moves.
 
+The MCP servers a project's ``deepcode_config.json`` declares are commands too,
+and are approved one by one: see ``ProjectHookApproval.mcp_servers``.
+
 The user's own ``~/.deepcode/hooks.json`` is never part of the digest and is
 never gated. The approved digest is stored on the Project record; see
 ``core.application.project_service`` for when it is recorded.
@@ -41,13 +44,16 @@ NO_HOOKS = b"<no-hooks>"
 
 @dataclass(frozen=True, slots=True)
 class ProjectHookApproval:
-    """The project hook declarations a session may run.
+    """The project hook and MCP server declarations a session may run.
 
     Project hooks run only when the digest of their current declarations
-    equals ``approved_digest``; ``None`` approves nothing.
+    equals ``approved_digest``; ``None`` approves nothing. A project's MCP
+    server runs only when ``core.mcp.resolver.server_digest`` of its entry is
+    among ``mcp_servers``.
     """
 
     approved_digest: str | None
+    mcp_servers: tuple[str, ...] = ()
 
 
 def canonical_declaration(data: object) -> bytes:

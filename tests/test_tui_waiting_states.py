@@ -358,6 +358,23 @@ def test_text_typed_while_an_approval_waits_is_held_not_steered() -> None:
     assert "it is back in the prompt" in output.getvalue()
 
 
+def test_a_plugin_command_is_a_message_of_its_own_turn() -> None:
+    client = _Client()
+    client.queued = []
+    client.queue = lambda text, *, skill_ids=(): client.queued.append(text)
+    app, output = _app(client)
+
+    client.active = False
+    asyncio.run(app._handle_line("/notes:ship main"))
+    client.active = True  # what joins a running Turn would load no command
+    asyncio.run(app._handle_line("/notes:ship main"))
+
+    assert (client.sent, client.queued) == (["/notes:ship main"],) * 2
+    for other in ("/nothing", "/compact:", "/Users/me/a.py:12"):
+        asyncio.run(app._handle_line(f"{other} now"))
+        assert f"unknown command: {other}" in output.getvalue()
+
+
 def test_text_is_sent_once_the_approval_is_gone() -> None:
     client = _Client()
     app, _ = _app(client)

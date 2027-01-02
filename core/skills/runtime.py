@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import re
+import shlex
 from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from core.skills.capabilities import SkillCapabilityResolver
-from core.skills.catalog import LocalSkillProvider, SkillCatalog
+from core.skills.catalog import COMMAND_RE, LocalSkillProvider, SkillCatalog
 from core.skills.config import SkillPolicyStore
 from core.skills.models import (
     SkillAuthority,
@@ -302,7 +304,9 @@ class SkillRuntime:
             if identity not in seen:
                 roots.append((record, SkillInvocationKind.EXPLICIT))
                 seen.add(identity)
-        for record in catalog.text_mentions(text):
+        # Only what the user wrote can name one, not a file they attached.
+        typed = _ATTACHED_RE.split(text, maxsplit=1)[0]
+        for record in catalog.text_mentions(typed):
             identity = (record.authority, record.package_id)
             if identity not in seen:
                 roots.append((record, SkillInvocationKind.TEXT_MENTION))
@@ -328,6 +332,8 @@ class SkillRuntime:
                 "Selected Skill instructions exceed the per-Turn budget "
                 f"({instruction_chars} > {MAX_INJECTED_SKILL_CHARS} characters)"
             )
+        # After the budget, which is for what Skills bring, not for the message.
+        loaded = tuple((_with_arguments(record, text), kind) for record, kind in loaded)
 
         invocations = tuple(
             SkillInvocation(
@@ -534,6 +540,59 @@ class SkillRuntime:
     def _active_providers(self) -> SkillProviders:
         context = self.current_context()
         return context.providers if context is not None else self.skill_providers
+
+
+# What the message box and the terminal add below the user's words for a file.
+_ATTACHED_RE = re.compile(
+    r"(?:^|\n\n)(?:Attached workspace context:\n|\[attached file: )"
+)
+
+
+def _with_arguments(record: SkillRecord, text: str) -> SkillRecord:
+    """Put what the user typed after a command where the command asks for it."""
+
+    if record.argument_names is None:
+        return record
+    command = COMMAND_RE.fullmatch(text)
+    typed = command.group(2) or "" if command else text
+    typed = _ATTACHED_RE.split(typed, maxsplit=1)[0].strip()
+    try:
+        values = shlex.split(typed)
+    except ValueError:
+        values = typed.split()
+    named = dict(zip(record.argument_names, values, strict=False))
+    body = record.require_instructions()
+    # Older commands count from $1, newer ones from $0.
+    first = 0 if "$0" in body else 1
+    limit = MAX_INJECTED_SKILL_CHARS + 10 * len(typed)
+    added = 0
+
+    def value(match: re.Match[str]) -> str:
+        nonlocal added
+        text = filled(match)
+        added += len(text)
+        if added > limit:
+            raise SkillResolutionError(f"{record.name} repeats its arguments too often")
+        return text
+
+    def filled(match: re.Match[str]) -> str:
+        if match.group(1):  # $ARGUMENTS[N] counts from 0
+            return "".join(values[int(match.group(1)) :][:1])
+        name = match.group(2)
+        if name == "ARGUMENTS":
+            return typed
+        if name.isdigit():
+            # Left alone without an argument: it may be awk's `{print $1}`.
+            given = values[max(int(name) - first, 0) :]
+            return given[0] if given else match.group(0)
+        return named.get(name, "")
+
+    # The longest first: `issue` also starts `issue-number`. ASCII, so that Chinese
+    # text may follow a name without a space.
+    longest = sorted(("ARGUMENTS", *record.argument_names), key=len, reverse=True)
+    names = "|".join(map(re.escape, longest))
+    pattern = rf"\$(?:ARGUMENTS\[(\d+)\]|({names}|\d)(?!\w))"
+    return record.with_instructions(re.sub(pattern, value, body, flags=re.ASCII))
 
 
 def _freeze_mcp_capabilities(

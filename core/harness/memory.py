@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from core.agent_runtime.tools.base import Tool, tool_parameters
+from core.harness.permissions import is_sensitive_path
 
 _MEMORY_SUBDIR = ".deepcode/memory"
 _INDEX_FILE = "MEMORY.md"
@@ -251,9 +252,11 @@ def project_instructions(workspace: str | Path) -> str:
     for directory in search_dirs:
         for name in _PROJECT_FILES:
             candidate = directory / name
-            if candidate.is_file() and not _instruction_excluded(
-                candidate,
-                root=root or workspace,
+            if (
+                candidate.is_file()
+                # A repository can ship the file as a link to the user's keys.
+                and not is_sensitive_path(str(candidate))
+                and not _instruction_excluded(candidate, root=root or workspace)
             ):
                 try:
                     body = candidate.read_text(

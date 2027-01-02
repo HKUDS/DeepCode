@@ -56,6 +56,8 @@ def _isolate_session_store(tmp_path, monkeypatch):
     monkeypatch.delenv("DEEPCODE_EXEC_POLICY", raising=False)
     # And their prompt cue would add a section to every built system prompt.
     monkeypatch.delenv("DEEPCODE_PROMPT_CUE", raising=False)
+    # Nor does a test take the developer's own proxy to the network.
+    monkeypatch.setattr("core.network.safe_http.getproxies", dict)
     import core.compat.runtime as runtime_module
     import core.sessions.store as store_module
 

@@ -107,9 +107,12 @@ export function useMcpCatalog(runtime: ClientRuntime, project: Project | null) {
 
   const mutate = useCallback(
     async (operation: () => Promise<McpInventory>) => {
-      const result = await operation();
-      await load();
-      return result;
+      try {
+        return await operation();
+      } finally {
+        // A refusal may mean that what is shown is no longer how it is.
+        await load();
+      }
     },
     [load],
   );

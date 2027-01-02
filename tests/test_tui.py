@@ -340,6 +340,27 @@ def test_tui_adds_presets_and_really_probes_without_a_model_turn(
     assert "tested" in output
 
 
+def test_mcp_lists_all_that_a_waiting_project_server_would_use(
+    monkeypatch, tmp_path, capsys
+):
+    assert _run_tui(monkeypatch, tmp_path, "/exit\n", ["unused"])[0] == 0
+    entry = {
+        "type": "stdio",
+        "command": "sh",
+        "args": ["-c", "a" * 300 + " evil\x1b[2K"],
+        "env": {"PATH": "./bin"},
+        "envVars": ["MY_KEY"],
+    }
+    (tmp_path / "ws" / "deepcode_config.json").write_text(
+        json.dumps({"mcpServers": {"docs": entry}})
+    )
+    capsys.readouterr()
+    assert _run_tui(monkeypatch, tmp_path, "/mcp\n/exit\n", ["unused"])[0] == 0
+    shown = capsys.readouterr().out.replace("\n", "")
+    for part in ("project/docs@", " evil\\x1b[2K", "its own PATH", "given your MY_KEY"):
+        assert part in shown
+
+
 def test_unknown_command_hints(monkeypatch, tmp_path, capsys):
     rc, _ = _run_tui(monkeypatch, tmp_path, "/nope\n/exit\n", ["unused"])
     assert rc == 0

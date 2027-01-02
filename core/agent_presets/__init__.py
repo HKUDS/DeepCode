@@ -43,6 +43,7 @@ from typing import Any
 import yaml
 
 from core.config import deepcode_home
+from core.skills.metadata import PlainLoader
 
 TRUST_SYSTEM = "system"
 TRUST_USER = "user"
@@ -315,8 +316,8 @@ def _parse_preset_file(path: Path, *, trust: str) -> AgentPreset:
             broken="missing YAML frontmatter block",
         )
     try:
-        data = yaml.safe_load(match.group(1)) or {}
-    except yaml.YAMLError as exc:
+        data = yaml.load(match.group(1), Loader=PlainLoader) or {}
+    except Exception as exc:  # a YAML tag such as !!int raises almost anything
         return AgentPreset(
             id=preset_id,
             trust=trust,

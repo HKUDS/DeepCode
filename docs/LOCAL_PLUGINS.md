@@ -1,6 +1,6 @@
 # Plugins
 
-A Plugin brings Skills and MCP servers. DeepCode installs Plugins from GitHub,
+A Plugin brings Skills, commands and MCP servers. DeepCode installs Plugins from GitHub,
 including those made for Claude Code and Codex, and uses folders of your own.
 
 ## Find and install
@@ -10,7 +10,7 @@ Claude Code (`anthropics/claude-plugins-official`) and Codex (`openai/plugins`),
 or paste a GitHub address. DeepCode downloads the Plugin and shows, before
 anything is installed:
 
-- its Skills;
+- its Skills and commands;
 - its MCP servers, with the exact command each would run or the address it would
   connect to, and the keys it needs;
 - the parts DeepCode does not use;
@@ -40,7 +40,18 @@ added to the list, and can be removed from it. A Plugin never updates by itself.
 |---|---|
 | Skills | Used. `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_SKILL_DIR}` are filled in. |
 | MCP servers | Used, including `${VAR}` in `env`, headers and URLs. A server that needs `headersHelper` or a placeholder DeepCode does not know is skipped and named. |
-| Commands, agents, hooks, language servers, ChatGPT apps | Not used and never run. The Plugin's page lists them. |
+| Commands | Used. You start one with `/plugin:command` and its arguments; see below. |
+| Agents, hooks, language servers, ChatGPT apps | Not used and never run. The Plugin's page lists them. |
+
+Enter `/` in the message box or the TUI to find a command, for example
+`/commit-commands:commit`. Its text becomes the instructions for that one
+message: `$ARGUMENTS`, named and numbered arguments and `${CLAUDE_PLUGIN_ROOT}`
+are filled in. A command is text and nothing in it runs by itself. Claude Code
+runs the `` !`command` `` lines before it reads the file; here the agent runs
+them if it needs to, with the usual sandbox and approvals. `allowed-tools` and
+`model` are ignored, so a command neither allows a tool nor takes one away. Only
+you can start a command, the agent cannot. Some commands count on agents or hooks
+of their Plugin and do less here.
 
 Some of these MCP servers sign in with a client registered for Claude Code or
 Codex. DeepCode registers its own client instead, so such a service may refuse

@@ -226,11 +226,18 @@ Windows 工具链及排错步骤见 [Desktop 指南](../../desktop/README.md)。
 - **操作权限**　Ask 在编辑或执行命令前征求批准，Shell 命令在系统沙箱中运行。
   Read only 拒绝修改，Full access 取消审批和沙箱。所有模式都应用 `deny` 规则。
 - **仓库钩子**　信任项目时，会批准当前声明的钩子。声明变更后，先用 `deepcode hooks status` 核对，再通过 `deepcode hooks approve` 重新批准。
+- **项目里的 MCP 服务器**　信任项目时，会允许它自己目录里当前声明的服务器。之后新加、改动的，或来自上级目录的，
+  会先关着；在**扩展 → MCP** 里看清它要运行什么，再打开。Paper2Code 用的服务器（`tools.mcpServers`）只认你自己的设置，不认项目里的。
 - **密钥**　连接密钥保存在仅当前用户可读的 `~/.deepcode/credentials.json`。
   客户端不会收到已保存的密钥，DeepCode 也不会将模型密钥注入 Shell 命令。
 - **模型数据**　你指定的模型端点会收到系统提示、项目说明、工具定义、会话及工具结果，
   其中可能包含文件内容和命令输出。可用 `providers.egress` 限制目标主机。
   如需在本机处理模型请求，请选择本地模型。
+- **联网与代理**　搜索和打开网页会使用 `HTTP_PROXY`、`HTTPS_PROXY` 中的代理，没有设置时使用 macOS 或
+  Windows 的系统代理（只要设了任何 `*_PROXY` 变量，包括 `NO_PROXY`，就不再读系统代理），不支持 SOCKS。搜索词会先发给 DeepSeek（已配置密钥时）；没有密钥、失败或没有结果时，
+  同样的词会依次发给 Exa、DuckDuckGo、Bing，直到有结果。不想让它搜索，可以在 `security.permissions` 里给 `web_search` 加一条 `deny`。
+  代理软件给出假地址（`198.18.…`），或设了代理而本机查不到域名时，DeepCode 会向 Cloudflare（`1.1.1.1`）和阿里 DNS（`223.5.5.5`）查询真实地址，它们会看到域名，看不到完整网址。
+  指向你内网的地址会被拒绝；走代理时，这项检查在请求发出前完成，代理之后自己查到的地址 DeepCode 看不到，查不出地址的域名也会直接交给代理，所以这时也要靠代理来挡。
 
 详见[安全与数据](security.md)。报告漏洞请参阅[安全政策](../../SECURITY.md)。
 
@@ -302,9 +309,11 @@ Full access 不再询问。以前建的自动化从下一次运行起也按这�
 | 在定时任务或 CI 中运行 DeepCode | [无界面运行和自动化](../HEADLESS_AND_AUTOMATION.md) |
 | 把论文或技术文档转成代码库 | [Paper2Code 中文指南](../paper2code.zh-CN.md) |
 
-插件可以同时包含技能和 MCP 服务器定义。在**扩展 → 插件**里可以搜索 Claude Code 和
+插件可以同时包含技能、命令和 MCP 服务器定义。在**扩展 → 插件**里可以搜索 Claude Code 和
 Codex 的插件目录，也可以粘贴 GitHub 地址；安装前会列出它会加什么、会运行什么命令。
 命令行用 `deepcode plugin search` 和 `deepcode plugin install`。需要密钥的 MCP
 服务器，直接在**扩展 → MCP** 里填，填完会自动测试。DeepCode 支持 stdio、SSE 和
 Streamable HTTP，可从内置目录选择服务器，并通过 OAuth 登录。
+插件里的命令用 `/插件名:命令名` 启动，后面可以带参数，输入 `/` 就能找到。命令只是一段说明，
+里面的脚本不会自动运行，也不会放宽权限。
 运行 `deepcode mcp serve` 可以让其他客户端把 DeepCode 当作 MCP 服务器使用。

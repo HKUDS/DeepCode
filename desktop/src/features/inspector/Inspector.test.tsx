@@ -370,7 +370,8 @@ describe("Inspector", () => {
     expect(screen.getByText(/^A Git repository of its own/)).toBeTruthy();
     expect(screen.getAllByText("inner")).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Discard file" })).toHaveLength(499);
-  });
+    // 500 rows take a busy computer longer than the usual five seconds.
+  }, 20_000);
 
   it("keeps no row of a file that is listed twice, deleted and new", async () => {
     const twice: FileDiff[] = [

@@ -12,6 +12,7 @@ from core.application.application import DeepCodeApplication
 from core.application.errors import ApplicationError, ProjectNotTrustedError
 from core.application.views import hook_discovery_view
 from core.domain.project import TrustState
+from core.mcp.tool_baseline import one_line
 
 _STATUS_TEXT = {
     "none": "none (this project declares no hooks)",
@@ -120,11 +121,13 @@ def _print_listing(project_path: str, listing: dict[str, Any]) -> None:
     if not hooks:
         print("No hooks are configured.")
     for hook in hooks:
+        # The project's own text: whole, and with nothing a terminal would obey.
         matcher = f" [{hook['matcher']}]" if hook["matcher"] else ""
-        print(f"  {hook['source']:<8}{hook['eventName']}{matcher}: {hook['command']}")
+        line = f"{hook['eventName']}{matcher}: {hook['command']}"
+        print(f"  {hook['source']:<8}{one_line(line, len(line) * 10)}")
         print(f"          from {hook['sourcePath']}")
     for warning in listing["warnings"]:
-        print(f"warning: {warning}")
+        print(f"warning: {one_line(warning, len(warning) * 10)}")
     if status == "unapproved":
         print(
             "The approval covers these declarations, not the scripts they run. "

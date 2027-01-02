@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 from typing import Any
@@ -19,6 +20,13 @@ from core.mcp.models import (
 from core.mcp.naming import schema_digest
 from core.mcp.schema import normalize_schema_for_openai
 from core.observability import log_mcp_call
+from core.providers.pictures import (
+    MAX_PICTURE_BYTES,
+    PICTURE_NOT_SHOWN,
+    TOOL_PICTURE,
+    picture_type,
+    picture_url,
+)
 
 
 class McpToolAdapter(Tool):
@@ -110,7 +118,7 @@ class McpToolAdapter(Tool):
                 error=f"{type(exc).__name__}: {exc}",
             )
             raise
-        text = _result_text(result)
+        text, picture = _result_text(result)
         is_error = bool(getattr(result, "isError", False))
         _log_call(
             self.identity,
@@ -131,16 +139,33 @@ class McpToolAdapter(Tool):
                 "source": self.identity.source.value,
                 "readOnly": self.annotations.read_only,
                 "approvalMode": self.approval_mode.value,
+                **({TOOL_PICTURE: picture} if picture else {}),
             },
         )
 
 
-def _result_text(result: Any) -> str:
+def _result_text(result: Any) -> tuple[str, str | None]:
+    """The text of a result, and its first picture as a data URL."""
     parts: list[str] = []
+    picture: str | None = None
     for block in getattr(result, "content", ()):
         text = getattr(block, "text", None)
         if isinstance(text, str):
             parts.append(text)
+            continue
+        if getattr(block, "type", None) == "image":
+            # A server may send anything; one bad picture would be refused, and
+            # every other picture of the conversation with it.
+            try:
+                data = base64.b64decode(block.data, validate=True)
+            except (TypeError, ValueError):
+                data = b""
+            media_type = picture_type(data)
+            shown = picture is None and media_type and len(data) <= MAX_PICTURE_BYTES
+            if shown:
+                picture = picture_url(media_type, data)
+            note = PICTURE_NOT_SHOWN if shown else "It cannot be shown to you."
+            parts.append(f"Picture ({media_type or 'unknown type'}). {note}")
             continue
         dump = getattr(block, "model_dump", None)
         value = dump(mode="json", by_alias=True) if callable(dump) else str(block)
@@ -152,7 +177,7 @@ def _result_text(result: Any) -> str:
     structured = getattr(result, "structuredContent", None)
     if structured is not None and not parts:
         parts.append(json.dumps(structured, ensure_ascii=False, sort_keys=True))
-    return "\n".join(part for part in parts if part) or "(no output)"
+    return "\n".join(part for part in parts if part) or "(no output)", picture
 
 
 def _log_call(

@@ -1039,6 +1039,13 @@ def split_project_security(
     written = written if isinstance(written, dict) else {}
     meant = _resolved_security(written)
     user = _resolved_security(user_security)
+    if read_environment:
+        # DEEPCODE_SECURITY__* is the user's as well, behind their own file.
+        try:
+            own = _validated({}, []).security.model_dump(exclude_unset=True)
+        except ConfigError:
+            own = {}  # reported when the settings are loaded
+        user = {**own, **user}
     default_strictness, mode_strictness = _user_access_strictness(
         user, read_environment=read_environment
     )
@@ -1107,11 +1114,9 @@ def _project_runtime_layer(raw: dict[str, Any], user: dict[str, Any]) -> dict[st
     is measured against.
 
     Projects may select a user connection through ``agents.*.connection``.
-    Named profiles, API bases, and headers are always user-owned: otherwise a
-    repository could redirect a credential inherited from the user config or
-    environment. For legacy compatibility a project-level literal ``apiKey``
-    remains readable against the registry provider's trusted default endpoint;
-    all routing fields are discarded.
+    ``providers`` is always user-owned: otherwise a repository could redirect a
+    credential inherited from the user config or environment, or bring a key of
+    its author's, and what the user writes would go to the author's account.
 
     ``dictation`` is discarded for the same reason: its endpoint receives raw
     microphone audio, so a cloned repository must not be able to point it at a
@@ -1125,7 +1130,14 @@ def _project_runtime_layer(raw: dict[str, Any], user: dict[str, Any]) -> dict[st
     :func:`split_project_security`).
     """
 
-    sanitized = dict(raw)
+    # Only settings by their exact name: BaseSettings also takes "Tools" for
+    # "tools", which the checks below would miss, and keys like "_cli_parse_args"
+    # as options of its own that read more settings.
+    names = {*DeepCodeConfig.model_fields}
+    for setting in DeepCodeConfig.model_fields.values():
+        if isinstance(setting.validation_alias, AliasChoices):
+            names.update(map(str, setting.validation_alias.choices))
+    sanitized = {key: value for key, value in raw.items() if key in names}
     if sanitized.pop("dictation", None) is not None:
         logger.trace("Ignoring project dictation endpoint; dictation is user-owned")
     if isinstance(raw.get("security"), dict):
@@ -1136,22 +1148,15 @@ def _project_runtime_layer(raw: dict[str, Any], user: dict[str, Any]) -> dict[st
                 ", ".join(ignored),
             )
         sanitized["security"] = kept
-    providers = raw.get("providers")
-    if not isinstance(providers, dict):
-        return sanitized
-    sanitized_providers: dict[str, Any] = {}
-    for name, value in providers.items():
-        if name == "profiles" or not isinstance(value, dict):
-            continue
-        if "apiKey" in value:
-            sanitized_providers[name] = {"apiKey": value["apiKey"]}
-        elif "api_key" in value:
-            sanitized_providers[name] = {"api_key": value["api_key"]}
-    if sanitized_providers:
-        sanitized["providers"] = sanitized_providers
-    else:
-        sanitized.pop("providers", None)
-    logger.trace("Ignoring project provider routing; LLM connections are user-scoped")
+    if isinstance(raw.get("tools"), dict):
+        # Programs Paper2Code starts without asking: only the user names them.
+        sanitized["tools"] = {
+            key: value
+            for key, value in raw["tools"].items()
+            if key not in {"mcpServers", "mcp_servers"}
+        }
+    if sanitized.pop("providers", None) is not None:
+        logger.trace("Ignoring project providers; LLM connections are user-scoped")
     return sanitized
 
 
@@ -1198,9 +1203,9 @@ def credential_variables() -> set[str]:
 
     Each provider template's variable (``OPENAI_API_KEY`` ...), plus every
     ``apiKeyEnv`` and every ``${NAME}`` under ``providers`` and ``dictation``
-    in the layers :func:`load_config` merges. The raw files are read, so a
-    reference to an unset variable — which makes :func:`load_config` fail —
-    does not hide the others. An unreadable layer contributes nothing.
+    in the user's file. The raw file is read, so a reference to an unset
+    variable — which makes :func:`load_config` fail — does not hide the others.
+    An unreadable file contributes nothing.
     """
     names = {spec.env_key for spec in PROVIDERS if spec.env_key}
 
@@ -1217,17 +1222,12 @@ def credential_variables() -> set[str]:
             else:
                 names.update(_ENV_REF_PATTERN.findall(value))
 
-    for path, project in ((home_config_path(), False), (default_config_path(), True)):
-        try:
-            raw = _load_raw(path)
-        except (ConfigError, OSError):
-            continue
-        if project:
-            # Only providers and dictation are read below, so the user's
-            # security settings are not needed here.
-            raw = _project_runtime_layer(raw, {})
-        for section in ("providers", "dictation"):
-            collect(raw.get(section))
+    try:
+        raw = _load_raw(home_config_path())
+    except (ConfigError, OSError):
+        raw = {}
+    for section in ("providers", "dictation"):
+        collect(raw.get(section))
     names.discard("")
     return names
 
