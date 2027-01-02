@@ -5,6 +5,21 @@ Released versions are named in the entry title; the version on PyPI is
 [deepcode-hku](https://pypi.org/project/deepcode-hku/). 中文版见
 [CHANGELOG_ZH.md](CHANGELOG_ZH.md).
 
+## 2027-01-02 · DeepCode v2.5.1: security fixes, a new look, plugins and pictures
+
+- **Please update.** v2.5.1 fixes several security problems, some of them serious.
+  Older releases do not get these fixes. If you installed with uv, run
+  `uv tool upgrade deepcode-hku`; with pip, `pip install -U deepcode-hku`.
+- **Everything since v2.5.0 is in it.** The new look for Desktop and Web, plugins
+  made for Claude Code and Codex, going back to before a message, Sessions side by
+  side, web access behind a proxy, pictures, and eleven fixes by contributors. The
+  entries from 2026-12-18 on describe them.
+- **Before you update.** The database moves to version 20 the first time v2.5.1
+  starts, and an older DeepCode can no longer open it. To be able to go back, make
+  a [snapshot](docs/UPGRADE_AND_RESTORE.md) with the version you have:
+  `deepcode service prepare-upgrade --output PATH`. The entries of 2026-12-31 and
+  2027-01-01 name the settings to look at.
+
 ## 2027-01-01 · Web access behind a proxy, pictures and plugin commands
 
 - **Web search and pages work behind a proxy app.** Many proxy apps answer every
@@ -34,8 +49,6 @@ Released versions are named in the entry title; the version on PyPI is
   it would run. Under Ask and Read only, file tools and sandboxed commands cannot
   open DeepCode's own sign-in tokens, saved keys or their backups, and a broken
   plugin no longer stops other work. See [Security](docs/guide/security.md).
-- **Security fixes.** This update fixes several security problems, some of them
-  serious. Please update when you can.
 - **Before you update.** Provider keys (`providers`) and Paper2Code's own servers
   (`tools.mcpServers`) are read only from your settings. If you keep them in a
   project's `deepcode_config.json`, move the servers to

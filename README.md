@@ -42,6 +42,11 @@ An open-source coding agent that edits code, runs tests and resumes interrupted 
 
 ## 📰 News
 
+- **2027-01-02** 🛡️ **DeepCode v2.5.1 — security fixes, a new look, plugins and pictures**
+  - **Please update.** This version fixes several security problems, some of them serious. Run `uv tool upgrade deepcode-hku`, or `pip install -U deepcode-hku` if you use pip.
+  - **Everything since v2.5.0.** The new look, plugins made for Claude Code and Codex, going back to before a message, web access behind a proxy, pictures, and eleven fixes by contributors.
+  - **No way back without a snapshot.** An older DeepCode cannot open the updated database. [Make a snapshot first](docs/UPGRADE_AND_RESTORE.md) if you may want to return.
+
 - **2027-01-01** 🌐 **Web access behind a proxy, pictures and plugin commands**
   - **Search and pages work behind a proxy app.** DeepCode refused the stand-in addresses that many proxy apps give out, so web search and every page failed. It now finds the real address, and follows your proxy settings. Search needs no key.
   - **The model can look at pictures.** Ask about a PNG, JPEG, GIF or WebP file in the project, or attach one. A model that takes no pictures says so instead of guessing, and on OpenRouter the model picker marks those that do.
@@ -53,10 +58,10 @@ An open-source coding agent that edits code, runs tests and resumes interrupted 
   - **Two Sessions side by side.** In the browser, drag a Session to the right half of the page, or open it in its own window. A dot marks the ones that finished while you were elsewhere.
   - **A companion that helps.** A lanternfish shows how your Sessions are doing and lets you answer an approval without opening its Session. Have DeepCode draw your own, or bring a pet made for Codex. ([Companion and windows](docs/guide/make-it-yours.md))
 
-- **2026-12-30** 🧩 **Plugins made for Claude Code and Codex** — Search both catalogs in **Extensions → Plugins**, or paste a GitHub address. Before you install, DeepCode shows the Skills inside and every command the plugin's MCP servers would run. Keys for MCP servers can now be typed on the page, and the server is tested as soon as you save them. DeepCode uses a plugin's Skills and MCP servers, not its commands, agents or hooks. ([Plugins](docs/LOCAL_PLUGINS.md))
-
 <details>
 <summary>Earlier news</summary>
+
+- **2026-12-30** 🧩 **Plugins made for Claude Code and Codex** — Search both catalogs in **Extensions → Plugins**, or paste a GitHub address. Before you install, DeepCode shows the Skills inside and every command the plugin's MCP servers would run. Keys for MCP servers can now be typed on the page, and the server is tested as soon as you save them. DeepCode uses a plugin's Skills and MCP servers, not its commands, agents or hooks. ([Plugins](docs/LOCAL_PLUGINS.md))
 
 - **2026-12-29** 🎨 **A new look for Desktop and Web** — Quiet light and dark themes, with one blue from the logo. Approvals ask a plain question and show the change or the command itself. Each step takes one line, Skills, plugins and MCP share one page, and it all fits in a narrow window.
 

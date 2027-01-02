@@ -4,6 +4,17 @@ DeepCode 的主要变化，最新的在前，每天一条。正式版本号写�
 PyPI 上的包名是 [deepcode-hku](https://pypi.org/project/deepcode-hku/)。
 English: [CHANGELOG.md](CHANGELOG.md).
 
+## 2027-01-02 · DeepCode v2.5.1：安全修复、新界面、插件和看图片
+
+- **请尽快更新。** v2.5.1 修好了多个安全问题，其中有几个比较严重，旧版本不会再单独修。用 uv 安装的
+  运行 `uv tool upgrade deepcode-hku`，用 pip 安装的运行 `pip install -U deepcode-hku`。
+- **v2.5.0 之后的改动都在这一版里。** 桌面端和网页端的新界面、能装 Claude Code 和 Codex 的插件、
+  退回到某句话之前、会话并排、开着代理也能上网、能看图片，以及贡献者的 11 个修复。具体见
+  2026-12-18 起的各条记录。
+- **更新前请注意。** 第一次启动 v2.5.1 时，数据库会升到第 20 版，旧版 DeepCode 就打不开了。想留条
+  退路，先用现在的版本做一份[快照](docs/UPGRADE_AND_RESTORE.md)：
+  `deepcode service prepare-upgrade --output 路径`。需要留意的设置见 2026-12-31 和 2027-01-01 两条。
+
 ## 2027-01-01 · 开着代理也能上网、能看图片、插件命令能用
 
 - **开着代理软件也能搜索和打开网页。** 很多代理软件会给每个网址一个临时的假地址，DeepCode
@@ -23,7 +34,6 @@ English: [CHANGELOG.md](CHANGELOG.md).
   代码带来的新服务器或改动，会先关着；在**扩展 → MCP** 里能看到它要运行什么，由你打开。在“先问我”和
   “只读”下，文件工具和沙箱里的命令打不开 DeepCode 自己的登录凭证、密钥和它们的备份。坏掉的插件
   也不会再影响别的工作。见[安全说明](docs/guide/security.md)。
-- **安全修复。** 这次更新修好了多个安全问题，其中有几个比较严重，请尽快更新。
 - **更新前请注意。** 模型密钥（`providers`）和 Paper2Code 用的服务器（`tools.mcpServers`）现在只认
   你自己的设置。如果你写在项目的 `deepcode_config.json` 里，请把服务器挪到
   `~/.deepcode/deepcode_config.json`，密钥用 `deepcode provider set` 重新保存一次，见
