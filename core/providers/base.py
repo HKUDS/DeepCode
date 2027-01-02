@@ -24,7 +24,9 @@ ReasoningDeltaCallback = Callable[[str, ReasoningChannel], Awaitable[None]]
 _CONTEXT_WINDOW_MARKERS = (
     "context_length_exceeded",
     "context length",
+    "context size",
     "context window",
+    "max_model_len",
     "maximum context",
     "prompt is too long",
     "too many tokens",
@@ -307,6 +309,17 @@ class LLMProvider(ABC):
         self.api_base = api_base
         self.generation: GenerationSettings = GenerationSettings()
 
+    def supports_open_turn_continuation(
+        self,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+    ) -> bool:
+        """Whether this provider supports open-turn assistant prefill continuation."""
+        return False
+
+    def disable_open_turn_continuation(self) -> None:
+        """Disable open-turn continuation for the remainder of the session."""
+
     @staticmethod
     def _sanitize_empty_content(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
@@ -530,12 +543,24 @@ class LLMProvider(ABC):
     @staticmethod
     def _enforce_role_alternation(
         messages: list[dict[str, Any]],
+        *,
+        preserve_trailing_assistant: bool = False,
     ) -> list[dict[str, Any]]:
         if not messages:
             return messages
 
+        trailing_assistant: dict[str, Any] | None = None
+        source = messages
+        if (
+            preserve_trailing_assistant
+            and messages[-1].get("role") == "assistant"
+            and not messages[-1].get("tool_calls")
+        ):
+            trailing_assistant = dict(messages[-1])
+            source = messages[:-1]
+
         merged: list[dict[str, Any]] = []
-        for msg in messages:
+        for msg in source:
             role = msg.get("role")
             if (
                 merged
@@ -579,6 +604,9 @@ class LLMProvider(ABC):
             recovered = dict(last_popped)
             recovered["role"] = "user"
             merged.append(recovered)
+
+        if trailing_assistant is not None:
+            merged.append(trailing_assistant)
 
         for i, msg in enumerate(merged):
             if msg.get("role") != "system":
@@ -751,6 +779,7 @@ class LLMProvider(ABC):
         on_reasoning_delta: ReasoningDeltaCallback | None = None,
         retry_mode: str = "standard",
         on_retry_wait: Callable[[str], Awaitable[None]] | None = None,
+        continue_final_message: bool = False,
     ) -> LLMResponse:
         if max_tokens is self._SENTINEL or max_tokens is None:
             max_tokens = self.generation.max_tokens
@@ -770,6 +799,8 @@ class LLMProvider(ABC):
             on_content_delta=on_content_delta,
             on_reasoning_delta=on_reasoning_delta,
         )
+        if continue_final_message:
+            kw["continue_final_message"] = True
         return await self._run_with_retry(
             self._safe_chat_stream,
             kw,
@@ -789,6 +820,7 @@ class LLMProvider(ABC):
         tool_choice: str | dict[str, Any] | None = None,
         retry_mode: str = "standard",
         on_retry_wait: Callable[[str], Awaitable[None]] | None = None,
+        continue_final_message: bool = False,
     ) -> LLMResponse:
         if max_tokens is self._SENTINEL or max_tokens is None:
             max_tokens = self.generation.max_tokens
@@ -806,6 +838,8 @@ class LLMProvider(ABC):
             reasoning_effort=reasoning_effort,
             tool_choice=tool_choice,
         )
+        if continue_final_message:
+            kw["continue_final_message"] = True
         return await self._run_with_retry(
             self._safe_chat,
             kw,
@@ -983,7 +1017,12 @@ class LLMProvider(ABC):
                 else attempt > len(delays)
             )
             # Some local servers answer a picture with 500 instead of refusing it.
-            if not transient or (given_up and response.error_status_code == 500):
+            if (
+                not transient or (given_up and response.error_status_code == 500)
+            ) and not (
+                kw.get("continue_final_message")
+                and response.error_status_code in {400, 422}
+            ):
                 fewer = [step for step in fewer if step[1] != kw["messages"]]
                 if fewer:
                     logger.warning("LLM error with images, retrying without them")

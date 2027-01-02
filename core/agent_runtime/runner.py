@@ -600,6 +600,8 @@ class AgentRunner:
         async def record_response(
             response: LLMResponse,
             context: AgentHookContext,
+            *,
+            priced_messages: list[dict[str, Any]] | None = None,
         ) -> dict[str, int]:
             """Account a provider response before any cancellable tool work."""
 
@@ -609,7 +611,10 @@ class AgentRunner:
             self._accumulate_usage(usage, raw_usage)
             # The provider just priced this exact history; that number is a
             # better anchor than any estimate of it (§9.1).
-            spec.token_meter.observe(raw_usage, messages)
+            spec.token_meter.observe(
+                raw_usage,
+                messages if priced_messages is None else priced_messages,
+            )
             context.response_ordinal = response_ordinal
             context.response = response
             context.usage = dict(raw_usage)
@@ -632,7 +637,9 @@ class AgentRunner:
         def take_new_input() -> None:
             # Input from outside the run (a user Steer, a sub-agent result)
             # starts the step limit and the stall streaks over.
+            nonlocal length_recovery_count
             sampling_limit.reset()
+            length_recovery_count = 0
             if evidence_ledger is not None:
                 evidence_ledger.reset_streaks()
 
@@ -759,6 +766,35 @@ class AgentRunner:
                 spec, messages_for_model, hook, context
             )
             raw_usage = await record_response(response, context)
+
+            skip_prompt_length_recovery = False
+            if (
+                response.finish_reason == "length"
+                and not response.has_tool_calls
+                and length_recovery_count < _MAX_LENGTH_RECOVERIES
+                and self._supports_open_turn_continuation(spec)
+            ):
+                initial_visible = hook.finalize_content(context, response.content)
+                if not is_blank_text(initial_visible):
+                    (
+                        response,
+                        raw_usage,
+                        length_recovery_count,
+                        skip_prompt_length_recovery,
+                    ) = await self._continue_open_turn(
+                        spec,
+                        messages,
+                        messages_for_model,
+                        response,
+                        initial_visible or "",
+                        raw_usage,
+                        usage,
+                        hook,
+                        context,
+                        record_response,
+                        iteration=current_iteration,
+                        length_recovery_count=length_recovery_count,
+                    )
 
             # A call that names no function cannot run, and replaying it would
             # make the provider reject every later request: drop it here and
@@ -1015,7 +1051,11 @@ class AgentRunner:
                 context.usage = dict(raw_usage)
                 clean = hook.finalize_content(context, response.content)
 
-            if response.finish_reason == "length" and not is_blank_text(clean):
+            if (
+                not skip_prompt_length_recovery
+                and response.finish_reason == "length"
+                and not is_blank_text(clean)
+            ):
                 length_recovery_count += 1
                 if length_recovery_count <= _MAX_LENGTH_RECOVERIES:
                     logger.info(
@@ -1265,12 +1305,201 @@ class AgentRunner:
             except Exception:
                 return messages
 
+    def _supports_open_turn_continuation(self, spec: AgentRunSpec) -> bool:
+        checker = getattr(self.provider, "supports_open_turn_continuation", None)
+        if not callable(checker):
+            return False
+        reasoning_effort = (
+            spec.reasoning_effort
+            if spec.reasoning_effort is not None
+            else getattr(
+                getattr(self.provider, "generation", None), "reasoning_effort", None
+            )
+        )
+        return bool(checker(model=spec.model, reasoning_effort=reasoning_effort))
+
+    def _disable_open_turn_continuation(self) -> None:
+        disabler = getattr(self.provider, "disable_open_turn_continuation", None)
+        if callable(disabler):
+            disabler()
+
+    @staticmethod
+    def _is_open_turn_rejection(response: LLMResponse) -> bool:
+        """True when the server rejected open-turn prefill with HTTP 400 or 422."""
+        if response.finish_reason != "error" or response.partial_output:
+            return False
+        if response.error_status_code not in {400, 422}:
+            return False
+        return not is_context_window_error(response)
+
+    @staticmethod
+    def _merge_optional_text(left: str | None, right: str | None) -> str | None:
+        if left and right:
+            return left + right
+        return left if left is not None else right
+
+    async def _continue_open_turn(
+        self,
+        spec: AgentRunSpec,
+        messages: list[dict[str, Any]],
+        messages_for_model: list[dict[str, Any]],
+        initial_response: LLMResponse,
+        initial_visible: str,
+        raw_usage: dict[str, int],
+        usage: dict[str, int],
+        hook: AgentHook,
+        context: AgentHookContext,
+        record_response: Callable[..., Awaitable[dict[str, int]]],
+        *,
+        iteration: int,
+        length_recovery_count: int,
+    ) -> tuple[LLMResponse, dict[str, int], int, bool]:
+        """Continue a length-truncated assistant message using open-turn prefill."""
+        accumulated_text = initial_visible
+        accumulated_reasoning = initial_response.reasoning_content
+        accumulated_summary = initial_response.reasoning_summary
+        accumulated_provider_state = initial_response.provider_state
+        accumulated_thinking_blocks = (
+            list(initial_response.thinking_blocks)
+            if initial_response.thinking_blocks
+            else None
+        )
+        current_response = initial_response
+        skip_prompt_length_recovery = False
+
+        def _build_consolidated(
+            *,
+            finish_reason: str,
+            tool_calls: list[ToolCallRequest] | None = None,
+        ) -> LLMResponse:
+            return LLMResponse(
+                content=accumulated_text,
+                tool_calls=list(tool_calls) if tool_calls else [],
+                finish_reason=finish_reason,
+                usage=dict(raw_usage),
+                reasoning_content=accumulated_reasoning,
+                reasoning_summary=accumulated_summary,
+                provider_state=accumulated_provider_state,
+                thinking_blocks=(
+                    list(accumulated_thinking_blocks)
+                    if accumulated_thinking_blocks
+                    else None
+                ),
+            )
+
+        while length_recovery_count < _MAX_LENGTH_RECOVERIES:
+            if self._token_allowance_spent(spec, usage):
+                skip_prompt_length_recovery = True
+                break
+
+            attempt = length_recovery_count + 1
+            logger.info(
+                "Output truncated on turn {} for {} ({}/{}); continuing open turn",
+                iteration,
+                spec.session_key or "default",
+                attempt,
+                _MAX_LENGTH_RECOVERIES,
+            )
+            prefix_message = {"role": "assistant", "content": accumulated_text}
+            continuation_messages = [*messages_for_model, prefix_message]
+            await hook.before_model_request(context)
+            cont_response = await self._request_model(
+                spec,
+                continuation_messages,
+                hook,
+                context,
+                continue_final_message=True,
+            )
+
+            if self._is_open_turn_rejection(cont_response):
+                logger.warning(
+                    "Open-turn continuation rejected with HTTP {} on turn {} for {}; "
+                    "disabling for session and falling back to prompt continuation",
+                    cont_response.error_status_code,
+                    iteration,
+                    spec.session_key or "default",
+                )
+                self._disable_open_turn_continuation()
+                current_response = _build_consolidated(finish_reason="length")
+                context.response = current_response
+                context.usage = dict(raw_usage)
+                context.tool_calls = []
+                return (
+                    current_response,
+                    raw_usage,
+                    length_recovery_count,
+                    False,
+                )
+
+            cont_usage = await record_response(
+                cont_response,
+                context,
+                priced_messages=[*messages, prefix_message],
+            )
+            raw_usage = self._merge_usage(raw_usage, cont_usage)
+            context.usage = dict(raw_usage)
+
+            if cont_response.finish_reason == "error":
+                return (
+                    cont_response,
+                    raw_usage,
+                    length_recovery_count,
+                    True,
+                )
+
+            length_recovery_count = attempt
+            fragment = hook.finalize_content(context, cont_response.content) or ""
+            accumulated_text += fragment
+            accumulated_reasoning = self._merge_optional_text(
+                accumulated_reasoning, cont_response.reasoning_content
+            )
+            accumulated_summary = self._merge_optional_text(
+                accumulated_summary, cont_response.reasoning_summary
+            )
+            if cont_response.provider_state:
+                accumulated_provider_state = cont_response.provider_state
+            if cont_response.thinking_blocks:
+                accumulated_thinking_blocks = [
+                    *(accumulated_thinking_blocks or []),
+                    *cont_response.thinking_blocks,
+                ]
+
+            current_response = _build_consolidated(
+                finish_reason=cont_response.finish_reason,
+                tool_calls=cont_response.tool_calls,
+            )
+            context.response = current_response
+            context.tool_calls = list(current_response.tool_calls)
+
+            if (
+                cont_response.finish_reason != "length"
+                or cont_response.has_tool_calls
+                or not fragment
+            ):
+                if (
+                    cont_response.finish_reason == "length"
+                    and not cont_response.has_tool_calls
+                ):
+                    skip_prompt_length_recovery = True
+                break
+        else:
+            skip_prompt_length_recovery = True
+
+        return (
+            current_response,
+            raw_usage,
+            length_recovery_count,
+            skip_prompt_length_recovery,
+        )
+
     async def _request_model(
         self,
         spec: AgentRunSpec,
         messages: list[dict[str, Any]],
         hook: AgentHook,
         context: AgentHookContext,
+        *,
+        continue_final_message: bool = False,
     ):
         """Dispatch one provider request over an already-composed view."""
         kwargs = self._build_request_kwargs(
@@ -1278,6 +1507,8 @@ class AgentRunner:
             messages,
             tools=spec.tool_definitions(),
         )
+        if continue_final_message:
+            kwargs["continue_final_message"] = True
         requested_streaming = hook.wants_streaming()
         stream_request = getattr(self.provider, "chat_stream_with_retry", None)
         streaming = requested_streaming and callable(stream_request)
