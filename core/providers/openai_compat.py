@@ -262,11 +262,16 @@ class OpenAICompatProvider(LLMProvider):
         # it was resolved for).
         effective_base = api_base or (spec.default_api_base if spec else None) or None
         self._effective_base = effective_base
-        default_headers = {"x-session-affinity": uuid.uuid4().hex}
+        default_headers: dict[str, Any] = {"x-session-affinity": uuid.uuid4().hex}
         if _uses_openrouter_attribution(spec, effective_base):
             default_headers.update(_DEFAULT_OPENROUTER_HEADERS)
         if _uses_requesty_attribution(spec, effective_base):
             default_headers.update(_DEFAULT_REQUESTY_HEADERS)
+        if spec and spec.name == "aiapi_network":
+            # The SDK fills these from OPENAI_ORG_ID and OPENAI_PROJECT_ID,
+            # which describe the user's OpenAI account.
+            default_headers["OpenAI-Organization"] = Omit()
+            default_headers["OpenAI-Project"] = Omit()
         if extra_headers:
             default_headers.update(extra_headers)
         if auth_mode == "none":
@@ -285,6 +290,10 @@ class OpenAICompatProvider(LLMProvider):
             max_retries=0,
             timeout=_get_default_request_timeout_s(),
         )
+        if spec and spec.name == "aiapi_network":
+            # Newer SDKs also merge in OPENAI_CUSTOM_HEADERS, which can carry
+            # another service's credential. Keep only the headers built above.
+            self._client._custom_headers = default_headers
 
         # Responses API circuit breaker: skip after repeated failures,
         # probe again after _RESPONSES_PROBE_INTERVAL_S seconds.
